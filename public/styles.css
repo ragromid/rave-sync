@@ -765,8 +765,7 @@ button {
   user-select: none;
   position: relative;
   z-index: 1;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 310px;
+  contain: layout style;
 }
 .poster-card:focus-visible {
   transform: translateY(-4px) scale(1.02);
@@ -805,6 +804,7 @@ button {
   overflow: hidden;
   background: var(--bg-card);
   border: 2px solid var(--border-subtle);
+  contain: layout paint;
   transition: border-color 0.2s ease, box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .poster-art img {
@@ -820,8 +820,7 @@ button {
   left: 8px;
   padding: 2px 7px;
   border-radius: 6px;
-  background: rgba(9, 10, 15, 0.82);
-  backdrop-filter: blur(6px);
+  background: rgba(9, 10, 15, 0.88);
   color: var(--warning);
   font-size: 0.73rem;
   font-weight: 700;
@@ -833,9 +832,8 @@ button {
   right: 8px;
   padding: 2px 6px;
   border-radius: 6px;
-  background: rgba(0, 0, 0, 0.75);
+  background: rgba(0, 0, 0, 0.82);
   border: 1px solid rgba(255, 255, 255, 0.15);
-  backdrop-filter: blur(6px);
   color: #fff;
   font-size: 0.66rem;
   font-weight: 700;
