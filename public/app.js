@@ -23,7 +23,11 @@
     page: 1,
     searchQuery: '',
     heroMovie: null,
+    heroSlides: [],
+    heroSlideIdx: 0,
     selectedMovie: null,
+    movieBrowseList: [],
+    movieBrowseIndex: -1,
     savedTab: 'bookmarks',
 
     // Active Watch Party Room
@@ -1065,19 +1069,113 @@
     return url.pathname + url.search + url.hash;
   }
 
+  const WORKSPACE_VIEWS = ['explore', 'rooms', 'friends', 'saved'];
+  const WORKSPACE_LABELS = {
+    explore: 'Каталог',
+    rooms: 'Комнаты',
+    friends: 'Друзья',
+    saved: 'Моё'
+  };
+  let viewTransitionTimer = null;
+  let desktopHudTimer = null;
+
+  function prefersReducedMotion() {
+    try {
+      return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch {
+      return false;
+    }
+  }
+
+  function updateDesktopSwitcherUi(activeView) {
+    const switcher = $('desktopSwitcher');
+    const isWorkspace = WORKSPACE_VIEWS.includes(activeView);
+    if (switcher) switcher.classList.toggle('hidden', !isWorkspace);
+    const lbl = $('desktopSwitchLabel');
+    if (lbl && isWorkspace) lbl.textContent = WORKSPACE_LABELS[activeView] || '';
+    document.querySelectorAll('#desktopSwitchPills .ds-dot').forEach(dot => {
+      dot.classList.toggle('active', dot.dataset.dsView === activeView);
+    });
+    document.querySelectorAll('#desktopSwitchHud .dsh-slot').forEach(slot => {
+      slot.classList.toggle('active', slot.dataset.hudView === activeView);
+    });
+  }
+
+  function flashDesktopHud(activeView) {
+    const hud = $('desktopSwitchHud');
+    if (!hud || !WORKSPACE_VIEWS.includes(activeView) || state.tvMode) return;
+    document.querySelectorAll('#desktopSwitchHud .dsh-slot').forEach(slot => {
+      slot.classList.toggle('active', slot.dataset.hudView === activeView);
+    });
+    hud.classList.add('visible');
+    clearTimeout(desktopHudTimer);
+    desktopHudTimer = setTimeout(() => {
+      hud.classList.remove('visible');
+    }, 1050);
+  }
+
+  function clearViewSlideClasses() {
+    if (viewTransitionTimer) {
+      clearTimeout(viewTransitionTimer);
+      viewTransitionTimer = null;
+    }
+    document.querySelectorAll('.view-page').forEach(p => {
+      p.classList.remove('is-leaving-left', 'is-leaving-right', 'is-entering-left', 'is-entering-right', 'is-dragging');
+      p.style.transform = '';
+      p.style.transition = '';
+      p.style.removeProperty('--drag-x');
+      p.style.removeProperty('--drag-scale');
+    });
+  }
+
   function switchView(viewName, opts = {}) {
     const safeView = VALID_VIEWS.has(viewName) ? viewName : 'explore';
     const prevView = state.currentView;
+    const prevEl = prevView ? $(`view-${prevView}`) : null;
+    const target = $(`view-${safeView}`);
+
     state.currentView = safeView;
     document.body.classList.toggle('in-room-view', safeView === 'room');
     if (safeView !== 'friends') document.body.classList.remove('in-friends-chat');
-    document.querySelectorAll('.view-page').forEach(p => p.classList.remove('active'));
-    const target = $(`view-${safeView}`);
-    if (target) target.classList.add('active');
+
+    clearViewSlideClasses();
+
+    const prevIdx = WORKSPACE_VIEWS.indexOf(prevView);
+    const nextIdx = WORKSPACE_VIEWS.indexOf(safeView);
+    const canSlide = opts.animate !== false &&
+      !state.tvMode &&
+      !prefersReducedMotion() &&
+      prevEl && target && prevEl !== target &&
+      prevIdx !== -1 && nextIdx !== -1;
+
+    document.querySelectorAll('.view-page').forEach(p => {
+      if (p !== target) p.classList.remove('active');
+    });
+
+    if (canSlide) {
+      const dir = (opts.direction === 1 || opts.direction === -1)
+        ? opts.direction
+        : (nextIdx > prevIdx ? 1 : -1);
+      if (typeof opts.dragX === 'number' && opts.dragX !== 0) {
+        prevEl.style.setProperty('--drag-x', `${Math.round(opts.dragX)}px`);
+      }
+      if (typeof opts.dragScale === 'number' && opts.dragScale !== 1) {
+        prevEl.style.setProperty('--drag-scale', opts.dragScale.toFixed(4));
+      }
+      prevEl.classList.add(dir > 0 ? 'is-leaving-left' : 'is-leaving-right');
+      target.classList.add('active', dir > 0 ? 'is-entering-right' : 'is-entering-left');
+      viewTransitionTimer = setTimeout(() => {
+        clearViewSlideClasses();
+      }, 420);
+      if (opts.showHud !== false) flashDesktopHud(safeView);
+    } else if (target) {
+      target.classList.add('active');
+    }
 
     document.querySelectorAll('.nav-item').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.view === safeView);
     });
+    updateDesktopSwitcherUi(safeView);
 
     // Show "Return to Room" pill in topbar if user is in a room but browsing catalog/friends
     const returnBtn = $('returnToRoomBtn');
@@ -1104,6 +1202,121 @@
     if (safeView === 'friends') loadFriends();
     if (safeView === 'saved') renderSavedGrid();
   }
+
+  function stepWorkspace(delta, wrap = false, extraOpts = {}) {
+    const idx = WORKSPACE_VIEWS.indexOf(state.currentView);
+    if (idx === -1) return false;
+    let nextIdx = idx + delta;
+    if (wrap) {
+      nextIdx = (nextIdx + WORKSPACE_VIEWS.length) % WORKSPACE_VIEWS.length;
+    } else if (nextIdx < 0 || nextIdx >= WORKSPACE_VIEWS.length) {
+      return false;
+    }
+    switchView(WORKSPACE_VIEWS[nextIdx], {
+      ...extraOpts,
+      direction: delta >= 0 ? 1 : -1,
+      showHud: true
+    });
+    return true;
+  }
+
+  $('desktopPrevBtn')?.addEventListener('click', () => stepWorkspace(-1, true));
+  $('desktopNextBtn')?.addEventListener('click', () => stepWorkspace(1, true));
+  document.querySelectorAll('#desktopSwitchPills .ds-dot').forEach(dot => {
+    dot.addEventListener('click', () => {
+      if (dot.dataset.dsView) switchView(dot.dataset.dsView, { showHud: true });
+    });
+  });
+
+  // Touch swipe between workspaces (Windows Virtual Desktop feel on mobile & touch)
+  (function setupWorkspaceSwipe() {
+    const vc = $('viewContainer');
+    if (!vc) return;
+    let startX = 0;
+    let startY = 0;
+    let startTime = 0;
+    let dragging = false;
+    let lockedAxis = '';
+    let activeEl = null;
+    let snapTimer = null;
+
+    function shouldIgnoreSwipe(target) {
+      if (!target || state.tvMode) return true;
+      if (!WORKSPACE_VIEWS.includes(state.currentView)) return true;
+      if (document.body.classList.contains('in-friends-chat')) return true;
+      if (document.querySelector('.modal-backdrop:not(.hidden)')) return true;
+      if (target.closest('.category-bar, .rooms-horizontal, .z01-episodes-strip, .hero-banner, input, textarea, select')) {
+        return true;
+      }
+      return false;
+    }
+
+    vc.addEventListener('touchstart', (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      if (shouldIgnoreSwipe(e.target)) return;
+      if (snapTimer) {
+        clearTimeout(snapTimer);
+        snapTimer = null;
+      }
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      startTime = Date.now();
+      dragging = true;
+      lockedAxis = '';
+      activeEl = $(`view-${state.currentView}`);
+    }, { passive: true });
+
+    vc.addEventListener('touchmove', (e) => {
+      if (!dragging || !e.touches || e.touches.length !== 1 || !activeEl) return;
+      const dx = e.touches[0].clientX - startX;
+      const dy = e.touches[0].clientY - startY;
+      if (!lockedAxis) {
+        if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+        lockedAxis = Math.abs(dx) > Math.abs(dy) * 1.35 ? 'x' : 'y';
+      }
+      if (lockedAxis !== 'x') return;
+      const idx = WORKSPACE_VIEWS.indexOf(state.currentView);
+      const atEdge = (idx === 0 && dx > 0) || (idx === WORKSPACE_VIEWS.length - 1 && dx < 0);
+      const damped = atEdge ? dx * 0.22 : dx * 0.55;
+      activeEl.classList.add('is-dragging');
+      activeEl.style.transition = 'none';
+      activeEl.style.transform = `translate3d(${Math.round(damped)}px, 0, 0) scale(${(1 - Math.min(Math.abs(damped) / 2400, 0.03)).toFixed(4)})`;
+    }, { passive: true });
+
+    function finishSwipe(endX) {
+      if (!dragging) return;
+      dragging = false;
+      const dx = endX - startX;
+      const dt = Math.max(1, Date.now() - startTime);
+      const vel = Math.abs(dx) / dt;
+      const el = activeEl;
+      activeEl = null;
+
+      if (lockedAxis === 'x' && (Math.abs(dx) > 64 || (vel > 0.45 && Math.abs(dx) > 34))) {
+        const delta = dx < 0 ? 1 : -1;
+        const damped = dx * 0.55;
+        const dragScale = 1 - Math.min(Math.abs(damped) / 2400, 0.03);
+        if (stepWorkspace(delta, false, { dragX: damped, dragScale })) return;
+      }
+
+      if (el && el.classList.contains('is-dragging')) {
+        el.style.transition = 'transform 0.26s cubic-bezier(0.22, 1, 0.36, 1)';
+        el.style.transform = 'translate3d(0, 0, 0) scale(1)';
+        snapTimer = setTimeout(() => {
+          snapTimer = null;
+          el.classList.remove('is-dragging');
+          el.style.transition = '';
+          el.style.transform = '';
+        }, 270);
+      }
+    }
+
+    vc.addEventListener('touchend', (e) => {
+      const t = e.changedTouches && e.changedTouches[0];
+      finishSwipe(t ? t.clientX : startX);
+    }, { passive: true });
+    vc.addEventListener('touchcancel', () => finishSwipe(startX), { passive: true });
+  })();
 
   window.addEventListener('popstate', () => {
     const path = window.location.pathname || '/';
@@ -1248,6 +1461,7 @@
       lastFocusedBeforeModal = document.activeElement;
     }
     el.classList.remove('hidden');
+    if (id === 'movieModal') document.body.classList.add('movie-showcase-open');
     const firstFocusable = el.querySelector('input:not([type="hidden"]):not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])');
     if (firstFocusable) {
       setTimeout(() => { try { firstFocusable.focus(); } catch {} }, 20);
@@ -1256,6 +1470,7 @@
   function closeModal(id) {
     const el = $(id);
     if (el) el.classList.add('hidden');
+    if (id === 'movieModal') document.body.classList.remove('movie-showcase-open');
     if (!document.querySelector('.modal-backdrop:not(.hidden)') && lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
       const prev = lastFocusedBeforeModal;
       lastFocusedBeforeModal = null;
@@ -1883,7 +2098,9 @@
             loadCatalog(true);
           });
         } else if (!state.searchQuery && state.page === 1) {
-          setHeroMovie(items[0]);
+          const withArt = items.filter(m => m && (m.backdrop || m.poster));
+          const spotlight = (withArt.length ? withArt : items).slice(0, 5);
+          setHeroSlides(spotlight);
         }
       }
       renderPosterCards(items, $('catalogGrid'), false);
@@ -1930,16 +2147,138 @@
     }
   }
 
-  function setHeroMovie(movie) {
+  let heroAutoTimer = null;
+  let heroHoverPaused = false;
+  let heroSlideAnimTimer = null;
+
+  function setHeroSlides(slides) {
+    state.heroSlides = Array.isArray(slides) ? slides.filter(Boolean) : [];
+    state.heroSlideIdx = 0;
+    renderHeroDots();
+    if (state.heroSlides.length > 0) {
+      setHeroMovie(state.heroSlides[0], 0);
+    }
+    restartHeroAutoplay();
+  }
+
+  function renderHeroDots() {
+    const dotsEl = $('heroDots');
+    const ctrls = $('heroControls');
+    const total = state.heroSlides.length;
+    if (ctrls) ctrls.classList.toggle('hidden', total <= 1);
+    if (!dotsEl) return;
+    dotsEl.innerHTML = '';
+    for (let i = 0; i < total; i++) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hero-dot' + (i === state.heroSlideIdx ? ' active' : '');
+      btn.setAttribute('aria-label', `Слайд ${i + 1}`);
+      btn.addEventListener('click', () => {
+        if (i === state.heroSlideIdx) return;
+        const dir = i > state.heroSlideIdx ? 1 : -1;
+        state.heroSlideIdx = i;
+        setHeroMovie(state.heroSlides[i], dir);
+        restartHeroAutoplay();
+      });
+      dotsEl.appendChild(btn);
+    }
+  }
+
+  function restartHeroAutoplay() {
+    if (heroAutoTimer) {
+      clearInterval(heroAutoTimer);
+      heroAutoTimer = null;
+    }
+    if (state.tvMode || prefersReducedMotion() || state.heroSlides.length <= 1) return;
+    heroAutoTimer = setInterval(() => {
+      if (heroHoverPaused || document.hidden || state.currentView !== 'explore' || state.searchQuery) return;
+      if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
+      stepHeroSlide(1);
+    }, 9000);
+  }
+
+  function stepHeroSlide(delta) {
+    const total = state.heroSlides.length;
+    if (total <= 1) return;
+    state.heroSlideIdx = (state.heroSlideIdx + delta + total) % total;
+    setHeroMovie(state.heroSlides[state.heroSlideIdx], delta >= 0 ? 1 : -1);
+    restartHeroAutoplay();
+  }
+
+  function setHeroMovie(movie, slideDir = 0) {
     if (!movie) return;
+    const prevMovie = state.heroMovie;
     state.heroMovie = movie;
+    const bgEl = $('heroBackdrop');
+    const prevEl = $('heroBackdropPrev');
+    const contentEl = $('heroContent');
     const bgUrl = movie.backdrop || movie.poster || '';
-    $('heroBackdrop').style.backgroundImage = bgUrl ? `url("${encodeURI(bgUrl)}")` : 'none';
+    const nextBgCss = bgUrl ? `url("${encodeURI(bgUrl)}")` : 'none';
+
+    if (slideDir !== 0 && prevMovie && bgEl && prevEl && !state.tvMode && !prefersReducedMotion()) {
+      clearTimeout(heroSlideAnimTimer);
+      prevEl.style.backgroundImage = bgEl.style.backgroundImage || 'none';
+      prevEl.classList.remove('hero-out-left', 'hero-out-right');
+      bgEl.classList.remove('hero-in-left', 'hero-in-right');
+      if (contentEl) contentEl.classList.remove('hero-content-in-left', 'hero-content-in-right');
+      void bgEl.offsetWidth;
+      bgEl.style.backgroundImage = nextBgCss;
+      prevEl.classList.add(slideDir > 0 ? 'hero-out-left' : 'hero-out-right');
+      bgEl.classList.add(slideDir > 0 ? 'hero-in-right' : 'hero-in-left');
+      if (contentEl) contentEl.classList.add(slideDir > 0 ? 'hero-content-in-right' : 'hero-content-in-left');
+      heroSlideAnimTimer = setTimeout(() => {
+        prevEl.classList.remove('hero-out-left', 'hero-out-right');
+        bgEl.classList.remove('hero-in-left', 'hero-in-right');
+        if (contentEl) contentEl.classList.remove('hero-content-in-left', 'hero-content-in-right');
+      }, 460);
+    } else if (bgEl) {
+      bgEl.style.backgroundImage = nextBgCss;
+    }
+
     $('heroType').textContent = movie.type === 'tv' ? 'Сериал' : 'Фильм';
     $('heroRating').textContent = movie.vote_average ? `★ ${movie.vote_average}` : '★ Новинка';
     $('heroYear').textContent = movie.year || '';
     $('heroTitle').textContent = movie.title;
+    if ($('heroOverview')) {
+      $('heroOverview').textContent = movie.overview || '';
+      $('heroOverview').classList.toggle('hidden', !movie.overview);
+    }
+    const total = Math.max(1, state.heroSlides.length || 1);
+    const curNum = String((state.heroSlideIdx || 0) + 1).padStart(2, '0');
+    const totNum = String(total).padStart(2, '0');
+    if ($('heroSlideCounter')) $('heroSlideCounter').textContent = `${curNum} / ${totNum}`;
+    document.querySelectorAll('#heroDots .hero-dot').forEach((d, idx) => {
+      d.classList.toggle('active', idx === state.heroSlideIdx);
+    });
   }
+
+  $('heroPrevBtn')?.addEventListener('click', () => stepHeroSlide(-1));
+  $('heroNextBtn')?.addEventListener('click', () => stepHeroSlide(1));
+  $('heroBanner')?.addEventListener('mouseenter', () => { heroHoverPaused = true; });
+  $('heroBanner')?.addEventListener('mouseleave', () => { heroHoverPaused = false; });
+
+  // Swipe left/right on Hero Spotlight to flip featured films
+  (function setupHeroSwipe() {
+    const hb = $('heroBanner');
+    if (!hb) return;
+    let sx = 0, sy = 0;
+    hb.addEventListener('touchstart', (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      sx = e.touches[0].clientX;
+      sy = e.touches[0].clientY;
+      heroHoverPaused = true;
+    }, { passive: true });
+    hb.addEventListener('touchend', (e) => {
+      heroHoverPaused = false;
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!t) return;
+      const dx = t.clientX - sx;
+      const dy = t.clientY - sy;
+      if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        stepHeroSlide(dx < 0 ? 1 : -1);
+      }
+    }, { passive: true });
+  })();
 
   $('heroWatchPartyBtn').addEventListener('click', () => {
     if (state.heroMovie) startRoomWithMovie(state.heroMovie, true);
@@ -2118,30 +2457,209 @@
     searchInput.blur();
   });
 
-  // ================= MOVIE MODAL =================
-  async function openMovieModal(movie) {
+  // ================= FULL-WINDOW MOVIE SHOWCASE MODAL =================
+  let movieSlideAnimTimer = null;
+
+  function formatRuntimeRu(mins) {
+    const n = Number(mins) || 0;
+    if (n <= 0) return '';
+    const h = Math.floor(n / 60);
+    const m = n % 60;
+    if (h > 0 && m > 0) return `${h} ч ${m} мин`;
+    if (h > 0) return `${h} ч`;
+    return `${m} мин`;
+  }
+
+  function formatSeasonsRu(count) {
+    const n = Number(count) || 0;
+    if (n <= 0) return '';
+    const mod10 = n % 10;
+    const mod100 = n % 100;
+    if (mod10 === 1 && mod100 !== 11) return `${n} сезон`;
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} сезона`;
+    return `${n} сезонов`;
+  }
+
+  function resolveMovieBrowseContext(movie) {
+    const key = movieKey(movie);
+    const candidates = [];
+    if (state.currentView === 'saved') {
+      const savedList = state.savedTab === 'history'
+        ? (state.history || []).map(h => h.movie).filter(Boolean)
+        : (state.bookmarks || []);
+      candidates.push(savedList, state.catalogItems || []);
+    } else {
+      candidates.push(
+        state.catalogItems || [],
+        state.heroSlides || [],
+        state.bookmarks || [],
+        (state.history || []).map(h => h.movie).filter(Boolean)
+      );
+    }
+    for (const list of candidates) {
+      if (!Array.isArray(list) || !list.length) continue;
+      const idx = list.findIndex(x => x && (movieKey(x) === key || String(x.id) === String(movie.id)));
+      if (idx !== -1) return { list, index: idx };
+    }
+    return { list: [movie], index: 0 };
+  }
+
+  function applyMovieExtraMeta(movie) {
+    const rtEl = $('modalRuntime');
+    const seEl = $('modalSeasons');
+    const gnEl = $('modalGenres');
+    const rtText = formatRuntimeRu(movie?.runtime);
+    if (rtEl) {
+      rtEl.textContent = rtText;
+      rtEl.classList.toggle('hidden', !rtText);
+    }
+    const seText = (movie?.type === 'tv' || movie?.serial === 1) ? formatSeasonsRu(movie?.number_of_seasons) : '';
+    if (seEl) {
+      seEl.textContent = seText;
+      seEl.classList.toggle('hidden', !seText);
+    }
+    if (gnEl) {
+      const genres = Array.isArray(movie?.genres) ? movie.genres.filter(Boolean).slice(0, 4) : [];
+      gnEl.textContent = genres.join('  ·  ');
+      gnEl.classList.toggle('hidden', !genres.length);
+    }
+  }
+
+  function syncModalOverviewClamp(reset = true) {
+    const ov = $('modalOverview');
+    const toggle = $('modalOverviewToggle');
+    if (!ov || !toggle) return;
+    if (reset) {
+      ov.classList.remove('is-clamped');
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.textContent = 'Читать полностью';
+    }
+    const text = (ov.textContent || '').trim();
+    const isMobile = window.innerWidth <= 900;
+    const minLen = isMobile ? 135 : 220;
+    if (text.length <= minLen) {
+      ov.classList.remove('is-clamped');
+      toggle.classList.add('hidden');
+      return;
+    }
+    if (reset) {
+      ov.classList.add('is-clamped');
+    }
+    requestAnimationFrame(() => {
+      if (!ov.classList.contains('is-clamped')) return;
+      const isOverflowing = ov.scrollHeight > ov.clientHeight + 4;
+      toggle.classList.toggle('hidden', !isOverflowing);
+      if (!isOverflowing) ov.classList.remove('is-clamped');
+    });
+  }
+
+  $('modalOverviewToggle')?.addEventListener('click', () => {
+    const ov = $('modalOverview');
+    const toggle = $('modalOverviewToggle');
+    if (!ov || !toggle) return;
+    const expanding = ov.classList.contains('is-clamped');
+    ov.classList.toggle('is-clamped', !expanding);
+    toggle.setAttribute('aria-expanded', expanding ? 'true' : 'false');
+    toggle.textContent = expanding ? 'Свернуть' : 'Читать полностью';
+  });
+
+  function updateMovieShowcasePager() {
+    const total = state.movieBrowseList.length;
+    const idx = state.movieBrowseIndex;
+    const hasMany = total > 1 && idx >= 0;
+    const pager = $('movieShowcasePager');
+    const counter = $('movieModalCounter');
+    if (pager) pager.classList.toggle('hidden', !hasMany);
+    if (counter && hasMany) {
+      counter.textContent = `${String(idx + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
+    }
+    if ($('moviePrevBtn')) $('moviePrevBtn').classList.toggle('hidden', !hasMany);
+    if ($('movieNextBtn')) $('movieNextBtn').classList.toggle('hidden', !hasMany);
+  }
+
+  async function openMovieModal(movie, opts = {}) {
     if (!movie) return;
+    const slideDir = opts.slideDir || 0;
+    const backdropEl = $('modalBackdrop');
+    const ghostEl = $('modalBackdropGhost');
+    const stageEl = $('movieStageLayer');
+    const wasAlreadyOpen = !$('movieModal')?.classList.contains('hidden');
+
+    // Snapshot previous artwork for Windows Virtual Desktop slide transition between films
+    if (wasAlreadyOpen && slideDir !== 0 && backdropEl && ghostEl && stageEl && !state.tvMode && !prefersReducedMotion()) {
+      clearTimeout(movieSlideAnimTimer);
+      ghostEl.style.setProperty('--modal-bg-desktop', backdropEl.style.getPropertyValue('--modal-bg-desktop') || backdropEl.style.backgroundImage || 'none');
+      ghostEl.style.setProperty('--modal-bg-mobile', backdropEl.style.getPropertyValue('--modal-bg-mobile') || backdropEl.style.backgroundImage || 'none');
+      ghostEl.style.backgroundImage = backdropEl.style.backgroundImage || 'none';
+      ghostEl.style.removeProperty('--drag-x');
+      ghostEl.style.removeProperty('--drag-scale');
+      if (typeof opts.dragX === 'number' && opts.dragX !== 0) {
+        ghostEl.style.setProperty('--drag-x', `${Math.round(opts.dragX)}px`);
+      }
+      if (typeof opts.dragScale === 'number' && opts.dragScale !== 1) {
+        ghostEl.style.setProperty('--drag-scale', opts.dragScale.toFixed(4));
+      }
+      ghostEl.classList.remove('movie-out-left', 'movie-out-right');
+      stageEl.classList.remove('movie-in-left', 'movie-in-right');
+      void stageEl.offsetWidth;
+      ghostEl.classList.add(slideDir > 0 ? 'movie-out-left' : 'movie-out-right');
+      stageEl.classList.add(slideDir > 0 ? 'movie-in-right' : 'movie-in-left');
+      movieSlideAnimTimer = setTimeout(() => {
+        ghostEl.classList.remove('movie-out-left', 'movie-out-right');
+        stageEl.classList.remove('movie-in-left', 'movie-in-right');
+        ghostEl.style.removeProperty('--drag-x');
+        ghostEl.style.removeProperty('--drag-scale');
+      }, 420);
+    }
+
     state.selectedMovie = movie;
+    if (!opts.keepBrowseList) {
+      const ctx = resolveMovieBrowseContext(movie);
+      state.movieBrowseList = ctx.list;
+      state.movieBrowseIndex = ctx.index;
+    }
+
     try {
-      if ($('modalBackdrop')) {
-        const mb = movie.backdrop || movie.poster || '';
-        $('modalBackdrop').style.backgroundImage = mb ? `url("${encodeURI(mb)}")` : 'none';
+      const desktopBg = movie.backdrop || movie.poster || '';
+      const mobileBg = movie.poster || movie.backdrop || '';
+      if (backdropEl) {
+        const dCss = desktopBg ? `url("${encodeURI(desktopBg)}")` : 'none';
+        const mCss = mobileBg ? `url("${encodeURI(mobileBg)}")` : 'none';
+        backdropEl.style.backgroundImage = dCss;
+        backdropEl.style.setProperty('--modal-bg-desktop', dCss);
+        backdropEl.style.setProperty('--modal-bg-mobile', mCss);
       }
       if ($('modalPoster')) {
-        $('modalPoster').src = movie.poster || movie.backdrop || '';
+        const pUrl = movie.poster || movie.backdrop || '';
+        $('modalPoster').src = pUrl;
         $('modalPoster').alt = movie.title || '';
+        $('modalPoster').parentElement?.classList.toggle('hidden', !pUrl);
       }
       if ($('modalType')) $('modalType').textContent = movie.type === 'tv' ? 'Сериал' : 'Фильм';
-      if ($('modalRating')) $('modalRating').textContent = movie.vote_average ? `★ ${movie.vote_average}` : '★ —';
-      if ($('modalYear')) $('modalYear').textContent = movie.year || '';
+      if ($('modalRating')) {
+        $('modalRating').textContent = movie.vote_average ? `★ ${movie.vote_average}` : '★ Скоро';
+      }
+      if ($('modalYear')) {
+        $('modalYear').textContent = movie.year || '';
+        $('modalYear').classList.toggle('hidden', !movie.year);
+      }
       if ($('modalTitle')) $('modalTitle').textContent = movie.title || '';
       if ($('modalOrigTitle')) {
-        $('modalOrigTitle').textContent = movie.original_title && movie.original_title !== movie.title ? movie.original_title : '';
+        const orig = movie.original_title && movie.original_title !== movie.title ? movie.original_title : '';
+        $('modalOrigTitle').textContent = orig;
+        $('modalOrigTitle').classList.toggle('hidden', !orig);
       }
-      if ($('modalOverview')) $('modalOverview').textContent = movie.overview || 'Описание скоро появится.';
+      if ($('modalOverview')) {
+        $('modalOverview').textContent = movie.overview || 'Описание скоро появится.';
+      }
       if ($('modalStartPublicRoomLabel')) {
         $('modalStartPublicRoomLabel').textContent = movie.type === 'tv' ? 'Смотреть сериал' : 'Смотреть фильм';
       }
+      applyMovieExtraMeta(movie);
+      updateMovieShowcasePager();
+
+      const scrollWrap = document.querySelector('#movieModal .movie-showcase-scroll');
+      if (scrollWrap) scrollWrap.scrollTop = 0;
 
       const targetMKey = movieKey(movie);
       const isBookmarked = Array.isArray(state.bookmarks) && state.bookmarks.some(m => movieKey(m) === targetMKey);
@@ -2153,22 +2671,37 @@
       if ($('modalAddToQueueBtn')) {
         $('modalAddToQueueBtn').classList.toggle('hidden', !state.room);
       }
-      openModal('movieModal');
+      if (!wasAlreadyOpen) {
+        openModal('movieModal');
+      }
+      syncModalOverviewClamp(true);
 
       // Auto-focus primary Watch button so Smart TV remote OK/Enter immediately starts watching
-      setTimeout(() => {
-        const primaryBtn = state.room ? $('modalPlayInCurrentRoomBtn') : $('modalStartPublicRoomBtn');
-        if (primaryBtn && !primaryBtn.classList.contains('hidden')) {
-          primaryBtn.focus();
-        }
-      }, 50);
+      if (!wasAlreadyOpen) {
+        setTimeout(() => {
+          const primaryBtn = state.room ? $('modalPlayInCurrentRoomBtn') : $('modalStartPublicRoomBtn');
+          if (primaryBtn && !primaryBtn.classList.contains('hidden')) {
+            primaryBtn.focus();
+          }
+        }, 50);
+      }
 
-      // Enrich details in background (imdb_id, kinopoisk_id)
+      // Enrich details in background (imdb_id, kinopoisk_id, runtime, genres, high-res backdrop)
       try {
         const det = await api(`/api/catalog/details?id=${encodeURIComponent(movie.id)}&type=${encodeURIComponent(movie.type || 'movie')}`);
         if (det.movie && state.selectedMovie && String(state.selectedMovie.id) === String(movie.id)) {
           state.selectedMovie = det.movie;
-          if (det.movie.overview && $('modalOverview')) $('modalOverview').textContent = det.movie.overview;
+          if (det.movie.overview && $('modalOverview')) {
+            const wasExpanded = $('modalOverviewToggle')?.getAttribute('aria-expanded') === 'true';
+            $('modalOverview').textContent = det.movie.overview;
+            syncModalOverviewClamp(!wasExpanded);
+          }
+          applyMovieExtraMeta(det.movie);
+          if (det.movie.backdrop && backdropEl && !movie.backdrop) {
+            const dCss = `url("${encodeURI(det.movie.backdrop)}")`;
+            backdropEl.style.backgroundImage = dCss;
+            backdropEl.style.setProperty('--modal-bg-desktop', dCss);
+          }
         }
       } catch {}
     } catch (err) {
@@ -2177,21 +2710,99 @@
     }
   }
 
+  function navigateMovieModal(delta, extraOpts = {}) {
+    const list = state.movieBrowseList;
+    if (!Array.isArray(list) || list.length <= 1) return false;
+    const nextIdx = (state.movieBrowseIndex + delta + list.length) % list.length;
+    state.movieBrowseIndex = nextIdx;
+    openMovieModal(list[nextIdx], { ...extraOpts, slideDir: delta >= 0 ? 1 : -1, keepBrowseList: true });
+    return true;
+  }
+
+  $('moviePrevBtn')?.addEventListener('click', () => navigateMovieModal(-1));
+  $('movieNextBtn')?.addEventListener('click', () => navigateMovieModal(1));
+
+  // Touch swipe inside full-window movie showcase to flip between covers
+  (function setupMovieModalSwipe() {
+    const modal = $('movieModal');
+    const stage = $('movieStageLayer');
+    if (!modal || !stage) return;
+    let sx = 0, sy = 0, st = 0, active = false, axis = '', snapTimer = null;
+    modal.addEventListener('touchstart', (e) => {
+      if (state.tvMode || !e.touches || e.touches.length !== 1) return;
+      if (state.movieBrowseList.length <= 1) return;
+      if (snapTimer) {
+        clearTimeout(snapTimer);
+        snapTimer = null;
+      }
+      sx = e.touches[0].clientX;
+      sy = e.touches[0].clientY;
+      st = Date.now();
+      active = true;
+      axis = '';
+    }, { passive: true });
+    modal.addEventListener('touchmove', (e) => {
+      if (!active || !e.touches || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - sx;
+      const dy = e.touches[0].clientY - sy;
+      if (!axis) {
+        if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+        axis = Math.abs(dx) > Math.abs(dy) * 1.35 ? 'x' : 'y';
+      }
+      if (axis !== 'x') return;
+      const damped = dx * 0.55;
+      stage.style.transition = 'none';
+      stage.style.transform = `translate3d(${Math.round(damped)}px, 0, 0) scale(${(1 - Math.min(Math.abs(damped) / 2600, 0.03)).toFixed(4)})`;
+    }, { passive: true });
+    function endMovieSwipe(ex) {
+      if (!active) return;
+      active = false;
+      const dx = ex - sx;
+      const dt = Math.max(1, Date.now() - st);
+      const vel = Math.abs(dx) / dt;
+      if (axis === 'x' && (Math.abs(dx) > 58 || (vel > 0.42 && Math.abs(dx) > 30))) {
+        const damped = dx * 0.55;
+        const dragScale = 1 - Math.min(Math.abs(damped) / 2600, 0.03);
+        stage.style.transition = '';
+        stage.style.transform = '';
+        navigateMovieModal(dx < 0 ? 1 : -1, { dragX: damped, dragScale });
+        return;
+      }
+      if (axis === 'x' && Math.abs(dx) > 4) {
+        stage.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
+        stage.style.transform = 'translate3d(0, 0, 0) scale(1)';
+        snapTimer = setTimeout(() => {
+          snapTimer = null;
+          stage.style.transition = '';
+          stage.style.transform = '';
+        }, 250);
+      } else {
+        stage.style.transition = '';
+        stage.style.transform = '';
+      }
+    }
+    modal.addEventListener('touchend', (e) => {
+      const t = e.changedTouches && e.changedTouches[0];
+      endMovieSwipe(t ? t.clientX : sx);
+    }, { passive: true });
+    modal.addEventListener('touchcancel', () => endMovieSwipe(sx), { passive: true });
+  })();
+
   $('modalStartPublicRoomBtn').addEventListener('click', () => {
     if (!state.selectedMovie) return;
-    $('movieModal').classList.add('hidden');
+    closeModal('movieModal');
     startRoomWithMovie(state.selectedMovie, true);
   });
 
   $('modalStartPrivateRoomBtn').addEventListener('click', () => {
     if (!state.selectedMovie) return;
-    $('movieModal').classList.add('hidden');
+    closeModal('movieModal');
     startRoomWithMovie(state.selectedMovie, false);
   });
 
   $('modalPlayInCurrentRoomBtn').addEventListener('click', async () => {
     if (!state.selectedMovie || !state.room) return;
-    $('movieModal').classList.add('hidden');
+    closeModal('movieModal');
     switchView('room');
     await loadZ01ForMovieInRoom(state.selectedMovie, true);
   });
@@ -2199,7 +2810,7 @@
   $('modalAddToQueueBtn')?.addEventListener('click', () => {
     if (!state.selectedMovie || !state.room) return;
     socket.emit('room:queue_add', { movie: state.selectedMovie });
-    $('movieModal').classList.add('hidden');
+    closeModal('movieModal');
   });
 
   function updateModalBookmarkUi(isBookmarked) {
@@ -2310,7 +2921,21 @@
     const grid = $('publicRoomsGrid');
     grid.innerHTML = '';
     if (roomsList.length === 0) {
-      grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:48px 20px;color:var(--text-muted);">Сейчас нет открытых комнат. Выберите любой фильм в каталоге или нажмите «+ Создать комнату»!</div>';
+      grid.innerHTML = `
+        <div class="rooms-empty-card">
+          <div class="rooms-empty-ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+          </div>
+          <div class="rooms-empty-title">Сейчас нет открытых комнат</div>
+          <div class="rooms-empty-sub">Запустите любой фильм из каталога или создайте свою комнату для совместного просмотра с друзьями</div>
+          <div class="rooms-empty-actions">
+            <button type="button" class="btn primary" id="emptyRoomsCreateBtn">+ Создать комнату</button>
+            <button type="button" class="btn glass" id="emptyRoomsCatalogBtn">Выбрать фильм</button>
+          </div>
+        </div>
+      `;
+      $('emptyRoomsCreateBtn')?.addEventListener('click', () => $('createCustomRoomBtn')?.click());
+      $('emptyRoomsCatalogBtn')?.addEventListener('click', () => switchView('explore', { showHud: true }));
       return;
     }
     roomsList.forEach(r => grid.appendChild(createRoomCardEl(r)));
@@ -4420,6 +5045,44 @@
     }
 
     const anyModalOpen = document.querySelectorAll('.modal-backdrop:not(.hidden)').length > 0;
+
+    // Full-window Movie Showcase horizontal flip (ArrowLeft / ArrowRight)
+    if (!state.tvMode && !$('movieModal')?.classList.contains('hidden')) {
+      if (key === 'ArrowRight' || kc === 39) {
+        if (navigateMovieModal(1)) {
+          e.preventDefault();
+          return;
+        }
+      } else if (key === 'ArrowLeft' || kc === 37) {
+        if (navigateMovieModal(-1)) {
+          e.preventDefault();
+          return;
+        }
+      }
+    }
+
+    // Windows Virtual Desktop spatial workspace switching (Ctrl+Shift+←/→, Alt+←/→, Ctrl+Win+←/→, Ctrl+Shift+D, Ctrl+Win+D, Alt+D)
+    if (!state.tvMode && !anyModalOpen && WORKSPACE_VIEWS.includes(state.currentView)) {
+      const code = e.code || '';
+      const hasWorkspaceMod = e.altKey || (e.ctrlKey && e.metaKey) || (e.ctrlKey && e.shiftKey);
+      if (hasWorkspaceMod && (key === 'ArrowRight' || kc === 39)) {
+        e.preventDefault();
+        stepWorkspace(1, false);
+        return;
+      }
+      if (hasWorkspaceMod && (key === 'ArrowLeft' || kc === 37)) {
+        e.preventDefault();
+        stepWorkspace(-1, false);
+        return;
+      }
+      if ((code === 'KeyD' || key.toLowerCase() === 'd' || key.toLowerCase() === 'в') &&
+          ((e.ctrlKey && e.shiftKey) || (e.ctrlKey && e.metaKey) || (e.altKey && !e.ctrlKey))) {
+        e.preventDefault();
+        stepWorkspace(1, true);
+        return;
+      }
+    }
+
     const dirMap = {
       ArrowLeft: 'left', 37: 'left',
       ArrowRight: 'right', 39: 'right',

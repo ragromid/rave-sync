@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
-  <meta name="theme-color" content="#090B0E" />
+  <meta name="theme-color" content="#06070A" />
   <meta name="robots" content="noindex, nofollow, noarchive" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" href="/icon-192.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json" />
-  <link rel="stylesheet" href="/styles.css?v=20261208_oulo_51" />
+  <link rel="stylesheet" href="/styles.css?v=20261208_oulo_54" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -39,6 +39,23 @@
       </form>
 
       <div class="topbar-actions">
+        <!-- Virtual Desktop Spatial Switcher (Windows Ctrl+Win+D style) -->
+        <div class="desktop-switcher" id="desktopSwitcher" aria-label="Переключение экранов">
+          <button type="button" id="desktopPrevBtn" class="ds-arrow" title="Предыдущий экран (Ctrl + Shift + ←)" aria-label="Предыдущий экран">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <div class="ds-track" id="desktopSwitchPills">
+            <button type="button" class="ds-dot active" data-ds-view="explore" title="Каталог" aria-label="Каталог"></button>
+            <button type="button" class="ds-dot" data-ds-view="rooms" title="Комнаты" aria-label="Комнаты"></button>
+            <button type="button" class="ds-dot" data-ds-view="friends" title="Друзья" aria-label="Друзья"></button>
+            <button type="button" class="ds-dot" data-ds-view="saved" title="Моё" aria-label="Моё"></button>
+          </div>
+          <span class="ds-label" id="desktopSwitchLabel">Каталог</span>
+          <button type="button" id="desktopNextBtn" class="ds-arrow" title="Следующий экран (Ctrl + Shift + → / Ctrl + Shift + D)" aria-label="Следующий экран">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </div>
+
         <!-- Active room mini-pill when browsing catalog while in a room -->
         <button id="returnToRoomBtn" class="pill-btn accent pulse hidden" title="Вернуться в комнату">
           <span>🔴</span><span class="hide-sm">&nbsp;В комнату</span>
@@ -94,32 +111,66 @@
       </nav>
 
       <!-- Views Container -->
-      <main class="view-container">
-        <!-- VIEW 1: EXPLORE (Lampa Catalog + Active Rave Rooms Strip) -->
-        <section id="view-explore" class="view-page active">
-          <!-- Hero Spotlight -->
+      <main class="view-container" id="viewContainer">
+        <!-- Floating OS-style Desktop Switcher HUD -->
+        <div id="desktopSwitchHud" class="desktop-switch-hud" aria-hidden="true">
+          <div class="dsh-inner">
+            <span class="dsh-slot active" data-hud-view="explore">Каталог</span>
+            <span class="dsh-slot" data-hud-view="rooms">Комнаты</span>
+            <span class="dsh-slot" data-hud-view="friends">Друзья</span>
+            <span class="dsh-slot" data-hud-view="saved">Моё</span>
+          </div>
+        </div>
+
+        <!-- VIEW 1: EXPLORE (Full-Bleed Cinematic Stage + Catalog) -->
+        <section id="view-explore" class="view-page view-explore-page active">
+          <!-- Full-Bleed Hero Spotlight Theater -->
           <div id="heroBanner" class="hero-banner">
+            <div class="hero-backdrop hero-backdrop-prev" id="heroBackdropPrev"></div>
             <div class="hero-backdrop" id="heroBackdrop"></div>
             <div class="hero-gradient"></div>
-            <div class="hero-content">
-              <div class="hero-badges">
-                <span class="badge accent" id="heroType">Фильм</span>
-                <span class="badge star" id="heroRating">★ 8.5</span>
-                <span class="badge" id="heroYear">2025</span>
+            <div class="hero-vignette"></div>
+            <div class="hero-stage-inner">
+              <div class="hero-content" id="heroContent">
+                <div class="hero-eyebrow">
+                  <span class="hero-kicker-dot"></span>
+                  <span class="hero-kicker-text">ПРЕМЬЕРА НА ЭКРАНЕ</span>
+                  <span class="hero-slide-counter" id="heroSlideCounter">01 / 05</span>
+                </div>
+                <div class="hero-badges">
+                  <span class="badge accent" id="heroType">Фильм</span>
+                  <span class="badge star" id="heroRating">★ 8.5</span>
+                  <span class="badge" id="heroYear">2025</span>
+                </div>
+                <h1 id="heroTitle" class="hero-title">Загрузка...</h1>
+                <p id="heroOverview" class="hero-overview"></p>
+                <div class="hero-actions">
+                  <button id="heroWatchPartyBtn" class="btn primary hero-cta-primary">
+                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                    <span>Смотреть вместе</span>
+                  </button>
+                  <button id="heroDetailsBtn" class="btn glass hero-cta-secondary">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                    <span>На весь экран</span>
+                  </button>
+                </div>
               </div>
-              <h1 id="heroTitle" class="hero-title">Загрузка...</h1>
-              <div class="hero-actions">
-                <button id="heroWatchPartyBtn" class="btn primary">
-                  <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-                  <span>Смотреть вместе</span>
-                </button>
-                <button id="heroDetailsBtn" class="btn glass">
-                  <span>Подробнее</span>
-                </button>
+
+              <div class="hero-controls" id="heroControls">
+                <div class="hero-dots" id="heroDots" role="tablist" aria-label="Подборка на главном экране"></div>
+                <div class="hero-arrows">
+                  <button type="button" id="heroPrevBtn" class="hero-arrow-btn" title="Предыдущий фильм" aria-label="Предыдущий фильм">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                  </button>
+                  <button type="button" id="heroNextBtn" class="hero-arrow-btn" title="Следующий фильм" aria-label="Следующий фильм">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
 
+          <div class="explore-body">
           <!-- Live Rave Rooms Strip (if any active) -->
           <div id="liveRoomsStripWrap" class="section-block hidden">
             <div class="section-head">
@@ -173,6 +224,7 @@
               <span class="infinite-dot"></span>
             </div>
             <button id="loadMoreCatalogBtn" class="btn glass hidden">Показать ещё</button>
+          </div>
           </div>
         </section>
 
@@ -568,47 +620,94 @@
   </div>
 
   <div id="modalRoot">
-  <!-- MODAL 1: MOVIE DETAILS & START WATCH PARTY -->
-  <div id="movieModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-    <div class="modal-card movie-modal-card">
-      <button class="modal-close" data-close="movieModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-      <div class="movie-modal-hero" id="modalBackdrop">
-        <div class="movie-modal-gradient"></div>
-        <img id="modalPoster" class="movie-modal-poster" src="" alt="" />
-        <div class="movie-modal-info">
-          <div class="hero-badges">
-            <span class="badge accent" id="modalType">Фильм</span>
-            <span class="badge star" id="modalRating">★ 8.0</span>
-            <span class="badge" id="modalYear">2024</span>
-          </div>
-          <h2 id="modalTitle">Название</h2>
-          <div id="modalOrigTitle" class="modal-orig-title"></div>
+  <!-- MODAL 1: FULL-WINDOW IMMERSIVE MOVIE SHOWCASE -->
+  <div id="movieModal" class="modal-backdrop movie-showcase-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card movie-modal-card movie-showcase-card">
+      <!-- Ghost backdrop for Windows-desktop horizontal slide out -->
+      <div id="modalBackdropGhost" class="movie-showcase-bg-ghost" aria-hidden="true"></div>
+
+      <!-- Floating Top Showcase Bar (Stationary above sliding cover stage) -->
+      <div class="movie-showcase-topbar">
+        <button type="button" class="movie-back-pill" data-close="movieModal" aria-label="Назад к каталогу">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          <span>Назад</span>
+        </button>
+
+        <div class="movie-showcase-pager" id="movieShowcasePager">
+          <span id="movieModalCounter" class="movie-counter-text">01 / 20</span>
+          <span class="movie-pager-hint hide-sm">← / → листать</span>
+        </div>
+
+        <div class="movie-showcase-nav">
+          <button type="button" id="moviePrevBtn" class="movie-nav-btn" title="Предыдущий фильм (←)" aria-label="Предыдущий фильм">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <button type="button" id="movieNextBtn" class="movie-nav-btn" title="Следующий фильм (→)" aria-label="Следующий фильм">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+          <button class="modal-close movie-showcase-close" data-close="movieModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
       </div>
-      <div class="movie-modal-body">
-        <p id="modalOverview" class="movie-overview"></p>
-        <div class="movie-modal-actions">
-          <button id="modalPlayInCurrentRoomBtn" class="btn primary full hidden">
-            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-            <span>Включить в этой комнате</span>
-          </button>
-          <button id="modalAddToQueueBtn" class="btn glass full hidden">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-            <span>В очередь комнаты</span>
-          </button>
-          <button id="modalStartPublicRoomBtn" class="btn primary full">
-            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-            <span id="modalStartPublicRoomLabel">Смотреть фильм</span>
-          </button>
-          <div class="movie-modal-secondary-row">
-            <button id="modalStartPrivateRoomBtn" class="btn glass flex-1">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-              <span>Приватная комната</span>
-            </button>
-            <button id="modalBookmarkBtn" class="btn glass" title="В закладки">
-              <svg id="modalBookmarkIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
-              <span id="modalBookmarkLabel">В закладки</span>
-            </button>
+
+      <!-- Sliding Full-Window Stage -->
+      <div id="movieStageLayer" class="movie-stage-layer">
+        <!-- Full-Window Edge-to-Edge Cover -->
+        <div class="movie-modal-hero" id="modalBackdrop">
+          <div class="movie-modal-gradient"></div>
+          <div class="movie-modal-vignette"></div>
+        </div>
+
+        <!-- Bottom Editorial Overlay Living Naturally on the Cover -->
+        <div class="movie-showcase-scroll">
+          <div class="movie-showcase-stage">
+            <div class="movie-poster-frame">
+              <img id="modalPoster" class="movie-modal-poster" src="" alt="" />
+            </div>
+
+            <div class="movie-modal-body movie-showcase-content">
+              <div class="movie-modal-info">
+                <div class="hero-badges movie-meta-row">
+                  <span class="badge accent" id="modalType">Фильм</span>
+                  <span class="badge star" id="modalRating">★ 8.0</span>
+                  <span class="badge" id="modalYear">2024</span>
+                  <span class="badge subtle hidden" id="modalRuntime"></span>
+                  <span class="badge subtle hidden" id="modalSeasons"></span>
+                </div>
+                <h2 id="modalTitle" class="movie-showcase-title">Название</h2>
+                <div id="modalOrigTitle" class="modal-orig-title"></div>
+                <div id="modalGenres" class="movie-genres-line hidden"></div>
+              </div>
+
+              <div class="movie-overview-wrap">
+                <p id="modalOverview" class="movie-overview"></p>
+                <button type="button" id="modalOverviewToggle" class="movie-overview-toggle hidden" aria-expanded="false">Читать полностью</button>
+              </div>
+
+              <div class="movie-modal-actions">
+                <button id="modalPlayInCurrentRoomBtn" class="btn primary movie-cta-main hidden">
+                  <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                  <span>Включить в этой комнате</span>
+                </button>
+                <button id="modalStartPublicRoomBtn" class="btn primary movie-cta-main">
+                  <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                  <span id="modalStartPublicRoomLabel">Смотреть фильм</span>
+                </button>
+                <div class="movie-modal-secondary-row">
+                  <button id="modalStartPrivateRoomBtn" class="btn glass movie-cta-sec">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                    <span>Приватная</span>
+                  </button>
+                  <button id="modalAddToQueueBtn" class="btn glass movie-cta-sec hidden">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                    <span>В очередь</span>
+                  </button>
+                  <button id="modalBookmarkBtn" class="btn glass movie-cta-sec" title="В закладки">
+                    <svg id="modalBookmarkIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+                    <span id="modalBookmarkLabel">В закладки</span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1281,7 +1380,7 @@
         modern = typeof Object.entries === 'function' && typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261208_oulo_51';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261208_oulo_54';
       document.body.appendChild(s);
     })();
   </script>
