@@ -172,6 +172,66 @@ function stripAdsFromM3u8(m3u8Text, baseUrlStr = '') {
   return out.join('\n');
 }
 
+function resolutionToQualityLabel(width, height) {
+  const w = Number(width) || 0;
+  const h = Number(height) || 0;
+  if (w >= 3200 || h >= 1900) return '2160p';
+  if (w >= 2300 || h >= 1300) return '1440p';
+  if (w >= 1750 || h >= 980) return '1080p';
+  if (w >= 1150 || h >= 660) return '720p';
+  if (w >= 780 || h >= 440) return '480p';
+  if (w >= 540 || h >= 300) return '360p';
+  if (h > 0) return `${h}p`;
+  return 'Auto';
+}
+
+/**
+ * Extracts available quality labels (e.g. ['1080p', '720p', '360p']) from an HLS master playlist.
+ */
+function extractQualitiesFromMasterM3u8(m3u8Text) {
+  const found = new Set();
+  for (const line of String(m3u8Text || '').split(/\r?\n/)) {
+    if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
+    const rm = line.match(/RESOLUTION=(\d+)x(\d+)/i);
+    if (rm) {
+      found.add(resolutionToQualityLabel(rm[1], rm[2]));
+    }
+  }
+  return [...found];
+}
+
+/**
+ * Filters an HLS master playlist to keep only #EXT-X-STREAM-INF variants matching targetQuality (e.g. '720p'),
+ * preserving all #EXT-X-MEDIA audio/subtitle tracks so Safari/iOS native HLS switches quality with audio intact.
+ */
+function filterQualityInMasterM3u8(m3u8Text, targetQuality) {
+  const target = String(targetQuality || '').trim().toLowerCase();
+  if (!target || target === 'авто' || target === 'auto' || target === 'auto hd') return m3u8Text;
+  const raw = String(m3u8Text || '');
+  if (!raw.includes('#EXT-X-STREAM-INF:')) return raw;
+
+  const lines = raw.split(/\r?\n/);
+  const out = [];
+  let matchedCount = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith('#EXT-X-STREAM-INF:')) {
+      const rm = line.match(/RESOLUTION=(\d+)x(\d+)/i);
+      const lbl = rm ? resolutionToQualityLabel(rm[1], rm[2]).toLowerCase() : '';
+      const isPrimaryAudio = !/failover-audio/i.test(line);
+      if (lbl === target && isPrimaryAudio) {
+        out.push(line);
+        if (i + 1 < lines.length) out.push(lines[i + 1]);
+        matchedCount++;
+      }
+      i++; // skip URI line
+      continue;
+    }
+    out.push(line);
+  }
+  return matchedCount > 0 ? out.join('\n') : raw;
+}
+
 /**
  * Rewrites #EXT-X-MEDIA:TYPE=AUDIO DEFAULT/AUTOSELECT flags in an HLS master playlist
  * so the selected audioIdx plays immediately in every browser & Smart TV.
@@ -530,5 +590,8 @@ module.exports = {
   fetchEmbedMakePlayer,
   isAdUrl,
   stripAdsFromM3u8,
-  selectAudioTrackInMasterM3u8
+  selectAudioTrackInMasterM3u8,
+  extractQualitiesFromMasterM3u8,
+  filterQualityInMasterM3u8,
+  resolutionToQualityLabel
 };

@@ -1301,11 +1301,48 @@ app.post('/api/z01/resolve', async (req, res) => {
     const resolved = await z01.resolveZ01Stream(req.body || {});
     const proxyUrl = buildProxyStreamUrl(resolved.url, resolved.headers);
     const proxiedQualities = {};
-    for (const [qk, qv] of Object.entries(resolved.qualities || {})) {
-      proxiedQualities[qk] = {
-        raw: qv,
-        proxy: buildProxyStreamUrl(qv, resolved.headers)
-      };
+    const rawQKeys = Object.keys(resolved.qualities || {});
+
+    // For single-URL adaptive HLS master playlists (e.g. KinoGo), probe master.m3u8 to expose real quality selector options
+    if (resolved.streamType === 'hls' && rawQKeys.length <= 1 && resolved.url && /\.m3u8(\?|$)/i.test(resolved.url)) {
+      try {
+        const probeHdrs = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' };
+        for (const [k, v] of Object.entries(resolved.headers || {})) {
+          if (!k.toLowerCase().startsWith('x-oulo-') && PROXY_ALLOWED_REQ_HEADERS.has(k.toLowerCase()) && typeof v === 'string') {
+            probeHdrs[k] = v;
+          }
+        }
+        const { response: mRes } = await safeFetchPublic(resolved.url, {
+          headers: probeHdrs,
+          signal: AbortSignal.timeout(5000)
+        }, { allowHttp: true, maxRedirects: 4 });
+        if (mRes.ok) {
+          const mTxt = await mRes.text();
+          const detected = kinogo.extractQualitiesFromMasterM3u8 ? kinogo.extractQualitiesFromMasterM3u8(mTxt) : [];
+          if (detected.length > 0) {
+            for (const qLabel of detected) {
+              const qHeaders = { ...(resolved.headers || {}), 'X-Oulo-Quality': qLabel };
+              proxiedQualities[qLabel] = {
+                raw: resolved.url,
+                proxy: buildProxyStreamUrl(resolved.url, qHeaders)
+              };
+            }
+            proxiedQualities['Авто'] = {
+              raw: resolved.url,
+              proxy: proxyUrl
+            };
+          }
+        }
+      } catch {}
+    }
+
+    if (Object.keys(proxiedQualities).length === 0) {
+      for (const [qk, qv] of Object.entries(resolved.qualities || {})) {
+        proxiedQualities[qk] = {
+          raw: qv,
+          proxy: buildProxyStreamUrl(qv, resolved.headers)
+        };
+      }
     }
     const needsProxy =
       (resolved.headers && Object.keys(resolved.headers).length > 0) ||
@@ -1486,6 +1523,9 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
     const requestedAudioIdx = customHeaders && customHeaders['X-Oulo-Audio'] !== undefined
       ? parseInt(customHeaders['X-Oulo-Audio'], 10)
       : -1;
+    const requestedQuality = customHeaders && typeof customHeaders['X-Oulo-Quality'] === 'string'
+      ? customHeaders['X-Oulo-Quality'].trim()
+      : '';
 
     const fetchHeaders = {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -1538,6 +1578,10 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
         // Apply multi-audio voice selection for KinoGo / multi-track master playlists
         if (Number.isInteger(requestedAudioIdx) && requestedAudioIdx >= 0 && kinogo.selectAudioTrackInMasterM3u8) {
           text = kinogo.selectAudioTrackInMasterM3u8(text, requestedAudioIdx);
+        }
+        // Apply explicit quality selection in master playlists (works on Safari/iOS native HLS & Chrome)
+        if (requestedQuality && kinogo.filterQualityInMasterM3u8) {
+          text = kinogo.filterQualityInMasterM3u8(text, requestedQuality);
         }
         const baseUrl = new URL(finalTargetUrl);
 

@@ -3736,9 +3736,9 @@
       addSegment('movie_voice', 'Перевод', curItem.voice_name || curItem.title, curItem.quality);
     }
 
-    // 4. Quality segment
+    // 4. Quality segment (show whenever at least 1 quality is known; open dropdown if multiple)
     const qKeys = Object.keys(qualities || {});
-    if (qKeys.length > 1) {
+    if (qKeys.length >= 1) {
       addSegment('quality', 'Качество', activeQuality || qKeys[0]);
     }
 
@@ -4131,9 +4131,22 @@
           if (!hasUrlMap && Array.isArray(hls.levels) && hls.levels.length > 1) {
             const levelMap = {};
             hls.levels.forEach((lvl, idx) => {
-              const h = lvl.height || (lvl.attrs && parseInt(lvl.attrs.RESOLUTION?.split('x')[1], 10)) || 0;
-              const label = h ? `${h}p` : `Уровень ${idx + 1}`;
-              levelMap[label] = { hlsLevel: idx };
+              const resStr = (lvl.attrs && lvl.attrs.RESOLUTION) ? String(lvl.attrs.RESOLUTION) : '';
+              const parts = resStr.split('x');
+              const w = lvl.width || parseInt(parts[0], 10) || 0;
+              const h = lvl.height || parseInt(parts[1], 10) || 0;
+              let label = `Уровень ${idx + 1}`;
+              if (w >= 3200 || h >= 1900) label = '2160p';
+              else if (w >= 2300 || h >= 1300) label = '1440p';
+              else if (w >= 1750 || h >= 980) label = '1080p';
+              else if (w >= 1150 || h >= 660) label = '720p';
+              else if (w >= 780 || h >= 440) label = '480p';
+              else if (w >= 540 || h >= 300) label = '360p';
+              else if (h > 0) label = `${h}p`;
+              // Keep the first (primary audio0) level for each resolution; do not overwrite with failover duplicates
+              if (!levelMap[label]) {
+                levelMap[label] = { hlsLevel: idx };
+              }
             });
             const sortedLabels = sortQualityKeys(Object.keys(levelMap));
             const orderedMap = {};
