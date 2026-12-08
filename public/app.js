@@ -4547,7 +4547,7 @@
   function updateTvOsdUi(force = false) {
     const osd = $('tvPlayerOsd');
     const remoteModal = $('tvRemoteModal');
-    const osdVisible = osd && !osd.classList.contains('hidden');
+    const osdVisible = osd && !osd.classList.contains('hidden') && !osd.classList.contains('osd-faded');
     const remoteVisible = remoteModal && !remoteModal.classList.contains('hidden');
     if (!force && !osdVisible && !remoteVisible) return;
 
@@ -4591,11 +4591,21 @@
     }
   }
 
+  let osdPointerHovering = false;
+  function hideTvOsdNow() {
+    const osd = $('tvPlayerOsd');
+    const wrap = $('playerWrapper');
+    if (osd) osd.classList.add('osd-faded');
+    if (wrap && !mainVideo.paused) wrap.classList.add('osd-idle');
+  }
+
   function wakeTvOsd(focusFirstBtn = false) {
     const osd = $('tvPlayerOsd');
+    const wrap = $('playerWrapper');
     if (!osd || !state.room || !state.room.media) return;
-    updateTvOsdUi();
-    osd.classList.remove('hidden');
+    osd.classList.remove('hidden', 'osd-faded');
+    if (wrap) wrap.classList.remove('osd-idle');
+    updateTvOsdUi(true);
     clearTimeout(tvOsdHideTimer);
     if (focusFirstBtn) {
       const playBtn = $('tvPlayPauseBtn');
@@ -4604,11 +4614,11 @@
       }
     }
     tvOsdHideTimer = setTimeout(() => {
-      // Keep visible if paused or if user is actively focusing a TV control button
-      if (mainVideo.paused) return;
+      // Keep visible if paused, hovering over OSD controls, or focusing a TV button
+      if (mainVideo.paused || osdPointerHovering) return;
       if (osd.contains(document.activeElement) && state.tvMode) return;
-      osd.classList.add('hidden');
-    }, 4200);
+      hideTvOsdNow();
+    }, 2800);
   }
 
   function toggleTvPlayPause() {
@@ -4853,9 +4863,39 @@
     emitPlayerSync('seek', { currentTime: target, playing: !mainVideo.paused });
   });
 
-  // Wake OSD on mouse/pointer movement inside playerWrapper
-  $('playerWrapper')?.addEventListener('mousemove', () => wakeTvOsd(false));
+  // Wake OSD on mouse/pointer movement inside playerWrapper or fullscreen, and auto-hide smoothly when idle
+  let lastOsdMoveAt = 0;
+  const onPlayerPointerMove = () => {
+    const now = Date.now();
+    if (now - lastOsdMoveAt < 120) return;
+    lastOsdMoveAt = now;
+    wakeTvOsd(false);
+  };
+  $('playerWrapper')?.addEventListener('mousemove', onPlayerPointerMove, { passive: true });
+  $('playerWrapper')?.addEventListener('pointermove', onPlayerPointerMove, { passive: true });
+  $('playerWrapper')?.addEventListener('mouseenter', () => wakeTvOsd(false), { passive: true });
+  $('playerWrapper')?.addEventListener('mouseleave', () => {
+    osdPointerHovering = false;
+    if (!mainVideo.paused && !state.tvMode) {
+      clearTimeout(tvOsdHideTimer);
+      tvOsdHideTimer = setTimeout(() => {
+        if (!mainVideo.paused && !osdPointerHovering) hideTvOsdNow();
+      }, 450);
+    }
+  });
   $('playerWrapper')?.addEventListener('touchstart', () => wakeTvOsd(false), { passive: true });
+  $('tvPlayerOsd')?.addEventListener('mouseenter', () => {
+    osdPointerHovering = true;
+    clearTimeout(tvOsdHideTimer);
+    $('tvPlayerOsd')?.classList.remove('hidden', 'osd-faded');
+    $('playerWrapper')?.classList.remove('osd-idle');
+  });
+  $('tvPlayerOsd')?.addEventListener('mouseleave', () => {
+    osdPointerHovering = false;
+    wakeTvOsd(false);
+  });
+  mainVideo.addEventListener('pause', () => wakeTvOsd(false));
+  mainVideo.addEventListener('play', () => wakeTvOsd(false));
 
   // On desktop (> 900px), native video controls are hidden so only the custom oulo OSD is shown:
   // single-click on video toggles Play/Pause, double-click toggles Fullscreen
@@ -7956,13 +7996,33 @@
       return true;
     }
 
+    function syncVideoAspectRatio() {
+      if (!playerWrap || !mainVideo) return;
+      const vw = mainVideo.videoWidth || 0;
+      const vh = mainVideo.videoHeight || 0;
+      if (vw > 0 && vh > 0) {
+        const ar = Math.min(2.45, Math.max(1.33, vw / vh));
+        playerWrap.style.aspectRatio = `${vw} / ${vh}`;
+        playerWrap.style.setProperty('--vid-ar', ar.toFixed(4));
+      } else {
+        playerWrap.style.aspectRatio = '';
+        playerWrap.style.removeProperty('--vid-ar');
+      }
+      syncCinematicsBox();
+    }
+
     function syncCinematicsBox() {
       if (!playerWrap || !containerEl) return;
       const top = playerWrap.offsetTop || 0;
       const height = playerWrap.offsetHeight || 0;
-      if (height > 0) {
+      const left = playerWrap.offsetLeft || 0;
+      const width = playerWrap.offsetWidth || 0;
+      if (height > 0 && width > 0) {
         containerEl.style.top = `${top}px`;
         containerEl.style.height = `${height}px`;
+        containerEl.style.left = `${left}px`;
+        containerEl.style.width = `${width}px`;
+        containerEl.style.right = 'auto';
       }
     }
 
@@ -7997,7 +8057,15 @@
       const nextCtx = ctxs[nextIdx];
 
       try {
-        nextCtx.drawImage(mainVideo, 0, 0, nextCanvas.width, nextCanvas.height);
+        // Crop 13% top/bottom & 3% sides when sampling so baked-in CinemaScope black letterbox bars
+        // never mute the YouTube ambient glow around the top and bottom edges of the player!
+        const vw = mainVideo.videoWidth;
+        const vh = mainVideo.videoHeight;
+        const cropY = (vw / vh) < 2.0 ? Math.round(vh * 0.13) : Math.round(vh * 0.03);
+        const cropX = Math.round(vw * 0.03);
+        const sw = Math.max(1, vw - cropX * 2);
+        const sh = Math.max(1, vh - cropY * 2);
+        nextCtx.drawImage(mainVideo, cropX, cropY, sw, sh, 0, 0, nextCanvas.width, nextCanvas.height);
       } catch {
         return;
       }
@@ -8046,7 +8114,10 @@
       ro.observe(playerWrap);
     }
 
+    mainVideo.addEventListener('loadedmetadata', () => syncVideoAspectRatio());
+    mainVideo.addEventListener('resize', () => syncVideoAspectRatio());
     mainVideo.addEventListener('loadeddata', () => {
+      syncVideoAspectRatio();
       hasPaintedFrame = false;
       startAmbientLoop();
     });
