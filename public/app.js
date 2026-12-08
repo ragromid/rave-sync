@@ -1070,14 +1070,7 @@
   }
 
   const WORKSPACE_VIEWS = ['explore', 'rooms', 'friends', 'saved'];
-  const WORKSPACE_LABELS = {
-    explore: 'Каталог',
-    rooms: 'Комнаты',
-    friends: 'Друзья',
-    saved: 'Моё'
-  };
   let viewTransitionTimer = null;
-  let desktopHudTimer = null;
 
   function prefersReducedMotion() {
     try {
@@ -1085,33 +1078,6 @@
     } catch {
       return false;
     }
-  }
-
-  function updateDesktopSwitcherUi(activeView) {
-    const switcher = $('desktopSwitcher');
-    const isWorkspace = WORKSPACE_VIEWS.includes(activeView);
-    if (switcher) switcher.classList.toggle('hidden', !isWorkspace);
-    const lbl = $('desktopSwitchLabel');
-    if (lbl && isWorkspace) lbl.textContent = WORKSPACE_LABELS[activeView] || '';
-    document.querySelectorAll('#desktopSwitchPills .ds-dot').forEach(dot => {
-      dot.classList.toggle('active', dot.dataset.dsView === activeView);
-    });
-    document.querySelectorAll('#desktopSwitchHud .dsh-slot').forEach(slot => {
-      slot.classList.toggle('active', slot.dataset.hudView === activeView);
-    });
-  }
-
-  function flashDesktopHud(activeView) {
-    const hud = $('desktopSwitchHud');
-    if (!hud || !WORKSPACE_VIEWS.includes(activeView) || state.tvMode) return;
-    document.querySelectorAll('#desktopSwitchHud .dsh-slot').forEach(slot => {
-      slot.classList.toggle('active', slot.dataset.hudView === activeView);
-    });
-    hud.classList.add('visible');
-    clearTimeout(desktopHudTimer);
-    desktopHudTimer = setTimeout(() => {
-      hud.classList.remove('visible');
-    }, 1050);
   }
 
   function clearViewSlideClasses() {
@@ -1167,7 +1133,6 @@
       viewTransitionTimer = setTimeout(() => {
         clearViewSlideClasses();
       }, 420);
-      if (opts.showHud !== false) flashDesktopHud(safeView);
     } else if (target) {
       target.classList.add('active');
     }
@@ -1175,7 +1140,6 @@
     document.querySelectorAll('.nav-item').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.view === safeView);
     });
-    updateDesktopSwitcherUi(safeView);
 
     // Show "Return to Room" pill in topbar if user is in a room but browsing catalog/friends
     const returnBtn = $('returnToRoomBtn');
@@ -1214,19 +1178,10 @@
     }
     switchView(WORKSPACE_VIEWS[nextIdx], {
       ...extraOpts,
-      direction: delta >= 0 ? 1 : -1,
-      showHud: true
+      direction: delta >= 0 ? 1 : -1
     });
     return true;
   }
-
-  $('desktopPrevBtn')?.addEventListener('click', () => stepWorkspace(-1, true));
-  $('desktopNextBtn')?.addEventListener('click', () => stepWorkspace(1, true));
-  document.querySelectorAll('#desktopSwitchPills .ds-dot').forEach(dot => {
-    dot.addEventListener('click', () => {
-      if (dot.dataset.dsView) switchView(dot.dataset.dsView, { showHud: true });
-    });
-  });
 
   // Touch swipe between workspaces (Windows Virtual Desktop feel on mobile & touch)
   (function setupWorkspaceSwipe() {

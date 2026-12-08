@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" href="/icon-192.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json" />
-  <link rel="stylesheet" href="/styles.css?v=20261208_oulo_54" />
+  <link rel="stylesheet" href="/styles.css?v=20261208_oulo_55" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -39,23 +39,6 @@
       </form>
 
       <div class="topbar-actions">
-        <!-- Virtual Desktop Spatial Switcher (Windows Ctrl+Win+D style) -->
-        <div class="desktop-switcher" id="desktopSwitcher" aria-label="Переключение экранов">
-          <button type="button" id="desktopPrevBtn" class="ds-arrow" title="Предыдущий экран (Ctrl + Shift + ←)" aria-label="Предыдущий экран">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-          </button>
-          <div class="ds-track" id="desktopSwitchPills">
-            <button type="button" class="ds-dot active" data-ds-view="explore" title="Каталог" aria-label="Каталог"></button>
-            <button type="button" class="ds-dot" data-ds-view="rooms" title="Комнаты" aria-label="Комнаты"></button>
-            <button type="button" class="ds-dot" data-ds-view="friends" title="Друзья" aria-label="Друзья"></button>
-            <button type="button" class="ds-dot" data-ds-view="saved" title="Моё" aria-label="Моё"></button>
-          </div>
-          <span class="ds-label" id="desktopSwitchLabel">Каталог</span>
-          <button type="button" id="desktopNextBtn" class="ds-arrow" title="Следующий экран (Ctrl + Shift + → / Ctrl + Shift + D)" aria-label="Следующий экран">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-          </button>
-        </div>
-
         <!-- Active room mini-pill when browsing catalog while in a room -->
         <button id="returnToRoomBtn" class="pill-btn accent pulse hidden" title="Вернуться в комнату">
           <span>🔴</span><span class="hide-sm">&nbsp;В комнату</span>
@@ -112,16 +95,6 @@
 
       <!-- Views Container -->
       <main class="view-container" id="viewContainer">
-        <!-- Floating OS-style Desktop Switcher HUD -->
-        <div id="desktopSwitchHud" class="desktop-switch-hud" aria-hidden="true">
-          <div class="dsh-inner">
-            <span class="dsh-slot active" data-hud-view="explore">Каталог</span>
-            <span class="dsh-slot" data-hud-view="rooms">Комнаты</span>
-            <span class="dsh-slot" data-hud-view="friends">Друзья</span>
-            <span class="dsh-slot" data-hud-view="saved">Моё</span>
-          </div>
-        </div>
-
         <!-- VIEW 1: EXPLORE (Full-Bleed Cinematic Stage + Catalog) -->
         <section id="view-explore" class="view-page view-explore-page active">
           <!-- Full-Bleed Hero Spotlight Theater -->
@@ -1380,7 +1353,7 @@
         modern = typeof Object.entries === 'function' && typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261208_oulo_54';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261208_oulo_55';
       document.body.appendChild(s);
     })();
   </script>

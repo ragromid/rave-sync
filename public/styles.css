@@ -5420,113 +5420,6 @@ body {
   box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.16);
 }
 
-/* Windows Virtual Desktop Spatial Switcher (Topbar Control) */
-.desktop-switcher {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 6px;
-  border-radius: 99px;
-  background: rgba(19, 24, 34, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-}
-.ds-arrow {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-secondary);
-  transition: background-color 0.18s ease, color 0.18s ease, transform 0.18s var(--cinema-ease);
-}
-.ds-arrow svg {
-  width: 15px;
-  height: 15px;
-}
-.ds-arrow:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
-}
-.ds-arrow:active {
-  transform: scale(0.9);
-}
-.ds-track {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 4px;
-}
-.ds-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 99px;
-  background: rgba(255, 255, 255, 0.24);
-  transition: width 0.28s var(--cinema-ease), background-color 0.22s ease, box-shadow 0.22s ease;
-}
-.ds-dot:hover {
-  background: rgba(255, 255, 255, 0.55);
-}
-.ds-dot.active {
-  width: 22px;
-  background: var(--accent);
-  box-shadow: 0 0 10px rgba(34, 197, 94, 0.5);
-}
-.ds-label {
-  font-size: 0.76rem;
-  font-weight: 700;
-  color: var(--text-primary);
-  letter-spacing: 0.01em;
-  min-width: 62px;
-  text-align: center;
-  padding-right: 2px;
-}
-
-/* Floating OS-Style Desktop Switcher HUD */
-.desktop-switch-hud {
-  position: absolute;
-  left: 50%;
-  bottom: 22px;
-  transform: translate3d(-50%, 16px, 0) scale(0.94);
-  opacity: 0;
-  pointer-events: none;
-  z-index: 60;
-  transition: opacity 0.22s ease, transform 0.28s var(--cinema-ease);
-}
-.desktop-switch-hud.visible {
-  opacity: 1;
-  transform: translate3d(-50%, 0, 0) scale(1);
-}
-.dsh-inner {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 6px;
-  border-radius: 99px;
-  background: rgba(11, 14, 21, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-.dsh-slot {
-  padding: 5px 12px;
-  border-radius: 99px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  transition: background-color 0.2s ease, color 0.2s ease;
-}
-.dsh-slot.active {
-  background: var(--accent);
-  color: var(--accent-on);
-}
-body.in-room-view .desktop-switch-hud,
-body.in-friends-chat .desktop-switch-hud {
-  display: none !important;
-}
-
 /* Sculpted Cinema Left Rail */
 .nav-rail {
   background: linear-gradient(180deg, #0B0E14 0%, #080A0F 100%);
@@ -6569,16 +6462,6 @@ body.in-friends-chat .desktop-switch-hud {
 
 /* ================= RESPONSIVE MOBILE POLISH (<= 900px & 360x740) ================= */
 @media (max-width: 900px) {
-  .desktop-switcher {
-    display: none !important;
-  }
-  .desktop-switch-hud {
-    bottom: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px) + 14px);
-  }
-  .dsh-slot {
-    padding: 5px 9px;
-    font-size: 0.7rem;
-  }
   .nav-rail {
     background: rgba(8, 10, 15, 0.96);
     border-right: none;
@@ -6762,8 +6645,6 @@ body.in-friends-chat .desktop-switch-hud {
 }
 
 /* Smart TV Mode Safety Overrides (Keep Chrome 49/53 Snappy & Focusable) */
-body.tv-mode .desktop-switcher,
-body.tv-mode .desktop-switch-hud,
 body.tv-mode .hero-controls,
 body.tv-mode .hero-slide-counter,
 body.tv-mode .movie-showcase-pager,
