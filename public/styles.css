@@ -5250,11 +5250,31 @@ textarea:focus-visible,
 .room-sidebar,
 .z01-panel,
 .room-card,
-.user-row,
-.settings-group {
+.user-row {
   background: var(--bg-surface);
   border-color: var(--border-hair);
   box-shadow: none;
+}
+.settings-group {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  gap: 8px;
+}
+.settings-group-label {
+  padding-left: 4px;
+  margin-bottom: 2px;
+  color: var(--text-muted);
+}
+.settings-item {
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: 14px;
+  padding: 11px 13px;
+}
+.settings-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.13);
 }
 
 .badge.accent,
@@ -6665,9 +6685,8 @@ body {
   left: 0;
   width: 100%;
   height: 100%;
-  filter: blur(56px) saturate(1.75) brightness(1.18);
+  filter: blur(56px) saturate(1.72) brightness(1.14);
   opacity: 0;
-  transition: opacity 1.15s linear;
 }
 .room-stage.ambient-on .room-topbar {
   background: rgba(9, 11, 16, 0.46);
@@ -6780,11 +6799,6 @@ body {
   .room-stage .player-wrapper:-webkit-full-screen video {
     object-fit: contain;
   }
-}
-#toggleAmbientBtn.active {
-  color: var(--accent);
-  border-color: rgba(34, 197, 94, 0.36);
-  background: rgba(34, 197, 94, 0.12);
 }
 body.tv-mode .yt-cinematics-container,
 body.mobile-landscape .yt-cinematics-container {

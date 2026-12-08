@@ -8062,14 +8062,14 @@
     }
   });
 
-  // ================= YOUTUBE-STYLE CINEMATICS AMBIENT MODE (DUAL MICRO-CANVAS CROSSFADE) =================
+  // ================= YOUTUBE-STYLE CINEMATICS AMBIENT MODE (CONSTANT-LUMINANCE OVER-BLEND) =================
   (function initYouTubeCinematicsAmbient() {
     const stageEl = $('roomStage');
     const containerEl = $('ytCinematicsContainer');
     const canvasA = $('ytCinematicsCanvasA');
     const canvasB = $('ytCinematicsCanvasB');
     const playerWrap = $('playerWrapper');
-    const toggleBtn = $('toggleAmbientBtn');
+    const roomToggle = $('roomAmbientToggle');
     if (!stageEl || !containerEl || !canvasA || !canvasB || !playerWrap) return;
 
     const ctxOpts = { alpha: false, desynchronized: true };
@@ -8127,9 +8127,8 @@
     function syncAmbientUiState() {
       const allowed = isAmbientAllowed();
       stageEl.classList.toggle('ambient-on', ambientEnabled && !state.tvMode && !prefersReducedMotion());
-      if (toggleBtn) {
-        toggleBtn.classList.toggle('active', ambientEnabled);
-        toggleBtn.setAttribute('aria-pressed', ambientEnabled ? 'true' : 'false');
+      if (roomToggle) {
+        roomToggle.checked = ambientEnabled;
       }
       if (!allowed || !hasPaintedFrame) {
         containerEl.classList.remove('active');
@@ -8168,11 +8167,20 @@
         return;
       }
 
-      // Crossfade just like YouTube #cinematics (new canvas fades 0 -> 1 over 1.15s while old fades 1 -> 0)
-      nextCanvas.style.zIndex = '2';
+      // Constant-luminance over-blend: keep outgoing canvas at solid opacity:1 underneath so total alpha is ALWAYS 1.0 (zero breathing/pulsing!)
+      prevCanvas.style.transition = 'none';
       prevCanvas.style.zIndex = '1';
-      nextCanvas.style.opacity = '1';
-      prevCanvas.style.opacity = '0';
+      prevCanvas.style.opacity = hasPaintedFrame ? '1' : '0';
+
+      nextCanvas.style.transition = 'none';
+      nextCanvas.style.zIndex = '2';
+      nextCanvas.style.opacity = hasPaintedFrame ? '0' : '1';
+      if (hasPaintedFrame) {
+        void nextCanvas.offsetWidth;
+        nextCanvas.style.transition = 'opacity 1.35s ease';
+        nextCanvas.style.opacity = '1';
+      }
+
       frontIdx = nextIdx;
       hasPaintedFrame = true;
       syncCinematicsBox();
@@ -8195,7 +8203,6 @@
       syncCinematicsBox();
       paintAmbientFrame(true);
       if (!mainVideo.paused && !mainVideo.ended) {
-        // YouTube samples ~1 keyframe/sec and crossfades smoothly over 1.15s
         ambientTimer = setInterval(() => {
           if (!isAmbientAllowed() || mainVideo.paused || mainVideo.ended) {
             stopAmbientLoop();
@@ -8203,7 +8210,7 @@
             return;
           }
           paintAmbientFrame(false);
-        }, 1050);
+        }, 1500);
       }
     }
 
@@ -8240,8 +8247,8 @@
     document.addEventListener('fullscreenchange', () => syncAmbientUiState());
     document.addEventListener('webkitfullscreenchange', () => syncAmbientUiState());
 
-    toggleBtn?.addEventListener('click', () => {
-      ambientEnabled = !ambientEnabled;
+    roomToggle?.addEventListener('change', () => {
+      ambientEnabled = !!roomToggle.checked;
       localStorage.setItem('oulo_ambient_mode', ambientEnabled ? '1' : '0');
       if (ambientEnabled) {
         syncAmbientUiState();
