@@ -995,6 +995,7 @@ async function handleRezkaStreamResolve({ url }) {
   const cleanedQualities = {};
   for (const [qk, qv] of Object.entries(streamData.qualities || {})) {
     if (/ultra|\b2k\b|\b4k\b|1440|2160|uhd|prem/i.test(qk)) continue; // Strictly no HDRezka Premium qualities
+    if (rezka.isKnownStubStreamUrl && rezka.isKnownStubStreamUrl(qv)) continue;
     cleanedQualities[qk] = qv;
   }
 
@@ -1007,10 +1008,10 @@ async function handleRezkaStreamResolve({ url }) {
     }
   }
   if (!finalUrl) {
-    finalUrl = Object.values(cleanedQualities)[0] || streamData.primaryUrl;
+    finalUrl = Object.values(cleanedQualities)[0] || '';
   }
-  if (!finalUrl) {
-    throw new Error('HDRezka не вернула доступный бесплатный поток');
+  if (!finalUrl || (rezka.isKnownStubStreamUrl && rezka.isKnownStubStreamUrl(finalUrl))) {
+    throw new Error('Этого фильма нет на HDRezka');
   }
 
   return {

@@ -1468,6 +1468,9 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
     if (!verifyStreamProxySignature(targetUrl, rawHeadersParam, sig)) {
       return res.status(403).send('Invalid or missing stream proxy signature');
     }
+    if (rezka.isKnownStubStreamUrl && rezka.isKnownStubStreamUrl(targetUrl)) {
+      return res.status(404).json({ error: 'Этого фильма нет на HDRezka' });
+    }
 
     let customHeaders = {};
     if (rawHeadersParam) {

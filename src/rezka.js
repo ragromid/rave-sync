@@ -270,9 +270,17 @@ function isPremiumQualityLabel(rawLabel, cleanLabel) {
   return false;
 }
 
+function isKnownStubStreamUrl(urlStr) {
+  const u = String(urlStr || '');
+  if (!u) return false;
+  return /\/1\/5\/3\/6\/4\/2\/4\/zrkms\.mp4/i.test(u) ||
+         /\/1\/5\/3\/5\/0\/9\/8\/slcw0\.mp4/i.test(u) ||
+         /\/(?:zrkms|slcw0)\.mp4(?:$|[?:])/i.test(u);
+}
+
 /**
  * Parses decoded HDRezka stream string into { "1080p": "url", "720p": "url", ... }
- * Strictly strips all HDRezka Premium qualities & promo stub URLs.
+ * Strictly strips all HDRezka Premium qualities & promo/unavailable stub URLs.
  */
 function parseStreamQualities(rawStreams) {
   const qualities = {};
@@ -317,9 +325,9 @@ function parseStreamQualities(rawStreams) {
     }
   }
 
-  // Also reject known HDRezka Premium stub filename if it ever appears without HTML tags
+  // Also reject known HDRezka Premium / unavailable stub videos (e.g. zrkms.mp4, slcw0.mp4)
   for (const [qk, qu] of Object.entries(qualities)) {
-    if (/\/1\/5\/3\/6\/4\/2\/4\/zrkms\.mp4/i.test(qu)) {
+    if (isKnownStubStreamUrl(qu)) {
       delete qualities[qk];
     }
   }
@@ -715,6 +723,18 @@ async function getDetails(idOrUrl, domain = DEFAULT_MIRROR) {
   // Never fall back to premium translators: let the player auto-switch to the next free balancer instead.
   translators = translators.filter(t => !t.isPremium);
 
+  // If the page embeds an inline CDN stream string (initCDNMoviesEvents/initCDNSeriesEvents) and it decodes ONLY to a known stub (e.g. slcw0.mp4 / zrkms.mp4) with no other translators, treat the movie as absent on HDRezka
+  const inlineStreamsMatch = html.match(/["']streams["']\s*:\s*["']([^"']+)["']/);
+  if (inlineStreamsMatch && inlineStreamsMatch[1] && translators.length <= 1) {
+    const rawDecoded = decodeHDRezkaUrl(inlineStreamsMatch[1]);
+    if (rawDecoded && isKnownStubStreamUrl(rawDecoded)) {
+      const cleaned = parseStreamQualities(inlineStreamsMatch[1]);
+      if (Object.keys(cleaned).length === 0) {
+        translators = [];
+      }
+    }
+  }
+
   // Ensure at least one is active/default among the valid translators
   if (translators.length > 0 && !translators.some(t => t.isDefault)) {
     translators[0].isDefault = true;
@@ -891,8 +911,8 @@ async function getStream({ id, translatorId, season = null, episode = null, isMo
     primaryQuality = Object.keys(qualities)[0] || 'HD';
   }
 
-  if (!primaryUrl) {
-    throw new Error('HDRezka вернула только Premium-заглушку для этой озвучки. Переключаем на другой источник.');
+  if (!primaryUrl || isKnownStubStreamUrl(primaryUrl)) {
+    throw new Error('Этого фильма нет на HDRezka (видео-заглушка). Переключаем на другой источник.');
   }
 
   return {
@@ -915,6 +935,7 @@ module.exports = {
   getDetails,
   getEpisodes,
   getStream,
+  isKnownStubStreamUrl,
   decodeHDRezkaUrl,
   parseStreamQualities,
   DEFAULT_MIRROR,
