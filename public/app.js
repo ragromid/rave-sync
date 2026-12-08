@@ -1105,6 +1105,7 @@
     if (safeView !== 'room') {
       state.tvCinemaMode = false;
       document.body.classList.remove('tv-cinema-mode', 'cinema-reveal-top', 'cinema-reveal-right', 'cinema-reveal-left');
+      $('ytCinematicsContainer')?.classList.remove('active');
     }
     if (safeView !== 'friends') document.body.classList.remove('in-friends-chat');
 
@@ -8111,22 +8112,20 @@
 
     function syncCinematicsBox() {
       if (!playerWrap || !containerEl) return;
-      const top = playerWrap.offsetTop || 0;
-      const height = playerWrap.offsetHeight || 0;
-      const left = playerWrap.offsetLeft || 0;
-      const width = playerWrap.offsetWidth || 0;
-      if (height > 0 && width > 0) {
-        containerEl.style.top = `${top}px`;
-        containerEl.style.height = `${height}px`;
-        containerEl.style.left = `${left}px`;
-        containerEl.style.width = `${width}px`;
-        containerEl.style.right = 'auto';
+      const r = playerWrap.getBoundingClientRect();
+      if (r.height > 0 && r.width > 0) {
+        containerEl.style.top = `${Math.round(r.top)}px`;
+        containerEl.style.left = `${Math.round(r.left)}px`;
+        containerEl.style.width = `${Math.round(r.width)}px`;
+        containerEl.style.height = `${Math.round(r.height)}px`;
       }
     }
 
     function syncAmbientUiState() {
       const allowed = isAmbientAllowed();
-      stageEl.classList.toggle('ambient-on', ambientEnabled && !state.tvMode && !prefersReducedMotion());
+      const onFlag = ambientEnabled && !state.tvMode && !prefersReducedMotion();
+      stageEl.classList.toggle('ambient-on', onFlag);
+      document.body.classList.toggle('ambient-on', onFlag);
       if (roomToggle) {
         roomToggle.checked = ambientEnabled;
       }
@@ -8218,6 +8217,8 @@
       const ro = new ResizeObserver(() => syncCinematicsBox());
       ro.observe(playerWrap);
     }
+    stageEl.addEventListener('scroll', () => syncCinematicsBox(), { passive: true });
+    window.addEventListener('resize', () => syncCinematicsBox(), { passive: true });
 
     mainVideo.addEventListener('loadedmetadata', () => syncVideoAspectRatio());
     mainVideo.addEventListener('resize', () => syncVideoAspectRatio());

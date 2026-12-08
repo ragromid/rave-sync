@@ -12,10 +12,17 @@
   <link rel="icon" type="image/png" href="/icon-192.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json" />
-  <link rel="stylesheet" href="/styles.css?v=20261209_oulo_66" />
+  <link rel="stylesheet" href="/styles.css?v=20261209_oulo_67" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
+  <!-- YouTube-Style Cinematics Ambient Mode Layer (Fixed viewport layer so glow softly spills past room borders) -->
+  <div id="ytCinematicsContainer" class="yt-cinematics-container" aria-hidden="true">
+    <div id="ytCinematicsStage" class="yt-cinematics-stage">
+      <canvas id="ytCinematicsCanvasA" class="yt-cinematics-canvas" width="110" height="62"></canvas>
+      <canvas id="ytCinematicsCanvasB" class="yt-cinematics-canvas" width="110" height="62"></canvas>
+    </div>
+  </div>
   <div id="app" class="app-shell">
     <!-- Top Header / Search Bar -->
     <header class="topbar" id="mainTopbar">
@@ -314,13 +321,6 @@
           <div class="room-layout">
             <!-- Left / Top: Video Stage + Z01 Controls -->
             <div class="room-stage" id="roomStage">
-              <!-- YouTube-Style Cinematics Ambient Mode Layer (Dual Crossfading Micro-Canvases) -->
-              <div id="ytCinematicsContainer" class="yt-cinematics-container" aria-hidden="true">
-                <div id="ytCinematicsStage" class="yt-cinematics-stage">
-                  <canvas id="ytCinematicsCanvasA" class="yt-cinematics-canvas" width="110" height="62"></canvas>
-                  <canvas id="ytCinematicsCanvasB" class="yt-cinematics-canvas" width="110" height="62"></canvas>
-                </div>
-              </div>
               <!-- Room Top Bar -->
               <div class="room-topbar">
                 <button id="leaveRoomBtn" class="icon-btn" title="Выйти из комнаты">
@@ -1374,7 +1374,7 @@
         modern = typeof Object.entries === 'function' && typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261209_oulo_66';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261209_oulo_67';
       document.body.appendChild(s);
     })();
   </script>
