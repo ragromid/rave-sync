@@ -6610,6 +6610,96 @@ body {
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+/* ================= YOUTUBE-STYLE CINEMATICS AMBIENT MODE ================= */
+.room-stage {
+  position: relative;
+  isolation: isolate;
+  background: #06070A;
+  overflow-x: hidden;
+}
+.room-topbar,
+.player-wrapper,
+.mobile-room-tabs,
+.z01-panel {
+  position: relative;
+  z-index: 2;
+}
+.yt-cinematics-container {
+  position: absolute;
+  top: 48px;
+  left: 0;
+  right: 0;
+  height: 50%;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.7s ease;
+}
+.yt-cinematics-container.active {
+  opacity: 0.52;
+}
+.yt-cinematics-stage {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  transform: scale(1.26, 1.86);
+  transform-origin: center 46%;
+  -webkit-mask-image: radial-gradient(ellipse 76% 66% at 50% 48%, rgba(0, 0, 0, 1) 28%, rgba(0, 0, 0, 0.66) 56%, rgba(0, 0, 0, 0) 92%);
+  mask-image: radial-gradient(ellipse 76% 66% at 50% 48%, rgba(0, 0, 0, 1) 28%, rgba(0, 0, 0, 0.66) 56%, rgba(0, 0, 0, 0) 92%);
+}
+.yt-cinematics-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  filter: blur(58px) saturate(1.48) brightness(1.08);
+  opacity: 0;
+  transition: opacity 1.15s linear;
+}
+.room-stage.ambient-on .room-topbar {
+  background: rgba(9, 11, 16, 0.54);
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+.room-stage.ambient-on .z01-panel {
+  background: rgba(9, 11, 16, 0.56);
+  border-top-color: rgba(255, 255, 255, 0.06);
+}
+.room-stage.ambient-on .mobile-room-tabs {
+  background: rgba(9, 11, 16, 0.52);
+}
+@media (min-width: 901px) {
+  .room-stage.ambient-on .player-wrapper {
+    width: calc(100% - 32px);
+    margin: 12px 16px 0;
+    border-radius: 12px;
+    box-shadow: 0 12px 42px rgba(0, 0, 0, 0.68);
+  }
+  .room-stage.ambient-on .player-wrapper:fullscreen,
+  .room-stage.ambient-on .player-wrapper:-webkit-full-screen {
+    width: 100%;
+    margin: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+#toggleAmbientBtn.active {
+  color: var(--accent);
+  border-color: rgba(34, 197, 94, 0.36);
+  background: rgba(34, 197, 94, 0.12);
+}
+body.tv-mode .yt-cinematics-container,
+body.mobile-landscape .yt-cinematics-container {
+  display: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .yt-cinematics-container {
+    display: none !important;
+  }
+}
+
 /* ================= RESPONSIVE MOBILE POLISH (<= 900px & 360x740) ================= */
 @media (max-width: 900px) {
   .nav-rail {

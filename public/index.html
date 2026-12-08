@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" href="/icon-192.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json" />
-  <link rel="stylesheet" href="/styles.css?v=20261208_oulo_62" />
+  <link rel="stylesheet" href="/styles.css?v=20261209_oulo_63" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -313,7 +313,14 @@
         <section id="view-room" class="view-page room-view">
           <div class="room-layout">
             <!-- Left / Top: Video Stage + Z01 Controls -->
-            <div class="room-stage">
+            <div class="room-stage" id="roomStage">
+              <!-- YouTube-Style Cinematics Ambient Mode Layer (Dual Crossfading Micro-Canvases) -->
+              <div id="ytCinematicsContainer" class="yt-cinematics-container" aria-hidden="true">
+                <div id="ytCinematicsStage" class="yt-cinematics-stage">
+                  <canvas id="ytCinematicsCanvasA" class="yt-cinematics-canvas" width="110" height="62"></canvas>
+                  <canvas id="ytCinematicsCanvasB" class="yt-cinematics-canvas" width="110" height="62"></canvas>
+                </div>
+              </div>
               <!-- Room Top Bar -->
               <div class="room-topbar">
                 <button id="leaveRoomBtn" class="icon-btn" title="Выйти из комнаты">
@@ -495,6 +502,10 @@
                   <button type="button" id="togglePipBtn" class="z01-tool-btn" title="Режим Картинка в картинке (PiP)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1"/></svg>
                     <span>PiP</span>
+                  </button>
+                  <button type="button" id="toggleAmbientBtn" class="z01-tool-btn active" title="Эмбиент-подсветка (как на YouTube)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M4.93 4.93l1.41 1.41"/><path d="M17.66 17.66l1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="M6.34 17.66l-1.41 1.41"/><path d="M19.07 4.93l-1.41 1.41"/></svg>
+                    <span>Подсветка</span>
                   </button>
                 </div>
               </div>
@@ -1353,7 +1364,7 @@
         modern = typeof Object.entries === 'function' && typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261208_oulo_62';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261209_oulo_63';
       document.body.appendChild(s);
     })();
   </script>

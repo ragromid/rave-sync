@@ -7924,6 +7924,172 @@
     }
   });
 
+  // ================= YOUTUBE-STYLE CINEMATICS AMBIENT MODE (DUAL MICRO-CANVAS CROSSFADE) =================
+  (function initYouTubeCinematicsAmbient() {
+    const stageEl = $('roomStage');
+    const containerEl = $('ytCinematicsContainer');
+    const canvasA = $('ytCinematicsCanvasA');
+    const canvasB = $('ytCinematicsCanvasB');
+    const playerWrap = $('playerWrapper');
+    const toggleBtn = $('toggleAmbientBtn');
+    if (!stageEl || !containerEl || !canvasA || !canvasB || !playerWrap) return;
+
+    const ctxOpts = { alpha: false, desynchronized: true };
+    const ctxA = canvasA.getContext('2d', ctxOpts) || canvasA.getContext('2d');
+    const ctxB = canvasB.getContext('2d', ctxOpts) || canvasB.getContext('2d');
+    if (!ctxA || !ctxB) return;
+
+    const canvases = [canvasA, canvasB];
+    const ctxs = [ctxA, ctxB];
+    let frontIdx = 0;
+    let ambientTimer = null;
+    let hasPaintedFrame = false;
+
+    let ambientEnabled = localStorage.getItem('oulo_ambient_mode') !== '0';
+
+    function isAmbientAllowed() {
+      if (!ambientEnabled) return false;
+      if (state.tvMode || prefersReducedMotion()) return false;
+      if (document.hidden || state.currentView !== 'room') return false;
+      if (document.fullscreenElement || document.webkitFullscreenElement) return false;
+      if (state.room?.media?.streamType === 'youtube' || state.room?.media?.youtubeId) return false;
+      return true;
+    }
+
+    function syncCinematicsBox() {
+      if (!playerWrap || !containerEl) return;
+      const top = playerWrap.offsetTop || 0;
+      const height = playerWrap.offsetHeight || 0;
+      if (height > 0) {
+        containerEl.style.top = `${top}px`;
+        containerEl.style.height = `${height}px`;
+      }
+    }
+
+    function syncAmbientUiState() {
+      const allowed = isAmbientAllowed();
+      stageEl.classList.toggle('ambient-on', ambientEnabled && !state.tvMode && !prefersReducedMotion());
+      if (toggleBtn) {
+        toggleBtn.classList.toggle('active', ambientEnabled);
+        toggleBtn.setAttribute('aria-pressed', ambientEnabled ? 'true' : 'false');
+      }
+      if (!allowed || !hasPaintedFrame) {
+        containerEl.classList.remove('active');
+      } else {
+        containerEl.classList.add('active');
+      }
+      syncCinematicsBox();
+    }
+
+    function paintAmbientFrame(force = false) {
+      if (!isAmbientAllowed()) {
+        containerEl.classList.remove('active');
+        return;
+      }
+      if (!mainVideo || mainVideo.readyState < 2 || mainVideo.videoWidth === 0 || mainVideo.videoHeight === 0) {
+        return;
+      }
+      if (!force && (mainVideo.paused || mainVideo.ended)) return;
+
+      const nextIdx = 1 - frontIdx;
+      const nextCanvas = canvases[nextIdx];
+      const prevCanvas = canvases[frontIdx];
+      const nextCtx = ctxs[nextIdx];
+
+      try {
+        nextCtx.drawImage(mainVideo, 0, 0, nextCanvas.width, nextCanvas.height);
+      } catch {
+        return;
+      }
+
+      // Crossfade just like YouTube #cinematics (new canvas fades 0 -> 1 over 1.15s while old fades 1 -> 0)
+      nextCanvas.style.zIndex = '2';
+      prevCanvas.style.zIndex = '1';
+      nextCanvas.style.opacity = '1';
+      prevCanvas.style.opacity = '0';
+      frontIdx = nextIdx;
+      hasPaintedFrame = true;
+      syncCinematicsBox();
+      containerEl.classList.add('active');
+    }
+
+    function stopAmbientLoop() {
+      if (ambientTimer) {
+        clearInterval(ambientTimer);
+        ambientTimer = null;
+      }
+    }
+
+    function startAmbientLoop() {
+      stopAmbientLoop();
+      if (!isAmbientAllowed()) {
+        syncAmbientUiState();
+        return;
+      }
+      syncCinematicsBox();
+      paintAmbientFrame(true);
+      if (!mainVideo.paused && !mainVideo.ended) {
+        // YouTube samples ~1 keyframe/sec and crossfades smoothly over 1.15s
+        ambientTimer = setInterval(() => {
+          if (!isAmbientAllowed() || mainVideo.paused || mainVideo.ended) {
+            stopAmbientLoop();
+            if (!isAmbientAllowed()) containerEl.classList.remove('active');
+            return;
+          }
+          paintAmbientFrame(false);
+        }, 1050);
+      }
+    }
+
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(() => syncCinematicsBox());
+      ro.observe(playerWrap);
+    }
+
+    mainVideo.addEventListener('loadeddata', () => {
+      hasPaintedFrame = false;
+      startAmbientLoop();
+    });
+    mainVideo.addEventListener('play', () => startAmbientLoop());
+    mainVideo.addEventListener('playing', () => startAmbientLoop());
+    mainVideo.addEventListener('seeked', () => paintAmbientFrame(true));
+    mainVideo.addEventListener('pause', () => stopAmbientLoop());
+    mainVideo.addEventListener('ended', () => stopAmbientLoop());
+    mainVideo.addEventListener('emptied', () => {
+      stopAmbientLoop();
+      hasPaintedFrame = false;
+      containerEl.classList.remove('active');
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        stopAmbientLoop();
+      } else if (!mainVideo.paused && state.currentView === 'room') {
+        startAmbientLoop();
+      }
+    });
+    document.addEventListener('fullscreenchange', () => syncAmbientUiState());
+    document.addEventListener('webkitfullscreenchange', () => syncAmbientUiState());
+
+    toggleBtn?.addEventListener('click', () => {
+      ambientEnabled = !ambientEnabled;
+      localStorage.setItem('oulo_ambient_mode', ambientEnabled ? '1' : '0');
+      if (ambientEnabled) {
+        syncAmbientUiState();
+        paintAmbientFrame(true);
+        startAmbientLoop();
+        showToast('Эмбиент-подсветка включена');
+      } else {
+        stopAmbientLoop();
+        containerEl.classList.remove('active');
+        syncAmbientUiState();
+        showToast('Эмбиент-подсветка выключена');
+      }
+    });
+
+    syncAmbientUiState();
+  })();
+
   // Mobile Double-Tap Left/Right Edge to Seek (-10s / +10s)
   let lastPlayerTapTime = 0;
   let lastPlayerTapSide = '';
