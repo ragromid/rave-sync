@@ -1105,7 +1105,7 @@
     if (safeView !== 'room') {
       state.tvCinemaMode = false;
       document.body.classList.remove('tv-cinema-mode', 'cinema-reveal-top', 'cinema-reveal-right', 'cinema-reveal-left');
-      $('ytCinematicsContainer')?.classList.remove('active');
+      $('ytCinematicsCanvas')?.classList.remove('active');
     }
     if (safeView !== 'friends') document.body.classList.remove('in-friends-chat');
 
@@ -8063,27 +8063,26 @@
     }
   });
 
-  // ================= YOUTUBE-STYLE CINEMATICS AMBIENT MODE (CONSTANT-LUMINANCE OVER-BLEND) =================
+  // ================= FULL-VIEWPORT SEAMLESS AMBIENT LIGHTING (SINGLE EMA BLURRED 160x90 CANVAS) =================
   (function initYouTubeCinematicsAmbient() {
     const stageEl = $('roomStage');
-    const containerEl = $('ytCinematicsContainer');
-    const canvasA = $('ytCinematicsCanvasA');
-    const canvasB = $('ytCinematicsCanvasB');
+    const canvas = $('ytCinematicsCanvas');
     const playerWrap = $('playerWrapper');
     const roomToggle = $('roomAmbientToggle');
-    if (!stageEl || !containerEl || !canvasA || !canvasB || !playerWrap) return;
+    if (!stageEl || !canvas || !playerWrap) return;
 
-    const ctxOpts = { alpha: false, desynchronized: true };
-    const ctxA = canvasA.getContext('2d', ctxOpts) || canvasA.getContext('2d');
-    const ctxB = canvasB.getContext('2d', ctxOpts) || canvasB.getContext('2d');
-    if (!ctxA || !ctxB) return;
+    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || canvas.getContext('2d');
+    if (!ctx) return;
 
-    const canvases = [canvasA, canvasB];
-    const ctxs = [ctxA, ctxB];
-    let frontIdx = 0;
+    // Offscreen scratch buffer so each frame is blurred into a clean dark background BEFORE EMA blending
+    const buf = document.createElement('canvas');
+    buf.width = canvas.width;
+    buf.height = canvas.height;
+    const bctx = buf.getContext('2d', { alpha: false }) || buf.getContext('2d');
+    if (!bctx) return;
+
     let ambientTimer = null;
     let hasPaintedFrame = false;
-
     let ambientEnabled = localStorage.getItem('oulo_ambient_mode') !== '0';
 
     function isAmbientAllowed() {
@@ -8107,18 +8106,7 @@
         playerWrap.style.aspectRatio = '';
         playerWrap.style.removeProperty('--vid-ar');
       }
-      syncCinematicsBox();
-    }
-
-    function syncCinematicsBox() {
-      if (!playerWrap || !containerEl) return;
-      const r = playerWrap.getBoundingClientRect();
-      if (r.height > 0 && r.width > 0) {
-        containerEl.style.top = `${Math.round(r.top)}px`;
-        containerEl.style.left = `${Math.round(r.left)}px`;
-        containerEl.style.width = `${Math.round(r.width)}px`;
-        containerEl.style.height = `${Math.round(r.height)}px`;
-      }
+      if (hasPaintedFrame) paintAmbientFrame(true, 1);
     }
 
     function syncAmbientUiState() {
@@ -8130,16 +8118,15 @@
         roomToggle.checked = ambientEnabled;
       }
       if (!allowed || !hasPaintedFrame) {
-        containerEl.classList.remove('active');
+        canvas.classList.remove('active');
       } else {
-        containerEl.classList.add('active');
+        canvas.classList.add('active');
       }
-      syncCinematicsBox();
     }
 
-    function paintAmbientFrame(force = false) {
+    function paintAmbientFrame(force = false, blendAlpha = 0.14) {
       if (!isAmbientAllowed()) {
-        containerEl.classList.remove('active');
+        canvas.classList.remove('active');
         return;
       }
       if (!mainVideo || mainVideo.readyState < 2 || mainVideo.videoWidth === 0 || mainVideo.videoHeight === 0) {
@@ -8147,43 +8134,52 @@
       }
       if (!force && (mainVideo.paused || mainVideo.ended)) return;
 
-      const nextIdx = 1 - frontIdx;
-      const nextCanvas = canvases[nextIdx];
-      const prevCanvas = canvases[frontIdx];
-      const nextCtx = ctxs[nextIdx];
+      const r = playerWrap.getBoundingClientRect();
+      const winW = window.innerWidth || 1;
+      const winH = window.innerHeight || 1;
+      if (r.width <= 0 || r.height <= 0) return;
 
+      const cw = canvas.width;
+      const ch = canvas.height;
+      // Exact normalized video rect inside the full-viewport 160x90 canvas (adapts cleanly to 21:9, 16:9, 4:3, portrait!)
+      const dx = (r.left / winW) * cw;
+      const dy = (r.top / winH) * ch;
+      const dw = (r.width / winW) * cw;
+      const dh = (r.height / winH) * ch;
+
+      // Crop baked-in CinemaScope black letterbox bars when sampling so top/bottom glow is always vibrant
+      const vw = mainVideo.videoWidth;
+      const vh = mainVideo.videoHeight;
+      const cropY = (vw / vh) < 2.0 ? Math.round(vh * 0.12) : Math.round(vh * 0.03);
+      const cropX = Math.round(vw * 0.03);
+      const sw = Math.max(1, vw - cropX * 2);
+      const sh = Math.max(1, vh - cropY * 2);
+
+      // 1. Render blurred frame into scratch buffer on pure #06070A background (natural infinite Gaussian falloff — ZERO box edges!)
+      bctx.save();
+      bctx.filter = 'none';
+      bctx.fillStyle = '#06070A';
+      bctx.fillRect(0, 0, cw, ch);
       try {
-        // Crop 13% top/bottom & 3% sides when sampling so baked-in CinemaScope black letterbox bars
-        // never mute the YouTube ambient glow around the top and bottom edges of the player!
-        const vw = mainVideo.videoWidth;
-        const vh = mainVideo.videoHeight;
-        const cropY = (vw / vh) < 2.0 ? Math.round(vh * 0.13) : Math.round(vh * 0.03);
-        const cropX = Math.round(vw * 0.03);
-        const sw = Math.max(1, vw - cropX * 2);
-        const sh = Math.max(1, vh - cropY * 2);
-        nextCtx.drawImage(mainVideo, cropX, cropY, sw, sh, 0, 0, nextCanvas.width, nextCanvas.height);
+        // Subtle 4-6% bleed beyond exact video rect + 11px blur on 160x90 = silky ~110px smooth halo around any aspect ratio
+        const padX = Math.max(2.5, Math.min(7, dw * 0.045));
+        const padY = Math.max(2.5, Math.min(7, dh * 0.065));
+        bctx.filter = 'blur(10px) saturate(1.7) brightness(1.12)';
+        bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
       } catch {
+        bctx.restore();
         return;
       }
+      bctx.restore();
 
-      // Constant-luminance over-blend: keep outgoing canvas at solid opacity:1 underneath so total alpha is ALWAYS 1.0 (zero breathing/pulsing!)
-      prevCanvas.style.transition = 'none';
-      prevCanvas.style.zIndex = '1';
-      prevCanvas.style.opacity = hasPaintedFrame ? '1' : '0';
+      // 2. Smooth exponential moving average (EMA) blend onto visible canvas -> 100% constant luminance, ZERO breathing/pulsing!
+      ctx.save();
+      ctx.globalAlpha = hasPaintedFrame ? blendAlpha : 1;
+      ctx.drawImage(buf, 0, 0, cw, ch);
+      ctx.restore();
 
-      nextCanvas.style.transition = 'none';
-      nextCanvas.style.zIndex = '2';
-      nextCanvas.style.opacity = hasPaintedFrame ? '0' : '1';
-      if (hasPaintedFrame) {
-        void nextCanvas.offsetWidth;
-        nextCanvas.style.transition = 'opacity 1.35s ease';
-        nextCanvas.style.opacity = '1';
-      }
-
-      frontIdx = nextIdx;
       hasPaintedFrame = true;
-      syncCinematicsBox();
-      containerEl.classList.add('active');
+      canvas.classList.add('active');
     }
 
     function stopAmbientLoop() {
@@ -8199,26 +8195,35 @@
         syncAmbientUiState();
         return;
       }
-      syncCinematicsBox();
-      paintAmbientFrame(true);
+      paintAmbientFrame(true, hasPaintedFrame ? 0.35 : 1);
       if (!mainVideo.paused && !mainVideo.ended) {
+        // 120ms EMA blend (globalAlpha=0.14): buttery-smooth Ambilight color glide with <0.15ms cost & zero breathing
         ambientTimer = setInterval(() => {
           if (!isAmbientAllowed() || mainVideo.paused || mainVideo.ended) {
             stopAmbientLoop();
-            if (!isAmbientAllowed()) containerEl.classList.remove('active');
+            if (!isAmbientAllowed()) canvas.classList.remove('active');
             return;
           }
-          paintAmbientFrame(false);
-        }, 1500);
+          paintAmbientFrame(false, 0.14);
+        }, 120);
       }
     }
 
+    let layoutSyncRaf = 0;
+    const onLayoutChange = () => {
+      if (!hasPaintedFrame || !isAmbientAllowed() || layoutSyncRaf) return;
+      layoutSyncRaf = requestAnimationFrame(() => {
+        layoutSyncRaf = 0;
+        paintAmbientFrame(true, 0.85);
+      });
+    };
+
     if (typeof ResizeObserver === 'function') {
-      const ro = new ResizeObserver(() => syncCinematicsBox());
+      const ro = new ResizeObserver(onLayoutChange);
       ro.observe(playerWrap);
     }
-    stageEl.addEventListener('scroll', () => syncCinematicsBox(), { passive: true });
-    window.addEventListener('resize', () => syncCinematicsBox(), { passive: true });
+    stageEl.addEventListener('scroll', onLayoutChange, { passive: true });
+    window.addEventListener('resize', onLayoutChange, { passive: true });
 
     mainVideo.addEventListener('loadedmetadata', () => syncVideoAspectRatio());
     mainVideo.addEventListener('resize', () => syncVideoAspectRatio());
@@ -8229,13 +8234,13 @@
     });
     mainVideo.addEventListener('play', () => startAmbientLoop());
     mainVideo.addEventListener('playing', () => startAmbientLoop());
-    mainVideo.addEventListener('seeked', () => paintAmbientFrame(true));
+    mainVideo.addEventListener('seeked', () => paintAmbientFrame(true, 0.5));
     mainVideo.addEventListener('pause', () => stopAmbientLoop());
     mainVideo.addEventListener('ended', () => stopAmbientLoop());
     mainVideo.addEventListener('emptied', () => {
       stopAmbientLoop();
       hasPaintedFrame = false;
-      containerEl.classList.remove('active');
+      canvas.classList.remove('active');
     });
 
     document.addEventListener('visibilitychange', () => {
@@ -8253,12 +8258,13 @@
       localStorage.setItem('oulo_ambient_mode', ambientEnabled ? '1' : '0');
       if (ambientEnabled) {
         syncAmbientUiState();
-        paintAmbientFrame(true);
+        hasPaintedFrame = false;
+        paintAmbientFrame(true, 1);
         startAmbientLoop();
         showToast('Эмбиент-подсветка включена');
       } else {
         stopAmbientLoop();
-        containerEl.classList.remove('active');
+        canvas.classList.remove('active');
         syncAmbientUiState();
         showToast('Эмбиент-подсветка выключена');
       }
