@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" href="/icon-192.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json" />
-  <link rel="stylesheet" href="/styles.css?v=20261208_oulo_59" />
+  <link rel="stylesheet" href="/styles.css?v=20261208_oulo_60" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -97,40 +97,54 @@
       <main class="view-container" id="viewContainer">
         <!-- VIEW 1: EXPLORE (Full-Bleed Cinematic Stage + Catalog) -->
         <section id="view-explore" class="view-page view-explore-page active">
-          <!-- Full-Bleed Hero Spotlight Theater -->
+          <!-- Full-Width Cinema Peek Banner Carousel (Adapts cleanly from 360px to 3440px ultrawide) -->
           <div id="heroBanner" class="hero-banner">
-            <div class="hero-backdrop hero-backdrop-prev" id="heroBackdropPrev"></div>
-            <div class="hero-backdrop" id="heroBackdrop"></div>
-            <div class="hero-gradient"></div>
-            <div class="hero-vignette"></div>
-            <div class="hero-stage-inner">
-              <div class="hero-content" id="heroContent">
-                <div class="hero-badges">
-                  <span class="badge accent" id="heroType">Фильм</span>
-                  <span class="badge star" id="heroRating">★ 8.5</span>
-                  <span class="badge" id="heroYear">2025</span>
-                </div>
-                <h1 id="heroTitle" class="hero-title">Загрузка...</h1>
-                <p id="heroOverview" class="hero-overview"></p>
-                <div class="hero-actions">
-                  <button id="heroWatchPartyBtn" class="btn primary hero-cta-primary">
-                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-                    <span>Смотреть вместе</span>
-                  </button>
+            <div class="hero-carousel-stage" id="heroCarouselStage">
+              <button type="button" class="hero-peek hero-peek-prev" id="heroPeekPrev" aria-label="Предыдущий фильм">
+                <div class="hero-peek-bg" id="heroPeekPrevBg"></div>
+                <span class="hero-peek-title" id="heroPeekPrevTitle"></span>
+              </button>
+
+              <div class="hero-card" id="heroCard">
+                <div class="hero-backdrop hero-backdrop-prev" id="heroBackdropPrev"></div>
+                <div class="hero-backdrop" id="heroBackdrop"></div>
+                <div class="hero-gradient"></div>
+                <div class="hero-vignette"></div>
+                <div class="hero-stage-inner">
+                  <div class="hero-content" id="heroContent">
+                    <div class="hero-badges">
+                      <span class="badge accent" id="heroType">Фильм</span>
+                      <span class="badge star" id="heroRating">★ 8.5</span>
+                      <span class="badge" id="heroYear">2025</span>
+                    </div>
+                    <h1 id="heroTitle" class="hero-title">Загрузка...</h1>
+                    <p id="heroOverview" class="hero-overview"></p>
+                    <div class="hero-actions">
+                      <button id="heroWatchPartyBtn" class="btn primary hero-cta-primary">
+                        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                        <span>Смотреть вместе</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="hero-controls" id="heroControls">
+                    <div class="hero-dots" id="heroDots" role="tablist" aria-label="Подборка на главном экране"></div>
+                    <div class="hero-arrows">
+                      <button type="button" id="heroPrevBtn" class="hero-arrow-btn" title="Предыдущий фильм" aria-label="Предыдущий фильм">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                      </button>
+                      <button type="button" id="heroNextBtn" class="hero-arrow-btn" title="Следующий фильм" aria-label="Следующий фильм">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              <div class="hero-controls" id="heroControls">
-                <div class="hero-dots" id="heroDots" role="tablist" aria-label="Подборка на главном экране"></div>
-                <div class="hero-arrows">
-                  <button type="button" id="heroPrevBtn" class="hero-arrow-btn" title="Предыдущий фильм" aria-label="Предыдущий фильм">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-                  </button>
-                  <button type="button" id="heroNextBtn" class="hero-arrow-btn" title="Следующий фильм" aria-label="Следующий фильм">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-                  </button>
-                </div>
-              </div>
+              <button type="button" class="hero-peek hero-peek-next" id="heroPeekNext" aria-label="Следующий фильм">
+                <div class="hero-peek-bg" id="heroPeekNextBg"></div>
+                <span class="hero-peek-title" id="heroPeekNextTitle"></span>
+              </button>
             </div>
           </div>
 
@@ -1339,7 +1353,7 @@
         modern = typeof Object.entries === 'function' && typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261208_oulo_59';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261208_oulo_60';
       document.body.appendChild(s);
     })();
   </script>

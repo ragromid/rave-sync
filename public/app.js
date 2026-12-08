@@ -2058,7 +2058,6 @@
           const withAnyArt = availableItems.filter(m => m.backdrop || m.poster);
           const spotlight = (withWideArt.length >= 3 ? withWideArt : (withAnyArt.length ? withAnyArt : availableItems)).slice(0, 5);
           setHeroSlides(spotlight);
-          verifyHeroSlidesAvailability(spotlight);
         }
       }
       renderPosterCards(items, $('catalogGrid'), false);
@@ -2176,30 +2175,30 @@
     if (!movie || isMovieUnavailable(movie)) return false;
     const key = movieKey(movie);
     if (movieAvailabilityCache.has(key)) return movieAvailabilityCache.get(key);
-    try {
-      const res = await api('/api/z01/sources', {
-        method: 'POST',
-        body: JSON.stringify({ movie }),
-        timeoutMs: 12000
-      });
-      const ok = Array.isArray(res?.sources) && res.sources.length > 0;
-      movieAvailabilityCache.set(key, ok);
-      if (!ok) markMovieUnavailableInUi(movie);
-      return ok;
-    } catch {
-      return true;
-    }
+    return true;
   }
 
-  async function verifyHeroSlidesAvailability(slides) {
-    if (!Array.isArray(slides) || !slides.length) return;
-    const checks = await Promise.all(slides.map(m => checkMovieSourcesAvailable(m)));
-    const valid = slides.filter((_, idx) => checks[idx]);
-    if (valid.length && valid.length !== slides.length) {
-      const stillSame = state.heroSlides.length === slides.length &&
-        state.heroSlides.every((m, idx) => m && slides[idx] && movieKey(m) === movieKey(slides[idx]));
-      if (stillSame) setHeroSlides(valid);
+  function updateHeroPeekCards() {
+    const slides = state.heroSlides || [];
+    const total = slides.length;
+    const prevBtn = $('heroPeekPrev');
+    const nextBtn = $('heroPeekNext');
+    if (!prevBtn || !nextBtn) return;
+    if (total <= 1) {
+      prevBtn.classList.add('hidden');
+      nextBtn.classList.add('hidden');
+      return;
     }
+    prevBtn.classList.remove('hidden');
+    nextBtn.classList.remove('hidden');
+    const prevMovie = slides[(state.heroSlideIdx - 1 + total) % total];
+    const nextMovie = slides[(state.heroSlideIdx + 1) % total];
+    const prevBg = prevMovie ? (prevMovie.backdrop || prevMovie.poster_hq || prevMovie.poster || '') : '';
+    const nextBg = nextMovie ? (nextMovie.backdrop || nextMovie.poster_hq || nextMovie.poster || '') : '';
+    if ($('heroPeekPrevBg')) $('heroPeekPrevBg').style.backgroundImage = prevBg ? `url("${encodeURI(prevBg)}")` : 'none';
+    if ($('heroPeekNextBg')) $('heroPeekNextBg').style.backgroundImage = nextBg ? `url("${encodeURI(nextBg)}")` : 'none';
+    if ($('heroPeekPrevTitle')) $('heroPeekPrevTitle').textContent = prevMovie?.title || '';
+    if ($('heroPeekNextTitle')) $('heroPeekNextTitle').textContent = nextMovie?.title || '';
   }
 
   let heroAutoTimer = null;
@@ -2307,10 +2306,13 @@
     document.querySelectorAll('#heroDots .hero-dot').forEach((d, idx) => {
       d.classList.toggle('active', idx === state.heroSlideIdx);
     });
+    updateHeroPeekCards();
   }
 
   $('heroPrevBtn')?.addEventListener('click', () => stepHeroSlide(-1));
   $('heroNextBtn')?.addEventListener('click', () => stepHeroSlide(1));
+  $('heroPeekPrev')?.addEventListener('click', () => stepHeroSlide(-1));
+  $('heroPeekNext')?.addEventListener('click', () => stepHeroSlide(1));
   $('heroBanner')?.addEventListener('mouseenter', () => { heroHoverPaused = true; });
   $('heroBanner')?.addEventListener('mouseleave', () => { heroHoverPaused = false; });
 
