@@ -9,6 +9,7 @@ const { Server } = require('socket.io');
 const db = require('./src/db');
 const z01 = require('./src/z01');
 const rezka = require('./src/rezka');
+const kinogo = require('./src/kinogo');
 const webPush = require('./src/push');
 const {
   getOrCreateLocalSecret,
@@ -1471,6 +1472,9 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
     if (rezka.isKnownStubStreamUrl && rezka.isKnownStubStreamUrl(targetUrl)) {
       return res.status(404).json({ error: 'Этого фильма нет на HDRezka' });
     }
+    if (kinogo.isAdUrl && kinogo.isAdUrl(targetUrl)) {
+      return res.status(403).json({ error: 'Заблокировано блокировщиком рекламы' });
+    }
 
     let customHeaders = {};
     if (rawHeadersParam) {
@@ -1479,13 +1483,19 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       } catch {}
     }
 
+    const requestedAudioIdx = customHeaders && customHeaders['X-Oulo-Audio'] !== undefined
+      ? parseInt(customHeaders['X-Oulo-Audio'], 10)
+      : -1;
+
     const fetchHeaders = {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       'Accept': '*/*'
     };
 
     for (const [k, v] of Object.entries(customHeaders || {})) {
-      if (v && typeof v === 'string' && PROXY_ALLOWED_REQ_HEADERS.has(k.toLowerCase())) {
+      const kl = k.toLowerCase();
+      if (kl.startsWith('x-oulo-')) continue;
+      if (v && typeof v === 'string' && PROXY_ALLOWED_REQ_HEADERS.has(kl)) {
         fetchHeaders[k] = v;
       }
     }
@@ -1502,6 +1512,9 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
     if (rezka.isKnownStubStreamUrl && rezka.isKnownStubStreamUrl(finalTargetUrl)) {
       return res.status(404).json({ error: 'Этого фильма нет на данном источнике' });
     }
+    if (kinogo.isAdUrl && kinogo.isAdUrl(finalTargetUrl)) {
+      return res.status(403).json({ error: 'Заблокировано блокировщиком рекламы' });
+    }
 
     res.setHeader('Access-Control-Allow-Origin', '*');
     const contentType = upstream.headers.get('content-type') || '';
@@ -1513,10 +1526,18 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
 
     if (isM3u8) {
       const buf = Buffer.from(await upstream.arrayBuffer());
-      const text = buf.toString('utf8');
+      let text = buf.toString('utf8');
       if (text.trim().startsWith('#EXTM3U')) {
         if (rezka.isKnownStubPlaylist && rezka.isKnownStubPlaylist(text)) {
           return res.status(404).json({ error: 'Этого фильма нет на данном источнике' });
+        }
+        // Strict HLS Ad-Blocker: strip VAST/CUE-OUT markers, ad segments, and injected discontinuity ad-breaks
+        if (kinogo.stripAdsFromM3u8) {
+          text = kinogo.stripAdsFromM3u8(text, finalTargetUrl);
+        }
+        // Apply multi-audio voice selection for KinoGo / multi-track master playlists
+        if (Number.isInteger(requestedAudioIdx) && requestedAudioIdx >= 0 && kinogo.selectAudioTrackInMasterM3u8) {
+          text = kinogo.selectAudioTrackInMasterM3u8(text, requestedAudioIdx);
         }
         const baseUrl = new URL(finalTargetUrl);
 

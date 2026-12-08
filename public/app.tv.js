@@ -911,24 +911,9 @@ var _excluded=["timeoutMs","signal"];function _regeneratorValues(e){if(null!=e){
           ${badge?`<span class="z01-tag">${esc(badge)}</span>`:''}
           <span>${esc(value)}</span>
         </div>
-      `;seg.addEventListener('click',()=>{state.z01.openDropdown=state.z01.openDropdown===key?'':key;renderZ01Panel();});segBox.appendChild(seg);};var z01Sources=sources.filter(s=>s.key!=='hdrezka');var rezkaSource=sources.find(s=>s.key==='hdrezka');var isRezkaActive=activeSourceKey==='hdrezka';var activeZ01=z01Sources.find(s=>s.key===activeSourceKey)||z01Sources[0];var z01Seg=document.createElement('div');z01Seg.className=`z01-seg ${!isRezkaActive?'active':''} ${openDropdown==='source'?'open':''}`;z01Seg.innerHTML=`
-      <div class="z01-seg-top">
-        <span class="z01-seg-label">Источник Z01</span>
-        <svg class="z01-seg-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-      </div>
-      <div class="z01-seg-val">
-        ${activeZ01!==null&&activeZ01!==void 0&&activeZ01.badge?`<span class="z01-tag">${esc(activeZ01.badge)}</span>`:''}
-        <span>${esc(activeZ01?activeZ01.name:'Z01')}</span>
-      </div>
-    `;z01Seg.addEventListener('click',()=>{if(isRezkaActive){state.z01.openDropdown='';if(activeZ01)selectZ01Balancer(activeZ01.key,true);}else{state.z01.openDropdown=state.z01.openDropdown==='source'?'':'source';renderZ01Panel();}});segBox.appendChild(z01Seg);if(rezkaSource){var rezkaSeg=document.createElement('div');rezkaSeg.className=`z01-seg ${isRezkaActive?'active':''}`;rezkaSeg.innerHTML=`
-        <span class="z01-seg-label">HDRezka</span>
-        <div class="z01-seg-val">
-          <span class="z01-tag">${esc(rezkaSource.badge||'FHD')}</span>
-          <span>HDRezka</span>
-        </div>
-      `;rezkaSeg.addEventListener('click',()=>{if(!isRezkaActive){state.z01.openDropdown='';selectZ01Balancer('hdrezka',true);}});segBox.appendChild(rezkaSeg);}if(seasons.length>1){var curS=seasons[activeSeasonIdx]||seasons[0];addSegment('season','Сезон',curS.title);}if(voices.length>=1){var curV=voices[activeVoiceIdx]||voices[0];addSegment('voice','Озвучка',curV.title,curV.groupTitle);}else if(videos.length>1&&!seasons.length&&!((_videos$=videos[0])!==null&&_videos$!==void 0&&_videos$.episode)){var curItem=videos[activeVideoIdx]||videos[0];addSegment('movie_voice','Перевод',curItem.voice_name||curItem.title,curItem.quality);}var qKeys=Object.keys(qualities||{});if(qKeys.length>1){addSegment('quality','Качество',activeQuality||qKeys[0]);}if(openDropdown==='source'){dropGrid.classList.remove('hidden');z01Sources.forEach(s=>{var btn=document.createElement('button');btn.className=`z01-opt ${s.key===activeSourceKey?'active':''}`;btn.innerHTML=`
+      `;seg.addEventListener('click',()=>{state.z01.openDropdown=state.z01.openDropdown===key?'':key;renderZ01Panel();});segBox.appendChild(seg);};addSegment('source','Источник',activeSrc?activeSrc.name:'Источник',(activeSrc===null||activeSrc===void 0?void 0:activeSrc.badge)||'');if(seasons.length>1){var curS=seasons[activeSeasonIdx]||seasons[0];addSegment('season','Сезон',curS.title);}if(voices.length>=1){var curV=voices[activeVoiceIdx]||voices[0];addSegment('voice','Озвучка',curV.title,curV.groupTitle);}else if(videos.length>1&&!seasons.length&&!((_videos$=videos[0])!==null&&_videos$!==void 0&&_videos$.episode)){var curItem=videos[activeVideoIdx]||videos[0];addSegment('movie_voice','Перевод',curItem.voice_name||curItem.title,curItem.quality);}var qKeys=Object.keys(qualities||{});if(qKeys.length>1){addSegment('quality','Качество',activeQuality||qKeys[0]);}if(openDropdown==='source'){dropGrid.classList.remove('hidden');sources.forEach(s=>{var btn=document.createElement('button');btn.className=`z01-opt ${s.key===activeSourceKey?'active':''}`;var noteText=s.key==='kinogo'?'Без рекламы':s.show?'Онлайн':'Доп. источник';btn.innerHTML=`
           <div class="z01-opt-title">${s.badge?`<span class="z01-tag">${esc(s.badge)}</span> `:''}${esc(s.name)}</div>
-          <div class="z01-opt-note">${s.show?'Онлайн':'Доп. источник'}</div>
+          <div class="z01-opt-note">${noteText}</div>
         `;btn.onclick=()=>selectZ01Balancer(s.key,true);dropGrid.appendChild(btn);});}else if(openDropdown==='season'){dropGrid.classList.remove('hidden');seasons.forEach((s,idx)=>{var btn=document.createElement('button');btn.className=`z01-opt ${idx===activeSeasonIdx?'active':''}`;btn.innerHTML=`<div class="z01-opt-title">${esc(s.title)}</div>`;btn.onclick=()=>queryZ01SubUrl(s.url,'season',idx);dropGrid.appendChild(btn);});}else if(openDropdown==='voice'){dropGrid.classList.remove('hidden');voices.forEach((v,idx)=>{var btn=document.createElement('button');btn.className=`z01-opt ${idx===activeVoiceIdx?'active':''}`;btn.innerHTML=`
           <div class="z01-opt-title">${esc(v.title)}</div>
           <div class="z01-opt-note">${esc(v.groupTitle||'')}</div>

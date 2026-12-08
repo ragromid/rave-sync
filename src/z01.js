@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const rezka = require('./rezka');
+const kinogo = require('./kinogo');
 const { assertSafePublicUrl, safeFetchPublic } = require('./netsec');
 
 const TMDB_KEY = '4ef0d7355d9ffb5151e987764708ce96';
@@ -660,15 +661,25 @@ async function getZ01Sources(movie) {
     return (qRank[b.badge] || 0) - (qRank[a.badge] || 0);
   });
 
-  // Native HDRezka source alongside other balancers
-  sources.unshift({
-    key: 'hdrezka',
-    name: 'HDRezka',
-    fullName: 'HDRezka',
-    badge: 'FHD',
-    url: 'rezka://details',
-    show: true
-  });
+  // Native HDRezka and KinoGo (ad-free direct HLS) sources inside the unified source list
+  sources.unshift(
+    {
+      key: 'hdrezka',
+      name: 'HDRezka',
+      fullName: 'HDRezka',
+      badge: 'FHD',
+      url: 'rezka://details',
+      show: true
+    },
+    {
+      key: 'kinogo',
+      name: 'KinoGo',
+      fullName: 'KinoGo (без рекламы)',
+      badge: 'AD-FREE',
+      url: 'kinogo://details',
+      show: true
+    }
+  );
 
   const result = {
     movie: enrichedMovie,
@@ -1023,9 +1034,145 @@ async function handleRezkaStreamResolve({ url }) {
   };
 }
 
+async function handleKinogoBalancerQuery({ url, movie }) {
+  try {
+    const parsed = new URL(url.replace('kinogo://', 'http://kinogo.local/'));
+    const action = parsed.pathname.replace(/^\/+/, ''); // 'details' or 'episodes'
+    const embedOverride = parsed.searchParams.get('embed') || '';
+    const reqSeason = parseInt(parsed.searchParams.get('season') || '0', 10) || 0;
+    const reqAudio = parseInt(parsed.searchParams.get('audio') || '0', 10) || 0;
+
+    let data = null;
+    if (action === 'episodes' && embedOverride) {
+      data = await kinogo.fetchEmbedMakePlayer(embedOverride, 'https://kinogo.uk/');
+    } else {
+      const ext = movie ? await resolveExternalIds(movie) : {};
+      const enriched = {
+        ...(movie || {}),
+        imdb_id: movie?.imdb_id || ext.imdb_id || '',
+        kinopoisk_id: movie?.kinopoisk_id || ext.kinopoisk_id || ''
+      };
+      data = await kinogo.getKinogoDetails(enriched);
+    }
+
+    if (!data || (!data.source?.hls && (!data.seasons || !data.seasons.length))) {
+      return {
+        error: `«${movie?.title || 'Видео'}» не найден в KinoGo. Выберите другой источник.`,
+        videos: [],
+        seasons: [],
+        voices: [],
+        similars: []
+      };
+    }
+
+    const encEmbed = encodeURIComponent(data.embedUrl || '');
+
+    // TV Series on KinoGo
+    if (data.isSeries && Array.isArray(data.seasons) && data.seasons.length > 0) {
+      const sortedSeasons = [...data.seasons].sort((a, b) => Number(a.season) - Number(b.season));
+      const activeSeasonObj = sortedSeasons.find(s => Number(s.season) === reqSeason) || sortedSeasons[0];
+      const activeSeasonNum = Number(activeSeasonObj.season) || 1;
+      const rawEps = Array.isArray(activeSeasonObj.episodes) ? activeSeasonObj.episodes : [];
+
+      // Collect audio track names from the first episode that has them
+      const firstWithAudio = rawEps.find(ep => ep?.audio?.names?.length) || rawEps[0];
+      const audioNames = Array.isArray(firstWithAudio?.audio?.names) && firstWithAudio.audio.names.length > 0
+        ? firstWithAudio.audio.names
+        : ['Русский'];
+      const safeAudioIdx = Math.min(Math.max(0, reqAudio), audioNames.length - 1);
+
+      const voices = audioNames.map((vName, idx) => ({
+        index: idx,
+        title: String(vName || 'Озвучка').trim(),
+        rawTitle: String(vName || 'Озвучка').trim(),
+        kind: 'mvo',
+        groupTitle: 'Озвучка',
+        url: `kinogo://episodes?embed=${encEmbed}&season=${activeSeasonNum}&audio=${idx}`,
+        active: idx === safeAudioIdx
+      }));
+
+      const seasons = sortedSeasons.map((s, idx) => {
+        const sNum = Number(s.season) || (idx + 1);
+        return {
+          index: idx,
+          title: `Сезон ${sNum}`,
+          season: sNum,
+          url: `kinogo://episodes?embed=${encEmbed}&season=${sNum}&audio=${safeAudioIdx}`,
+          active: sNum === activeSeasonNum
+        };
+      });
+
+      const videos = rawEps
+        .filter(ep => ep && ep.hls && !kinogo.isAdUrl(ep.hls))
+        .map((ep, idx) => {
+          const epNum = parseInt(ep.episode, 10) || (idx + 1);
+          const epAudioNames = Array.isArray(ep?.audio?.names) ? ep.audio.names : audioNames;
+          const epAudioIdx = Math.min(safeAudioIdx, Math.max(0, epAudioNames.length - 1));
+          const vTitle = epAudioNames[epAudioIdx] || audioNames[safeAudioIdx] || 'Озвучка';
+          const subs = Array.isArray(ep.cc)
+            ? ep.cc.filter(c => c && c.url && !kinogo.isAdUrl(c.url)).map(c => ({ label: c.name || 'Субтитры', url: c.url }))
+            : [];
+          return {
+            index: idx,
+            title: `Серия ${epNum}`,
+            voice_name: vTitle,
+            season: activeSeasonNum,
+            episode: epNum,
+            quality: 'HD',
+            method: 'play',
+            url: ep.hls,
+            headers: {
+              ...(data.headers || {}),
+              'X-Oulo-Audio': String(epAudioIdx)
+            },
+            qualities: { 'Auto HD': ep.hls },
+            subtitles: subs,
+            streamType: 'hls'
+          };
+        });
+
+      return { videos, seasons, voices, similars: [] };
+    }
+
+    // Movie on KinoGo
+    const src = data.source;
+    const audioNames = Array.isArray(src?.audioNames) && src.audioNames.length > 0 ? src.audioNames : ['Русский'];
+    const videos = audioNames.map((vName, idx) => ({
+      index: idx,
+      title: String(vName || 'Озвучка').trim(),
+      voice_name: String(vName || 'Озвучка').trim(),
+      season: 0,
+      episode: 0,
+      quality: 'FHD',
+      method: 'play',
+      url: src.hls,
+      headers: {
+        ...(data.headers || {}),
+        'X-Oulo-Audio': String(idx)
+      },
+      qualities: { 'Auto HD': src.hls },
+      subtitles: src.cc || [],
+      streamType: 'hls'
+    }));
+
+    return { videos, seasons: [], voices: [], similars: [] };
+  } catch (err) {
+    return {
+      error: `Ошибка KinoGo: ${err.message}`,
+      videos: [],
+      seasons: [],
+      voices: [],
+      similars: []
+    };
+  }
+}
+
 async function queryZ01Balancer({ url, movie, uid, depth = 0, prevSeasons = [], prevVoices = [] }) {
   if (typeof url === 'string' && url.startsWith('rezka://')) {
     return handleRezkaBalancerQuery({ url, movie, prevSeasons, prevVoices });
+  }
+  if (typeof url === 'string' && url.startsWith('kinogo://')) {
+    return handleKinogoBalancerQuery({ url, movie });
   }
   if (!url || depth > 4) {
     return { videos: [], seasons: prevSeasons, voices: prevVoices, similars: [] };

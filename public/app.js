@@ -3717,55 +3717,8 @@
       segBox.appendChild(seg);
     };
 
-    // 1. Sources: Источник Z01 and HDRezka side-by-side
-    const z01Sources = sources.filter(s => s.key !== 'hdrezka');
-    const rezkaSource = sources.find(s => s.key === 'hdrezka');
-    const isRezkaActive = activeSourceKey === 'hdrezka';
-    const activeZ01 = z01Sources.find(s => s.key === activeSourceKey) || z01Sources[0];
-
-    // 1A. Balancer Z01 segment
-    const z01Seg = document.createElement('div');
-    z01Seg.className = `z01-seg ${!isRezkaActive ? 'active' : ''} ${openDropdown === 'source' ? 'open' : ''}`;
-    z01Seg.innerHTML = `
-      <div class="z01-seg-top">
-        <span class="z01-seg-label">Источник Z01</span>
-        <svg class="z01-seg-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-      </div>
-      <div class="z01-seg-val">
-        ${activeZ01?.badge ? `<span class="z01-tag">${esc(activeZ01.badge)}</span>` : ''}
-        <span>${esc(activeZ01 ? activeZ01.name : 'Z01')}</span>
-      </div>
-    `;
-    z01Seg.addEventListener('click', () => {
-      if (isRezkaActive) {
-        state.z01.openDropdown = '';
-        if (activeZ01) selectZ01Balancer(activeZ01.key, true);
-      } else {
-        state.z01.openDropdown = state.z01.openDropdown === 'source' ? '' : 'source';
-        renderZ01Panel();
-      }
-    });
-    segBox.appendChild(z01Seg);
-
-    // 1B. HDRezka segment (shown side-by-side right next to Источник Z01)
-    if (rezkaSource) {
-      const rezkaSeg = document.createElement('div');
-      rezkaSeg.className = `z01-seg ${isRezkaActive ? 'active' : ''}`;
-      rezkaSeg.innerHTML = `
-        <span class="z01-seg-label">HDRezka</span>
-        <div class="z01-seg-val">
-          <span class="z01-tag">${esc(rezkaSource.badge || 'FHD')}</span>
-          <span>HDRezka</span>
-        </div>
-      `;
-      rezkaSeg.addEventListener('click', () => {
-        if (!isRezkaActive) {
-          state.z01.openDropdown = '';
-          selectZ01Balancer('hdrezka', true);
-        }
-      });
-      segBox.appendChild(rezkaSeg);
-    }
+    // 1. Unified Source selector (HDRezka, KinoGo, and all Z01 balancers in one list)
+    addSegment('source', 'Источник', activeSrc ? activeSrc.name : 'Источник', activeSrc?.badge || '');
 
     // 2. Season segment (if series)
     if (seasons.length > 1) {
@@ -3792,12 +3745,15 @@
     // Populate Dropdown Grid if open
     if (openDropdown === 'source') {
       dropGrid.classList.remove('hidden');
-      z01Sources.forEach(s => {
+      sources.forEach(s => {
         const btn = document.createElement('button');
         btn.className = `z01-opt ${s.key === activeSourceKey ? 'active' : ''}`;
+        const noteText = s.key === 'kinogo'
+          ? 'Без рекламы'
+          : (s.show ? 'Онлайн' : 'Доп. источник');
         btn.innerHTML = `
           <div class="z01-opt-title">${s.badge ? `<span class="z01-tag">${esc(s.badge)}</span> ` : ''}${esc(s.name)}</div>
-          <div class="z01-opt-note">${s.show ? 'Онлайн' : 'Доп. источник'}</div>
+          <div class="z01-opt-note">${noteText}</div>
         `;
         btn.onclick = () => selectZ01Balancer(s.key, true);
         dropGrid.appendChild(btn);

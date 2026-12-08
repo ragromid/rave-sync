@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" href="/icon-192.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json" />
-  <link rel="stylesheet" href="/styles.css?v=20261208_oulo_60" />
+  <link rel="stylesheet" href="/styles.css?v=20261208_oulo_61" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -349,7 +349,7 @@
                 <div id="playerEmptyOverlay" class="player-overlay">
                   <div class="player-empty-box">
                     <div class="spinner hidden" id="playerLoadingSpinner"></div>
-                    <p id="playerStatusText">Выберите фильм из каталога или источник Z01 ниже</p>
+                    <p id="playerStatusText">Выберите фильм из каталога или источник ниже</p>
                     <div class="player-empty-actions">
                       <button id="openCatalogFromRoomBtn" class="btn glass">Каталог фильмов</button>
                       <button id="openLinkFromRoomBtn" class="btn glass">Вставить ссылку</button>
@@ -1353,7 +1353,7 @@
         modern = typeof Object.entries === 'function' && typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261208_oulo_60';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261208_oulo_61';
       document.body.appendChild(s);
     })();
   </script>
