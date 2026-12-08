@@ -1261,6 +1261,17 @@ app.get('/api/catalog/details', async (req, res) => {
   }
 });
 
+app.get('/api/catalog/logo', async (req, res) => {
+  try {
+    const { id, type = 'movie' } = req.query;
+    if (!id) return res.status(400).json({ error: 'Missing id' });
+    const info = await z01.getMovieLogo(id, type);
+    res.json({ logo: info?.url || '', logo_lang: info?.lang || '' });
+  } catch {
+    res.json({ logo: '', logo_lang: '' });
+  }
+});
+
 app.post('/api/z01/sources', async (req, res) => {
   try {
     const { movie } = req.body || {};

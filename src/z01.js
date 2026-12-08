@@ -23,7 +23,91 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 // Simple in-memory caches
 const catalogCache = new Map();
 const z01Cache = new Map();
+const logoCache = new Map();
+const logoInFlight = new Map();
 const CACHE_TTL = 5 * 60 * 1000;
+const LOGO_CACHE_TTL = 6 * 60 * 60 * 1000;
+
+function pickBestLogo(imagesObj) {
+  const logos = Array.isArray(imagesObj?.logos) ? imagesObj.logos : [];
+  if (logos.length === 0) return null;
+
+  const valid = logos.filter(l => l && typeof l.file_path === 'string' && l.file_path.startsWith('/'));
+  if (valid.length === 0) return null;
+
+  // Prefer Russian official title logo -> English -> language-neutral -> any
+  const tiers = [
+    valid.filter(l => l.iso_639_1 === 'ru'),
+    valid.filter(l => l.iso_639_1 === 'en'),
+    valid.filter(l => !l.iso_639_1),
+    valid
+  ];
+  const pool = tiers.find(t => t.length > 0) || valid;
+
+  const scoreLogo = (l) => {
+    const isPng = /\.png$/i.test(l.file_path);
+    const w = Number(l.width || 0);
+    const ar = Number(l.aspect_ratio || 2.5);
+    const votes = Number(l.vote_count || 0);
+    const rating = Number(l.vote_average || 0);
+    const arBonus = (ar >= 1.2 && ar <= 6.8) ? 8 : (ar < 1.0 ? -6 : 2);
+    const resBonus = w >= 400 ? 5 : (w >= 240 ? 2 : -4);
+    return (isPng ? 10 : 0) + arBonus + resBonus + Math.log2(votes + 1) * 4 + rating * 1.4;
+  };
+
+  pool.sort((a, b) => scoreLogo(b) - scoreLogo(a));
+  const best = pool[0];
+  if (!best) return null;
+
+  const isSvg = /\.svg$/i.test(best.file_path);
+  const sizeSeg = isSvg ? 'original' : 'w500';
+  return {
+    url: `${IMG_BASE}/${sizeSeg}${best.file_path}`,
+    lang: best.iso_639_1 || '',
+    aspect_ratio: Number(best.aspect_ratio || 3)
+  };
+}
+
+async function getMovieLogo(id, type = 'movie') {
+  if (!id) return null;
+  const isTv = type === 'tv' || type === '1' || type === 'serial';
+  const cacheKey = `${isTv ? 'tv' : 'movie'}:${id}`;
+  const cached = getCached(logoCache, cacheKey, LOGO_CACHE_TTL);
+  if (cached !== null) return cached;
+  if (logoInFlight.has(cacheKey)) return logoInFlight.get(cacheKey);
+
+  const reqPromise = (async () => {
+    try {
+      const endpoint = isTv ? `tv/${id}/images` : `movie/${id}/images`;
+      const qs = new URLSearchParams({
+        api_key: TMDB_KEY,
+        include_image_language: 'ru,en,null'
+      }).toString();
+      let data = null;
+      for (const base of TMDB_MIRRORS) {
+        try {
+          const res = await fetch(`${base}/${endpoint}?${qs}`, {
+            headers: { 'User-Agent': UA, 'Accept': 'application/json' },
+            signal: AbortSignal.timeout(3500)
+          });
+          if (res.ok) {
+            data = await res.json();
+            break;
+          }
+        } catch {}
+      }
+      const picked = pickBestLogo(data);
+      return setCached(logoCache, cacheKey, picked || { url: '', lang: '' });
+    } catch {
+      return setCached(logoCache, cacheKey, { url: '', lang: '' });
+    } finally {
+      logoInFlight.delete(cacheKey);
+    }
+  })();
+
+  logoInFlight.set(cacheKey, reqPromise);
+  return reqPromise;
+}
 
 function getCached(map, key, ttl = CACHE_TTL) {
   const entry = map.get(key);
@@ -310,7 +394,39 @@ async function getCatalogFeed(category = 'trending', page = 1) {
 
   const results = (data.results || [])
     .filter(x => x.media_type !== 'person' && (x.poster_path || x.backdrop_path))
-    .map(x => normalizeCard(x, forceType));
+    .map(x => {
+      const card = normalizeCard(x, forceType);
+      const cachedLogo = getCached(logoCache, `${card.type}:${card.id}`, LOGO_CACHE_TTL);
+      if (cachedLogo && cachedLogo.url) {
+        card.logo = cachedLogo.url;
+        card.logo_lang = cachedLogo.lang || '';
+      }
+      return card;
+    });
+
+  // Enrich first 6 Hero-eligible items on page 1 immediately, and warm remaining page-1 logos in background
+  if (Number(p) === 1 && results.length > 0) {
+    const heroCandidates = results
+      .filter(m => !m.is_upcoming && m.has_backdrop && !m.logo)
+      .slice(0, 6);
+    if (heroCandidates.length > 0) {
+      await Promise.race([
+        Promise.all(heroCandidates.map(async (m) => {
+          const info = await getMovieLogo(m.id, m.type);
+          if (info && info.url) {
+            m.logo = info.url;
+            m.logo_lang = info.lang || '';
+          }
+        })),
+        new Promise(resolve => setTimeout(resolve, 2000))
+      ]).catch(() => {});
+    }
+    // Fire-and-forget warm rest of first screen cards in server RAM so hover/click is ~1ms
+    const restToWarm = results.filter(m => !m.logo).slice(0, 14);
+    if (restToWarm.length > 0) {
+      Promise.allSettled(restToWarm.map(m => getMovieLogo(m.id, m.type))).catch(() => {});
+    }
+  }
 
   return {
     page: data.page || 1,
@@ -532,8 +648,18 @@ async function resolveExternalIds(movie) {
 async function getCatalogDetails(id, type = 'movie') {
   const isTv = type === 'tv' || type === '1' || type === 'serial';
   const endpoint = isTv ? `tv/${id}` : `movie/${id}`;
-  const raw = await fetchTmdb(endpoint, { append_to_response: 'external_ids' });
+  const raw = await fetchTmdb(endpoint, {
+    append_to_response: 'external_ids,images',
+    include_image_language: 'ru,en,null'
+  });
   const card = normalizeCard(raw, isTv ? 'tv' : 'movie');
+  const pickedLogo = pickBestLogo(raw?.images);
+  const logoKey = `${isTv ? 'tv' : 'movie'}:${id}`;
+  setCached(logoCache, logoKey, pickedLogo || { url: '', lang: '' });
+  if (pickedLogo && pickedLogo.url) {
+    card.logo = pickedLogo.url;
+    card.logo_lang = pickedLogo.lang || '';
+  }
   const ext = await resolveExternalIds(card);
   if (ext.imdb_id) card.imdb_id = ext.imdb_id;
   if (ext.kinopoisk_id) card.kinopoisk_id = ext.kinopoisk_id;
@@ -1452,6 +1578,7 @@ module.exports = {
   getCatalogFeed,
   searchCatalog,
   getCatalogDetails,
+  getMovieLogo,
   getZ01Sources,
   queryZ01Balancer,
   resolveZ01Stream
