@@ -1,8 +1,14 @@
 const crypto = require('crypto');
 const dns = require('dns').promises;
+const http = require('http');
+const https = require('https');
+const { Readable } = require('stream');
 const net = require('net');
 const fs = require('fs');
 const path = require('path');
+
+const fallbackResolver = new dns.Resolver();
+try { fallbackResolver.setServers(['1.1.1.1', '8.8.8.8']); } catch {}
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 
@@ -195,27 +201,39 @@ async function assertSafePublicUrl(rawUrl, { allowHttp = true, allowedHosts = nu
     return parsed;
   }
 
-  let addrs;
+  let addrs = [];
+  let usedFallback = false;
   try {
     addrs = await dns.lookup(host, { all: true, verbatim: true });
   } catch {
-    throw new Error('Не удалось разрешить домен');
+    // Fallback to public resolvers (1.1.1.1 / 8.8.8.8) when systemd-resolved fails on multi-hop wildcard CNAMEs
+    try {
+      const v4 = await fallbackResolver.resolve4(host).catch(() => []);
+      const v6 = v4.length ? [] : await fallbackResolver.resolve6(host).catch(() => []);
+      addrs = [
+        ...v4.map(address => ({ address, family: 4 })),
+        ...v6.map(address => ({ address, family: 6 }))
+      ];
+      usedFallback = addrs.length > 0;
+    } catch {
+      addrs = [];
+    }
   }
 
   if (!Array.isArray(addrs) || addrs.length === 0) {
-    throw new Error('Домен не имеет IP-адресов');
+    throw new Error('Не удалось разрешить домен');
   }
 
   for (const rec of addrs) {
     if (!rec || !rec.address || isPrivateIp(rec.address)) {
       if (dnsSafetyCache.size > 500) dnsSafetyCache.delete(dnsSafetyCache.keys().next().value);
-      dnsSafetyCache.set(host, { safe: false, at: now });
+      dnsSafetyCache.set(host, { safe: false, at: now, ips: [], usedFallback: false });
       throw new Error('Доступ к внутренним IP-адресам запрещён');
     }
   }
 
   if (dnsSafetyCache.size > 500) dnsSafetyCache.delete(dnsSafetyCache.keys().next().value);
-  dnsSafetyCache.set(host, { safe: true, at: now });
+  dnsSafetyCache.set(host, { safe: true, at: now, ips: addrs, usedFallback });
   return parsed;
 }
 
@@ -236,17 +254,115 @@ function verifyStreamProxySignature(rawUrl, headersJson = '', sig = '') {
   return timingSafeStringEqual(sig, expected);
 }
 
+function fetchWithPinnedIp(urlObj, ipRec, fetchOptions = {}) {
+  return new Promise((resolve, reject) => {
+    const isHttps = urlObj.protocol === 'https:';
+    const mod = isHttps ? https : http;
+    const method = (fetchOptions.method || 'GET').toUpperCase();
+    const headers = { ...(fetchOptions.headers || {}) };
+    if (!headers.Host && !headers.host) headers.Host = urlObj.host;
+
+    const reqOpts = {
+      protocol: urlObj.protocol,
+      hostname: urlObj.hostname,
+      port: urlObj.port || (isHttps ? 443 : 80),
+      path: `${urlObj.pathname}${urlObj.search}`,
+      method,
+      headers,
+      lookup: (_host, opts, cb) => {
+        if (typeof opts === 'function') return opts(null, ipRec.address, ipRec.family);
+        if (opts && opts.all) return cb(null, [{ address: ipRec.address, family: ipRec.family }]);
+        return cb(null, ipRec.address, ipRec.family);
+      }
+    };
+    if (isHttps) reqOpts.servername = urlObj.hostname;
+
+    const req = mod.request(reqOpts, (incoming) => {
+      const hdrs = new Headers();
+      for (const [k, v] of Object.entries(incoming.headers || {})) {
+        if (Array.isArray(v)) {
+          for (const item of v) hdrs.append(k, String(item));
+        } else if (v !== undefined) {
+          hdrs.set(k, String(v));
+        }
+      }
+      const status = incoming.statusCode || 502;
+      let webBody = null;
+      const getWebBody = () => {
+        if (!webBody) webBody = Readable.toWeb(incoming);
+        return webBody;
+      };
+      const collectBuf = () => new Promise((resB, rejB) => {
+        const chunks = [];
+        incoming.on('data', c => chunks.push(c));
+        incoming.on('end', () => resB(Buffer.concat(chunks)));
+        incoming.on('error', rejB);
+      });
+      resolve({
+        status,
+        ok: status >= 200 && status < 300,
+        headers: hdrs,
+        get body() { return getWebBody(); },
+        async arrayBuffer() {
+          const b = await collectBuf();
+          return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+        },
+        async text() {
+          return (await collectBuf()).toString('utf8');
+        },
+        async json() {
+          return JSON.parse((await collectBuf()).toString('utf8'));
+        }
+      });
+    });
+
+    req.on('error', reject);
+    if (fetchOptions.signal) {
+      if (fetchOptions.signal.aborted) {
+        req.destroy(new Error('Aborted'));
+        return;
+      }
+      const onAbort = () => req.destroy(new Error('Aborted'));
+      fetchOptions.signal.addEventListener('abort', onAbort, { once: true });
+      req.on('close', () => fetchOptions.signal.removeEventListener('abort', onAbort));
+    }
+    if (fetchOptions.body) {
+      req.write(fetchOptions.body);
+    }
+    req.end();
+  });
+}
+
 /**
  * Fetch a public URL while validating EVERY redirect hop against SSRF BEFORE connecting.
+ * Falls back to pinned public-DNS transport if system DNS (systemd-resolved) cannot resolve wildcard CNAMEs.
  */
 async function safeFetchPublic(rawUrl, fetchOptions = {}, { allowHttp = true, allowedHosts = null, maxRedirects = 5 } = {}) {
   let currentUrl = String(rawUrl || '');
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    await assertSafePublicUrl(currentUrl, { allowHttp, allowedHosts: hop === 0 ? allowedHosts : null });
-    const res = await fetch(currentUrl, {
-      ...fetchOptions,
-      redirect: 'manual'
-    });
+    const parsedUrl = await assertSafePublicUrl(currentUrl, { allowHttp, allowedHosts: hop === 0 ? allowedHosts : null });
+    const host = parsedUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    const cached = dnsSafetyCache.get(host);
+
+    let res;
+    if (cached && cached.usedFallback && cached.ips && cached.ips[0]) {
+      res = await fetchWithPinnedIp(parsedUrl, cached.ips[0], fetchOptions);
+    } else {
+      try {
+        res = await fetch(currentUrl, {
+          ...fetchOptions,
+          redirect: 'manual'
+        });
+      } catch (err) {
+        const code = err?.cause?.code || err?.code || '';
+        if ((code === 'ENOTFOUND' || code === 'EAI_AGAIN') && cached && cached.ips && cached.ips[0]) {
+          res = await fetchWithPinnedIp(parsedUrl, cached.ips[0], fetchOptions);
+        } else {
+          throw err;
+        }
+      }
+    }
+
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('location');
       if (!loc) return { response: res, finalUrl: currentUrl };
