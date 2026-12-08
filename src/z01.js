@@ -183,9 +183,24 @@ function normalizeCard(item, forceType) {
   const poster = item.poster_path
     ? (item.poster_path.startsWith('http') ? item.poster_path : `${IMG_BASE}/w500${item.poster_path}`)
     : '';
-  const backdrop = item.backdrop_path
-    ? (item.backdrop_path.startsWith('http') ? item.backdrop_path : `${IMG_BASE}/w1280${item.backdrop_path}`)
+  const poster_hq = item.poster_path
+    ? (item.poster_path.startsWith('http') ? item.poster_path : `${IMG_BASE}/w780${item.poster_path}`)
     : poster;
+  const backdrop = item.backdrop_path
+    ? (item.backdrop_path.startsWith('http') ? item.backdrop_path : `${IMG_BASE}/original${item.backdrop_path}`)
+    : poster_hq;
+  const vote_average = item.vote_average ? Number(Number(item.vote_average).toFixed(1)) : 0;
+  const vote_count = Number(item.vote_count || 0);
+  const relMs = release_date ? Date.parse(`${release_date}T00:00:00Z`) : NaN;
+  const nowMs = Date.now();
+  const statusStr = String(item.status || '').toLowerCase();
+  const futureYear = !release_date && year && Number(year) > new Date().getUTCFullYear();
+  const is_upcoming = Boolean(
+    (Number.isFinite(relMs) && relMs > nowMs) ||
+    futureYear ||
+    ['planned', 'in production', 'post production', 'rumored'].includes(statusStr) ||
+    (vote_average === 0 && (!Number.isFinite(relMs) || relMs > nowMs - 14 * 86400 * 1000))
+  );
 
   return {
     id: item.id,
@@ -203,9 +218,13 @@ function normalizeCard(item, forceType) {
     release_date,
     first_air_date: isTv ? release_date : undefined,
     year,
-    vote_average: item.vote_average ? Number(Number(item.vote_average).toFixed(1)) : 0,
+    vote_average,
+    vote_count,
+    is_upcoming,
     poster,
+    poster_hq,
     backdrop,
+    has_backdrop: !!item.backdrop_path,
     poster_path: item.poster_path || '',
     backdrop_path: item.backdrop_path || '',
     number_of_seasons: item.number_of_seasons || (isTv ? 1 : 0),

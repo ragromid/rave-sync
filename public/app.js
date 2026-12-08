@@ -2053,9 +2053,12 @@
             loadCatalog(true);
           });
         } else if (!state.searchQuery && state.page === 1) {
-          const withArt = items.filter(m => m && (m.backdrop || m.poster));
-          const spotlight = (withArt.length ? withArt : items).slice(0, 5);
+          const availableItems = items.filter(m => m && !isMovieUnavailable(m));
+          const withWideArt = availableItems.filter(m => m.has_backdrop !== false && m.backdrop && m.backdrop_path);
+          const withAnyArt = availableItems.filter(m => m.backdrop || m.poster);
+          const spotlight = (withWideArt.length >= 3 ? withWideArt : (withAnyArt.length ? withAnyArt : availableItems)).slice(0, 5);
           setHeroSlides(spotlight);
+          verifyHeroSlidesAvailability(spotlight);
         }
       }
       renderPosterCards(items, $('catalogGrid'), false);
@@ -2099,6 +2102,103 @@
           });
         }
       }
+    }
+  }
+
+  const movieAvailabilityCache = new Map();
+
+  function isMovieUnavailable(movie) {
+    if (!movie) return true;
+    const key = movieKey(movie);
+    if (movieAvailabilityCache.has(key)) {
+      return movieAvailabilityCache.get(key) === false;
+    }
+    if (movie.available === false || movie.is_upcoming === true) return true;
+    const relStr = movie.release_date || movie.first_air_date || '';
+    if (relStr) {
+      const relMs = Date.parse(`${relStr}T00:00:00Z`);
+      if (Number.isFinite(relMs) && relMs > Date.now()) return true;
+      if (!movie.vote_average && Number.isFinite(relMs) && relMs > Date.now() - 14 * 86400 * 1000) return true;
+    } else if (movie.year && Number(movie.year) > new Date().getUTCFullYear()) {
+      return true;
+    }
+    return false;
+  }
+
+  function applyMovieAvailabilityUi(m) {
+    if (!m) return;
+    const unavailable = isMovieUnavailable(m);
+    if ($('modalRating')) {
+      $('modalRating').textContent = unavailable
+        ? '★ Скоро'
+        : (m.vote_average ? `★ ${m.vote_average}` : '★ Скоро');
+    }
+    if ($('modalStartPublicRoomLabel')) {
+      $('modalStartPublicRoomLabel').textContent = unavailable
+        ? 'Скоро на сайте'
+        : (m.type === 'tv' ? 'Смотреть сериал' : 'Смотреть фильм');
+    }
+    const actionIds = ['modalStartPublicRoomBtn', 'modalStartPrivateRoomBtn', 'modalPlayInCurrentRoomBtn', 'modalAddToQueueBtn'];
+    for (const bid of actionIds) {
+      const b = $(bid);
+      if (!b) continue;
+      b.disabled = unavailable;
+      b.classList.toggle('is-unavailable', unavailable);
+      b.setAttribute('aria-disabled', unavailable ? 'true' : 'false');
+    }
+  }
+
+  function markMovieUnavailableInUi(movie) {
+    if (!movie) return;
+    const key = movieKey(movie);
+    movie.available = false;
+    movieAvailabilityCache.set(key, false);
+    document.querySelectorAll(`.poster-card[data-movie-key="${CSS.escape(key)}"]`).forEach(card => {
+      const art = card.querySelector('.poster-art');
+      if (!art) return;
+      let badge = art.querySelector('.poster-rating');
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'poster-rating upcoming';
+        art.appendChild(badge);
+      } else {
+        badge.classList.add('upcoming');
+      }
+      badge.textContent = '★ Скоро';
+    });
+    if (state.selectedMovie && movieKey(state.selectedMovie) === key) {
+      state.selectedMovie.available = false;
+      applyMovieAvailabilityUi(state.selectedMovie);
+    }
+  }
+
+  async function checkMovieSourcesAvailable(movie) {
+    if (!movie || isMovieUnavailable(movie)) return false;
+    const key = movieKey(movie);
+    if (movieAvailabilityCache.has(key)) return movieAvailabilityCache.get(key);
+    try {
+      const res = await api('/api/z01/sources', {
+        method: 'POST',
+        body: JSON.stringify({ movie }),
+        timeoutMs: 12000
+      });
+      const ok = Array.isArray(res?.sources) && res.sources.length > 0;
+      movieAvailabilityCache.set(key, ok);
+      if (!ok) markMovieUnavailableInUi(movie);
+      return ok;
+    } catch {
+      return true;
+    }
+  }
+
+  async function verifyHeroSlidesAvailability(slides) {
+    if (!Array.isArray(slides) || !slides.length) return;
+    const checks = await Promise.all(slides.map(m => checkMovieSourcesAvailable(m)));
+    const valid = slides.filter((_, idx) => checks[idx]);
+    if (valid.length && valid.length !== slides.length) {
+      const stillSame = state.heroSlides.length === slides.length &&
+        state.heroSlides.every((m, idx) => m && slides[idx] && movieKey(m) === movieKey(slides[idx]));
+      if (stillSame) setHeroSlides(valid);
     }
   }
 
@@ -2167,8 +2267,10 @@
     const bgEl = $('heroBackdrop');
     const prevEl = $('heroBackdropPrev');
     const contentEl = $('heroContent');
-    const bgUrl = movie.backdrop || movie.poster || '';
+    const bgUrl = movie.backdrop || movie.poster_hq || movie.poster || '';
+    const isPortraitOnly = movie.has_backdrop === false || (!movie.backdrop_path && !movie.backdrop);
     const nextBgCss = bgUrl ? `url("${encodeURI(bgUrl)}")` : 'none';
+    if (bgEl) bgEl.classList.toggle('is-portrait-art', isPortraitOnly);
 
     if (slideDir !== 0 && prevMovie && bgEl && prevEl && !state.tvMode && !prefersReducedMotion()) {
       clearTimeout(heroSlideAnimTimer);
@@ -2292,10 +2394,14 @@
       const artHtml = posterUrl
         ? `<img src="${esc(posterUrl)}" width="200" height="300" loading="lazy" decoding="async" alt="${esc(item.title)}" />`
         : `<span class="poster-fallback-txt">${esc(item.title || 'Без постера')}</span>`;
+      const unavailable = isMovieUnavailable(item);
+      const ratingBadgeHtml = unavailable
+        ? '<span class="poster-rating upcoming">★ Скоро</span>'
+        : (item.vote_average ? `<span class="poster-rating">★ ${esc(item.vote_average)}</span>` : '');
       card.innerHTML = `
         <div class="poster-art ${posterUrl ? '' : 'poster-fallback'}">
           ${artHtml}
-          ${item.vote_average ? `<span class="poster-rating">★ ${esc(item.vote_average)}</span>` : ''}
+          ${ratingBadgeHtml}
           <span class="poster-type">${item.type === 'tv' ? 'Сериал' : 'Фильм'}</span>
         </div>
         <div class="poster-title">${esc(item.title)}</div>
@@ -2572,8 +2678,8 @@
     }
 
     try {
-      const desktopBg = movie.backdrop || movie.poster || '';
-      const mobileBg = movie.poster || movie.backdrop || '';
+      const desktopBg = movie.backdrop || movie.poster_hq || movie.poster || '';
+      const mobileBg = movie.poster_hq || movie.poster || movie.backdrop || '';
       if (backdropEl) {
         const dCss = desktopBg ? `url("${encodeURI(desktopBg)}")` : 'none';
         const mCss = mobileBg ? `url("${encodeURI(mobileBg)}")` : 'none';
@@ -2588,9 +2694,6 @@
         $('modalPoster').parentElement?.classList.toggle('hidden', !pUrl);
       }
       if ($('modalType')) $('modalType').textContent = movie.type === 'tv' ? 'Сериал' : 'Фильм';
-      if ($('modalRating')) {
-        $('modalRating').textContent = movie.vote_average ? `★ ${movie.vote_average}` : '★ Скоро';
-      }
       if ($('modalYear')) {
         $('modalYear').textContent = movie.year || '';
         $('modalYear').classList.toggle('hidden', !movie.year);
@@ -2604,9 +2707,7 @@
       if ($('modalOverview')) {
         $('modalOverview').textContent = movie.overview || 'Описание скоро появится.';
       }
-      if ($('modalStartPublicRoomLabel')) {
-        $('modalStartPublicRoomLabel').textContent = movie.type === 'tv' ? 'Смотреть сериал' : 'Смотреть фильм';
-      }
+      applyMovieAvailabilityUi(movie);
       applyMovieExtraMeta(movie);
       updateMovieShowcasePager();
 
@@ -2648,11 +2749,19 @@
             $('modalOverview').textContent = det.movie.overview;
             syncModalOverviewClamp(!wasExpanded);
           }
+          applyMovieAvailabilityUi(det.movie);
           applyMovieExtraMeta(det.movie);
           if (det.movie.backdrop && backdropEl && !movie.backdrop) {
             const dCss = `url("${encodeURI(det.movie.backdrop)}")`;
             backdropEl.style.backgroundImage = dCss;
             backdropEl.style.setProperty('--modal-bg-desktop', dCss);
+          }
+          if (!isMovieUnavailable(det.movie)) {
+            checkMovieSourcesAvailable(det.movie).then(ok => {
+              if (!ok && state.selectedMovie && String(state.selectedMovie.id) === String(det.movie.id)) {
+                applyMovieAvailabilityUi(state.selectedMovie);
+              }
+            }).catch(() => {});
           }
         }
       } catch {}
@@ -2742,18 +2851,30 @@
 
   $('modalStartPublicRoomBtn').addEventListener('click', () => {
     if (!state.selectedMovie) return;
+    if (isMovieUnavailable(state.selectedMovie)) {
+      showToast('Этот фильм ещё не вышел на сайте');
+      return;
+    }
     closeModal('movieModal');
     startRoomWithMovie(state.selectedMovie, true);
   });
 
   $('modalStartPrivateRoomBtn').addEventListener('click', () => {
     if (!state.selectedMovie) return;
+    if (isMovieUnavailable(state.selectedMovie)) {
+      showToast('Этот фильм ещё не вышел на сайте');
+      return;
+    }
     closeModal('movieModal');
     startRoomWithMovie(state.selectedMovie, false);
   });
 
   $('modalPlayInCurrentRoomBtn').addEventListener('click', async () => {
     if (!state.selectedMovie || !state.room) return;
+    if (isMovieUnavailable(state.selectedMovie)) {
+      showToast('Этот фильм ещё не вышел на сайте');
+      return;
+    }
     closeModal('movieModal');
     switchView('room');
     await loadZ01ForMovieInRoom(state.selectedMovie, true);
@@ -2761,6 +2882,10 @@
 
   $('modalAddToQueueBtn')?.addEventListener('click', () => {
     if (!state.selectedMovie || !state.room) return;
+    if (isMovieUnavailable(state.selectedMovie)) {
+      showToast('Этот фильм ещё не вышел на сайте');
+      return;
+    }
     socket.emit('room:queue_add', { movie: state.selectedMovie });
     closeModal('movieModal');
   });
@@ -2931,6 +3056,10 @@
   let startingRoomBusy = false;
   async function startRoomWithMovie(movie, isPublic = true) {
     if (!movie || startingRoomBusy) return;
+    if (isMovieUnavailable(movie)) {
+      showToast('Этот фильм ещё не вышел на сайте');
+      return;
+    }
     startingRoomBusy = true;
     try {
       showToast(`Запуск «${movie.title || 'Фильм'}»...`);
