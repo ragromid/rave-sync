@@ -273,9 +273,10 @@ function isPremiumQualityLabel(rawLabel, cleanLabel) {
 function isKnownStubStreamUrl(urlStr) {
   const u = String(urlStr || '');
   if (!u) return false;
-  return /\/1\/5\/3\/6\/4\/2\/4\/zrkms\.mp4/i.test(u) ||
-         /\/1\/5\/3\/5\/0\/9\/8\/slcw0\.mp4/i.test(u) ||
-         /\/(?:zrkms|slcw0)\.mp4(?:$|[?:])/i.test(u);
+  // Block entire CDN video directories of known HDRezka Premium / unavailable stub videos (all qualities 360p..1080p)
+  return /\/1\/5\/3\/6\/4\/2\/4\//i.test(u) ||
+         /\/1\/5\/3\/5\/0\/9\/8\//i.test(u) ||
+         /\/(?:zrkms|slcw0|03c98)\.mp4(?:$|[?:])/i.test(u);
 }
 
 /**
