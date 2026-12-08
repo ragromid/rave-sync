@@ -274,9 +274,27 @@ function isKnownStubStreamUrl(urlStr) {
   const u = String(urlStr || '');
   if (!u) return false;
   // Block entire CDN video directories of known HDRezka Premium / unavailable stub videos (all qualities 360p..1080p)
+  // and known Z01 proxy stub manifests/segments
   return /\/1\/5\/3\/6\/4\/2\/4\//i.test(u) ||
          /\/1\/5\/3\/5\/0\/9\/8\//i.test(u) ||
-         /\/(?:zrkms|slcw0|03c98)\.mp4(?:$|[?:])/i.test(u);
+         /\/(?:zrkms|slcw0|03c98)\.mp4(?:$|[?:])/i.test(u) ||
+         /7a9556abeb8777892102786cfd31490f\.m3u8/i.test(u) ||
+         /e0c545462847f422c09226551701788f\.ts/i.test(u);
+}
+
+function isKnownStubPlaylist(m3u8Text) {
+  const t = String(m3u8Text || '');
+  if (!t) return false;
+  if (/e0c545462847f422c09226551701788f\.ts/i.test(t)) return true;
+  if (
+    t.includes('#EXTINF:10.425356,') &&
+    t.includes('#EXTINF:9.049200,') &&
+    t.includes('#EXTINF:13.552967,') &&
+    t.includes('#EXTINF:7.839867,')
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -937,6 +955,7 @@ module.exports = {
   getEpisodes,
   getStream,
   isKnownStubStreamUrl,
+  isKnownStubPlaylist,
   decodeHDRezkaUrl,
   parseStreamQualities,
   DEFAULT_MIRROR,

@@ -1267,6 +1267,14 @@ async function resolveZ01Stream({ url, method, headers, qualities, subtitles, ui
     }
   }
 
+  // Strip any known stub URLs (HDRezka / Z01 decoy playlists) across all qualities
+  if (rezka.isKnownStubStreamUrl) {
+    for (const [qk, qv] of Object.entries(finalQualities)) {
+      if (rezka.isKnownStubStreamUrl(qv)) delete finalQualities[qk];
+    }
+    if (rezka.isKnownStubStreamUrl(finalUrl)) finalUrl = '';
+  }
+
   // Pick highest quality by default if qualities map is provided
   if (Object.keys(finalQualities).length > 0) {
     const qOrder = ['2160p', '1440p', '1080p', '720p', '480p', '360p'];
@@ -1276,6 +1284,11 @@ async function resolveZ01Stream({ url, method, headers, qualities, subtitles, ui
         break;
       }
     }
+    if (!finalUrl) finalUrl = Object.values(finalQualities)[0] || '';
+  }
+
+  if (!finalUrl || (rezka.isKnownStubStreamUrl && rezka.isKnownStubStreamUrl(finalUrl))) {
+    throw new Error('Этого фильма нет на данном источнике (видео-заглушка)');
   }
 
   const isHls = /\.m3u8(\?|$)/i.test(finalUrl) || finalUrl.includes('manifest.m3u8');

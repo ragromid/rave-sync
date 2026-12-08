@@ -1499,6 +1499,10 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       signal: AbortSignal.timeout(25000)
     }, { allowHttp: true, maxRedirects: 5 });
 
+    if (rezka.isKnownStubStreamUrl && rezka.isKnownStubStreamUrl(finalTargetUrl)) {
+      return res.status(404).json({ error: 'Этого фильма нет на данном источнике' });
+    }
+
     res.setHeader('Access-Control-Allow-Origin', '*');
     const contentType = upstream.headers.get('content-type') || '';
 
@@ -1511,6 +1515,9 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       const buf = Buffer.from(await upstream.arrayBuffer());
       const text = buf.toString('utf8');
       if (text.trim().startsWith('#EXTM3U')) {
+        if (rezka.isKnownStubPlaylist && rezka.isKnownStubPlaylist(text)) {
+          return res.status(404).json({ error: 'Этого фильма нет на данном источнике' });
+        }
         const baseUrl = new URL(finalTargetUrl);
 
         const resolveAndWrap = (uri) => {
