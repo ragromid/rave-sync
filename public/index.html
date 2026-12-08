@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" href="/icon-192.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json" />
-  <link rel="stylesheet" href="/styles.css?v=20261208_oulo_56" />
+  <link rel="stylesheet" href="/styles.css?v=20261208_oulo_57" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -596,11 +596,6 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
           <span>Назад</span>
         </button>
-
-        <div class="movie-showcase-pager" id="movieShowcasePager">
-          <span id="movieModalCounter" class="movie-counter-text">01 / 20</span>
-          <span class="movie-pager-hint hide-sm">← / → листать</span>
-        </div>
 
         <div class="movie-showcase-nav">
           <button type="button" id="moviePrevBtn" class="movie-nav-btn" title="Предыдущий фильм (←)" aria-label="Предыдущий фильм">
@@ -1344,7 +1339,7 @@
         modern = typeof Object.entries === 'function' && typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261208_oulo_56';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261208_oulo_57';
       document.body.appendChild(s);
     })();
   </script>
