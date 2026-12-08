@@ -1,18 +1,11 @@
 (() => {
   'use strict';
 
-  // Canonical Domain & HTTPS Redirect (always use https://oulo.duckdns.org)
-  if (typeof window !== 'undefined' && window.location) {
-    const host = window.location.hostname;
-    const isIp = /^(\d{1,3}\.){3}\d{1,3}$/.test(host) || host === '130.61.47.155';
-    if ((isIp && host !== '127.0.0.1' && host !== 'localhost') || (host === 'oulo.duckdns.org' && window.location.protocol === 'http:') || host === 'rave-sync.duckdns.org') {
-      const target = 'https://oulo.duckdns.org' + window.location.pathname + window.location.search + window.location.hash;
-      window.location.replace(target);
-      return;
-    }
-  }
-
   // ================= APPLICATION STATE =================
+  const WATCH_STATE_KEY = 'oulo_watch_state_v1';
+  const MOVIE_PROGRESS_KEY = 'oulo_movie_progress_v1';
+  const WATCH_STATE_MAX_AGE_MS = 12 * 60 * 60 * 1000; // 12 hours
+
   const state = {
     token: '',
     user: null,
@@ -60,7 +53,9 @@
     // Player & Sync
     clientId: 'dev_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now().toString(36),
     lastAppliedActionId: '',
-    tvMode: /[?&](msx|tv)=1/i.test(window.location.search || '') || /SmartTV|Tizen|Web0S|WebOS|NetCast|BRAVIA|AFT|Android TV|GoogleTV|Viera|Hisense|VIDAA|PhilipsTV|Opera TV|HbbTV|MSX|Xbox|PlayStation/i.test(navigator.userAgent || ''),
+    tvMode: /[?&](msx|tv)=1/i.test(window.location.search || '') ||
+      localStorage.getItem('oulo_tv_mode') === 'true' ||
+      /SmartTV|Tizen|Web0S|WebOS|NetCast|BRAVIA|AFT|Android TV|GoogleTV|Viera|Hisense|VIDAA|PhilipsTV|Opera TV|HbbTV|MSX|Xbox|PlayStation/i.test(navigator.userAgent || ''),
     tvCinemaMode: false,
     hls: null,
     ytPlayer: null,
@@ -70,6 +65,7 @@
     lastSyncAt: 0,
     mobileRoomTab: 'chat',
     unreadChatCount: 0,
+    pendingRestoreState: null,
 
     // WebRTC Voice Chat
     voiceActive: false,
@@ -77,8 +73,7 @@
     peers: new Map() // socketId -> RTCPeerConnection
   };
 
-  const isVercelHost = /\.vercel\.app$/i.test(window.location.hostname);
-  const socket = (!isVercelHost && typeof window.io === 'function')
+  const socket = (typeof window.io === 'function')
     ? window.io({
         reconnection: true,
         reconnectionAttempts: Infinity,
@@ -91,11 +86,248 @@
   // ================= HELPERS & API =================
   const $ = (id) => document.getElementById(id);
 
-  // ================= UNIFIED MOBILE KEYBOARD & VIEWPORT HANDLER =================
+  function normYo(str) {
+    return String(str == null ? '' : str).toLowerCase().replace(/ё/g, 'е').trim();
+  }
+
+  function safeColor(color, fallback = '#22c55e') {
+    const c = String(color || '').trim();
+    return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(c) ? c : fallback;
+  }
+
+  function movieKey(movie) {
+    if (!movie || !movie.id) return '';
+    const t = movie.type === 'tv' || movie.serial === 1 ? 'tv' : 'movie';
+    return `${t}:${String(movie.id)}`;
+  }
+
+  function copyTextSafe(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).catch(() => fallbackCopyText(text));
+    }
+    return fallbackCopyText(text);
+  }
+
+  function fallbackCopyText(text) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      return Promise.resolve();
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  }
+
+  // Lazy HLS.js loader (0 KB on homepage; skipped completely on Safari/iOS with native HLS)
+  let hlsLoadPromise = null;
+  function ensureHlsLoaded() {
+    if (window.Hls) return Promise.resolve(window.Hls);
+    if (hlsLoadPromise) return hlsLoadPromise;
+    hlsLoadPromise = new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';
+      sc.async = true;
+      sc.onload = () => resolve(window.Hls || null);
+      sc.onerror = () => {
+        hlsLoadPromise = null;
+        reject(new Error('Не удалось загрузить HLS-плеер'));
+      };
+      document.head.appendChild(sc);
+    });
+    return hlsLoadPromise;
+  }
+
+  // ================= MOBILE & CROSS-SESSION WATCH STATE PERSISTENCE =================
+  function loadLocalProgressMap() {
+    try {
+      const raw = localStorage.getItem(MOVIE_PROGRESS_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveLocalMovieProgress(movie, prog) {
+    const key = movieKey(movie);
+    if (!key) return;
+    try {
+      const map = loadLocalProgressMap();
+      map[key] = { ...(map[key] || {}), ...prog, updatedAt: Date.now() };
+      const keys = Object.keys(map);
+      if (keys.length > 80) {
+        keys.sort((a, b) => (map[a]?.updatedAt || 0) - (map[b]?.updatedAt || 0));
+        for (let i = 0; i < keys.length - 80; i++) delete map[keys[i]];
+      }
+      localStorage.setItem(MOVIE_PROGRESS_KEY, JSON.stringify(map));
+    } catch {}
+  }
+
+  function getMergedMovieProgress(movie) {
+    const compKey = movieKey(movie);
+    const legacyId = movie?.id ? String(movie.id) : '';
+    const srv = (compKey && state.progress?.[compKey]) || (legacyId && state.progress?.[legacyId]) || null;
+    const locMap = loadLocalProgressMap();
+    const loc = (compKey && locMap[compKey]) || (legacyId && locMap[legacyId]) || null;
+    if (srv && loc) {
+      return (loc.updatedAt || 0) >= (srv.updatedAt || 0) ? { ...srv, ...loc } : { ...loc, ...srv };
+    }
+    return loc || srv || null;
+  }
+
+  let lastWatchStateSaveAt = 0;
+  function saveWatchState(force = false) {
+    if (!state.room) return;
+    const now = Date.now();
+    if (!force && now - lastWatchStateSaveAt < 2500) return;
+    lastWatchStateSaveAt = now;
+
+    const vid = $('mainVideo');
+    const media = state.room.media || null;
+    let curTime = 0;
+    let dur = 0;
+    if (media && media.streamType === 'youtube' && state.ytPlayer && typeof state.ytPlayer.getCurrentTime === 'function') {
+      try {
+        curTime = state.ytPlayer.getCurrentTime() || 0;
+        dur = state.ytPlayer.getDuration() || 0;
+      } catch {}
+    } else if (vid && (vid.src || state.hls)) {
+      curTime = isFinite(vid.currentTime) ? vid.currentTime : 0;
+      dur = isFinite(vid.duration) ? vid.duration : 0;
+    } else if (state.room.playback?.currentTime) {
+      curTime = state.room.playback.currentTime;
+    }
+
+    const activeMovie = media?.movie || state.z01.movie || null;
+    const snapshot = {
+      roomCode: state.room.code,
+      roomName: state.room.name || '',
+      isPublic: state.room.isPublic !== false,
+      mobileRoomTab: state.mobileRoomTab || 'chat',
+      currentTime: Math.max(0, Math.floor(curTime)),
+      duration: Math.max(0, Math.floor(dur)),
+      playing: vid ? !vid.paused : !!state.room.playback?.playing,
+      balancerKey: media?.balancerKey || state.z01.activeSourceKey || '',
+      balancerName: media?.balancerName || '',
+      season: media?.season || 0,
+      episode: media?.episode || 0,
+      voiceName: media?.voiceName || '',
+      quality: media?.quality || state.z01.activeQuality || '',
+      media: media ? {
+        type: media.type,
+        title: media.title,
+        poster: media.poster,
+        backdrop: media.backdrop,
+        streamUrl: media.type === 'z01' ? '' : (media.streamUrl || ''),
+        youtubeId: media.youtubeId || '',
+        streamType: media.streamType || 'hls',
+        movie: activeMovie ? {
+          id: activeMovie.id,
+          tmdb_id: activeMovie.tmdb_id || activeMovie.id,
+          type: activeMovie.type || (activeMovie.serial === 1 ? 'tv' : 'movie'),
+          serial: activeMovie.serial || (activeMovie.type === 'tv' ? 1 : 0),
+          title: activeMovie.title || activeMovie.name || '',
+          original_title: activeMovie.original_title || '',
+          year: activeMovie.year || '',
+          poster: activeMovie.poster || '',
+          backdrop: activeMovie.backdrop || ''
+        } : null
+      } : null,
+      savedAt: now
+    };
+
+    try {
+      localStorage.setItem(WATCH_STATE_KEY, JSON.stringify(snapshot));
+      sessionStorage.setItem('active_room_code', state.room.code);
+    } catch {}
+
+    if (activeMovie && activeMovie.id && curTime >= 3) {
+      saveLocalMovieProgress(activeMovie, {
+        balancerKey: snapshot.balancerKey,
+        balancerName: snapshot.balancerName,
+        season: snapshot.season,
+        episode: snapshot.episode,
+        voiceName: snapshot.voiceName,
+        quality: snapshot.quality,
+        currentTime: snapshot.currentTime,
+        duration: snapshot.duration
+      });
+    }
+  }
+
+  function loadSavedWatchState() {
+    try {
+      const raw = localStorage.getItem(WATCH_STATE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.savedAt || (Date.now() - parsed.savedAt > WATCH_STATE_MAX_AGE_MS)) {
+        localStorage.removeItem(WATCH_STATE_KEY);
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function clearSavedWatchState() {
+    try { localStorage.removeItem(WATCH_STATE_KEY); } catch {}
+    try { sessionStorage.removeItem('active_room_code'); } catch {}
+    try { localStorage.removeItem('active_room_code'); } catch {}
+  }
+
+  let lastServerProgressAt = 0;
+  function flushProgressToServer(useKeepalive = false) {
+    const vid = $('mainVideo');
+    const m = state.room?.media;
+    if (!state.user || !m?.movie?.id || !vid) return;
+    const cur = isFinite(vid.currentTime) ? Math.floor(vid.currentTime) : 0;
+    if (cur < 5) return;
+    const now = Date.now();
+    if (!useKeepalive && now - lastServerProgressAt < 8000) return;
+    lastServerProgressAt = now;
+
+    const payload = {
+      movieId: movieKey(m.movie),
+      movieType: m.movie.type || (m.movie.serial === 1 ? 'tv' : 'movie'),
+      balancerKey: m.balancerKey || state.z01.activeSourceKey || '',
+      balancerName: m.balancerName || '',
+      season: m.season || 0,
+      episode: m.episode || 0,
+      voiceName: m.voiceName || '',
+      quality: m.quality || state.z01.activeQuality || '',
+      currentTime: cur,
+      duration: isFinite(vid.duration) ? Math.floor(vid.duration) : 0
+    };
+    const headers = { 'Content-Type': 'application/json' };
+    if (state.token) headers['Authorization'] = `Bearer ${state.token}`;
+    fetch('/api/user/progress', {
+      method: 'POST',
+      credentials: 'same-origin',
+      keepalive: !!useKeepalive,
+      headers,
+      body: JSON.stringify(payload)
+    }).then(r => r.ok ? r.json() : null).then(d => {
+      if (d?.progress) state.progress[movieKey(m.movie)] = d.progress;
+    }).catch(() => {});
+  }
+
+  // ================= UNIFIED MOBILE KEYBOARD & VIEWPORT HANDLER (rAF-THROTTLED) =================
   function setupMobileViewport() {
     let isTyping = false;
+    let rafId = 0;
+    let lastH = -1;
+    let lastTop = -1;
+    let lastKb = null;
 
-    function update() {
+    function applyUpdate() {
+      rafId = 0;
       const vv = window.visualViewport;
       const windowH = window.innerHeight;
       const vvH = vv ? Math.round(vv.height) : windowH;
@@ -104,27 +336,38 @@
       const keyboardOverlap = Math.max(0, Math.round(windowH - (offsetTop + vvH)));
       const isKeyboardOpen = isTyping || keyboardOverlap > 50 || (windowH - vvH > 80);
 
-      document.documentElement.style.setProperty('--app-height', `${vvH}px`);
-      document.documentElement.style.setProperty('--app-top', `${offsetTop}px`);
-      document.body.classList.toggle('keyboard-open', isKeyboardOpen);
-
-      const shell = document.querySelector('.app-shell');
-      if (shell) {
-        shell.style.height = `${vvH}px`;
-        shell.style.top = `${offsetTop}px`;
+      if (vvH !== lastH) {
+        lastH = vvH;
+        document.documentElement.style.setProperty('--app-height', `${vvH}px`);
+        const shell = document.querySelector('.app-shell');
+        if (shell) shell.style.height = `${vvH}px`;
       }
-
-      if (isKeyboardOpen) {
-        if (state.currentView === 'room') {
-          const chatMsgs = $('chatMessages');
-          if (chatMsgs) chatMsgs.scrollTop = chatMsgs.scrollHeight;
-          const rDMs = $('roomDmMessages');
-          if (rDMs) rDMs.scrollTop = rDMs.scrollHeight;
-        } else if (state.currentView === 'friends') {
-          const fDMs = $('dmMessages');
-          if (fDMs) fDMs.scrollTop = fDMs.scrollHeight;
+      if (offsetTop !== lastTop) {
+        lastTop = offsetTop;
+        document.documentElement.style.setProperty('--app-top', `${offsetTop}px`);
+        const shell = document.querySelector('.app-shell');
+        if (shell) shell.style.top = `${offsetTop}px`;
+      }
+      if (isKeyboardOpen !== lastKb) {
+        lastKb = isKeyboardOpen;
+        document.body.classList.toggle('keyboard-open', isKeyboardOpen);
+        if (isKeyboardOpen) {
+          if (state.currentView === 'room') {
+            const chatMsgs = $('chatMessages');
+            if (chatMsgs) chatMsgs.scrollTop = chatMsgs.scrollHeight;
+            const rDMs = $('roomDmMessages');
+            if (rDMs) rDMs.scrollTop = rDMs.scrollHeight;
+          } else if (state.currentView === 'friends') {
+            const fDMs = $('dmMessages');
+            if (fDMs) fDMs.scrollTop = fDMs.scrollHeight;
+          }
         }
       }
+    }
+
+    function scheduleUpdate() {
+      if (rafId) return;
+      rafId = requestAnimationFrame(applyUpdate);
     }
 
     document.addEventListener('focusin', (e) => {
@@ -132,12 +375,8 @@
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
         if (target.classList.contains('chat-input-field') || target.id === 'chatInput' || target.id === 'roomDmInput' || target.id === 'dmInput') {
           isTyping = true;
-          document.body.classList.add('keyboard-open');
-          setTimeout(() => {
-            update();
-            const chatMsgs = $('chatMessages');
-            if (chatMsgs) chatMsgs.scrollTop = chatMsgs.scrollHeight;
-          }, 120);
+          scheduleUpdate();
+          setTimeout(scheduleUpdate, 140);
         }
       }
     });
@@ -149,20 +388,19 @@
           const active = document.activeElement;
           if (!active || (!active.classList?.contains('chat-input-field') && active.id !== 'chatInput' && active.id !== 'roomDmInput' && active.id !== 'dmInput')) {
             isTyping = false;
-            document.body.classList.remove('keyboard-open');
-            update();
+            scheduleUpdate();
           }
         }, 120);
       }
     });
 
     if (window.visualViewport) {
-      window.visualViewport.addEventListener('resize', update);
-      window.visualViewport.addEventListener('scroll', update);
+      window.visualViewport.addEventListener('resize', scheduleUpdate, { passive: true });
+      window.visualViewport.addEventListener('scroll', scheduleUpdate, { passive: true });
     }
-    window.addEventListener('resize', update);
-    window.addEventListener('orientationchange', () => setTimeout(update, 200));
-    update();
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    window.addEventListener('orientationchange', () => setTimeout(scheduleUpdate, 200));
+    applyUpdate();
   }
   setupMobileViewport();
 
@@ -246,12 +484,49 @@
   }
 
   async function api(path, options = {}) {
-    const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+    const { timeoutMs = 18000, signal: externalSignal, ...fetchOpts } = options;
+    const headers = { 'Content-Type': 'application/json', ...(fetchOpts.headers || {}) };
     if (state.token) headers['Authorization'] = `Bearer ${state.token}`;
-    const res = await fetch(path, { credentials: 'same-origin', ...options, headers });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    return data;
+
+    let controller = null;
+    let timer = null;
+    let onExternalAbort = null;
+    if (typeof window.AbortController === 'function') {
+      controller = new window.AbortController();
+      if (externalSignal) {
+        if (externalSignal.aborted) controller.abort();
+        else {
+          onExternalAbort = () => controller.abort();
+          externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+      }
+      if (timeoutMs > 0) {
+        timer = setTimeout(() => controller.abort(), timeoutMs);
+      }
+    }
+
+    try {
+      const res = await fetch(path, {
+        credentials: 'same-origin',
+        ...fetchOpts,
+        headers,
+        signal: controller ? controller.signal : externalSignal
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        if (externalSignal && externalSignal.aborted) throw err;
+        throw new Error('Превышено время ожидания ответа сервера');
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (externalSignal && onExternalAbort) {
+        try { externalSignal.removeEventListener('abort', onExternalAbort); } catch {}
+      }
+    }
   }
 
   function esc(str) {
@@ -259,7 +534,8 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function avatarInnerHtml(u, fallbackEmoji = '🦊') {
@@ -271,7 +547,7 @@
 
   function setAvatarElement(el, u, fallbackEmoji = '🦊') {
     if (!el) return;
-    el.style.background = (u && u.color) || '#00e676';
+    el.style.background = safeColor(u && u.color, '#22c55e');
     if (u && u.avatarUrl) {
       el.innerHTML = `<img class="avatar-img" src="${esc(u.avatarUrl)}" alt="" />`;
     } else {
@@ -367,14 +643,14 @@
 
   socket.on('connect', () => {
     if (state.token) {
-      socket.emit('auth:identify', { token: state.token, visible: !document.hidden });
+      socket.emit('auth:identify', { token: state.token, visible: !document.hidden, isTv: !!state.tvMode });
     }
-    // Auto-rejoin active room if connection was interrupted (server restart, deploy, Wi-Fi blink)
+    // Auto-rejoin active room if connection was interrupted (server restart, deploy, Wi-Fi blink, mobile unlock)
     let activeCode = state.room?.code;
     if (!activeCode) {
-      try { activeCode = sessionStorage.getItem('active_room_code'); } catch {}
+      try { activeCode = sessionStorage.getItem('active_room_code') || loadSavedWatchState()?.roomCode || ''; } catch {}
     }
-    if (activeCode) {
+    if (activeCode && state.token && (state.room || state.currentView === 'room')) {
       socket.emit('room:join', { code: activeCode, token: state.token });
     }
   });
@@ -384,6 +660,25 @@
     if (isVisible) {
       lastVisibilityResumeAt = Date.now();
       clearActiveOsNotifications();
+      // Mobile foreground resume: ensure socket & playback position are preserved after screen lock / app switch
+      if (state.room && state.currentView === 'room') {
+        const saved = loadSavedWatchState();
+        const vid = $('mainVideo');
+        if (saved && saved.roomCode === state.room.code && vid && (vid.src || state.hls)) {
+          if (saved.currentTime > 5 && (vid.currentTime || 0) < 2) {
+            try { vid.currentTime = saved.currentTime; } catch {}
+          }
+        }
+        if (socket && socket.connected) {
+          socket.emit('player:request_sync');
+        } else if (socket && typeof socket.connect === 'function') {
+          try { socket.connect(); } catch {}
+        }
+      }
+    } else {
+      // Mobile backgrounding / screen lock: persist exact watch state & timecode immediately
+      saveWatchState(true);
+      flushProgressToServer(true);
     }
     if (socket && socket.connected) {
       socket.emit('app:visibility', { visible: isVisible });
@@ -396,7 +691,18 @@
     if (socket && socket.connected) socket.emit('app:visibility', { visible: true });
   });
   window.addEventListener('pagehide', () => {
+    saveWatchState(true);
+    flushProgressToServer(true);
     if (socket && socket.connected) socket.emit('app:visibility', { visible: false });
+  });
+  window.addEventListener('beforeunload', () => {
+    saveWatchState(true);
+    flushProgressToServer(true);
+  });
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted && state.room) {
+      syncAppVisibilityToServer();
+    }
   });
 
   function urlBase64ToUint8Array(base64String) {
@@ -738,31 +1044,86 @@
     }
   }
 
-  // ================= VIEW NAVIGATION =================
-  function switchView(viewName) {
-    state.currentView = viewName;
-    document.body.classList.toggle('in-room-view', viewName === 'room');
-    if (viewName !== 'friends') document.body.classList.remove('in-friends-chat');
+  // ================= VIEW NAVIGATION & SPA ROUTER =================
+  const VALID_VIEWS = new Set(['explore', 'rooms', 'friends', 'saved', 'room']);
+
+  function buildUrlForView(viewName) {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('view');
+    url.searchParams.delete('tab');
+    if (viewName === 'room' && state.room?.code) {
+      url.pathname = `/room/${encodeURIComponent(state.room.code)}`;
+      url.searchParams.delete('room');
+    } else {
+      url.searchParams.delete('room');
+      if (viewName === 'explore') url.pathname = '/';
+      else if (viewName === 'rooms') url.pathname = '/rooms';
+      else if (viewName === 'friends') url.pathname = '/friends';
+      else if (viewName === 'saved') url.pathname = '/saved';
+      else url.pathname = '/';
+    }
+    return url.pathname + url.search + url.hash;
+  }
+
+  function switchView(viewName, opts = {}) {
+    const safeView = VALID_VIEWS.has(viewName) ? viewName : 'explore';
+    const prevView = state.currentView;
+    state.currentView = safeView;
+    document.body.classList.toggle('in-room-view', safeView === 'room');
+    if (safeView !== 'friends') document.body.classList.remove('in-friends-chat');
     document.querySelectorAll('.view-page').forEach(p => p.classList.remove('active'));
-    const target = $(`view-${viewName}`);
+    const target = $(`view-${safeView}`);
     if (target) target.classList.add('active');
 
     document.querySelectorAll('.nav-item').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.view === viewName);
+      btn.classList.toggle('active', btn.dataset.view === safeView);
     });
 
     // Show "Return to Room" pill in topbar if user is in a room but browsing catalog/friends
     const returnBtn = $('returnToRoomBtn');
-    if (state.room && viewName !== 'room') {
+    if (state.room && safeView !== 'room') {
       returnBtn.classList.remove('hidden');
     } else {
       returnBtn.classList.add('hidden');
     }
 
-    if (viewName === 'rooms') loadPublicRooms();
-    if (viewName === 'friends') loadFriends();
-    if (viewName === 'saved') renderSavedGrid();
+    // Update browser History API so native Back button works cleanly
+    if (opts.updateHistory !== false && typeof window.history?.pushState === 'function') {
+      const nextUrl = buildUrlForView(safeView);
+      const curUrl = window.location.pathname + window.location.search + window.location.hash;
+      if (nextUrl !== curUrl) {
+        if (opts.replace || prevView === safeView) {
+          window.history.replaceState({ view: safeView, roomCode: state.room?.code || '' }, '', nextUrl);
+        } else {
+          window.history.pushState({ view: safeView, roomCode: state.room?.code || '' }, '', nextUrl);
+        }
+      }
+    }
+
+    if (safeView === 'rooms') loadPublicRooms();
+    if (safeView === 'friends') loadFriends();
+    if (safeView === 'saved') renderSavedGrid();
   }
+
+  window.addEventListener('popstate', () => {
+    const path = window.location.pathname || '/';
+    const roomMatch = path.match(/^\/room\/([A-Za-z0-9]+)/i);
+    const params = new URLSearchParams(window.location.search);
+    const qRoom = params.get('room');
+    const code = (roomMatch && roomMatch[1]) || qRoom;
+    if (code) {
+      if (state.room && state.room.code === code.toUpperCase()) {
+        switchView('room', { updateHistory: false });
+      } else if (state.user) {
+        joinRoomByCode(code);
+      }
+      return;
+    }
+    if (path === '/rooms') switchView('rooms', { updateHistory: false });
+    else if (path === '/friends') switchView('friends', { updateHistory: false });
+    else if (path === '/saved') switchView('saved', { updateHistory: false });
+    else switchView('explore', { updateHistory: false });
+  });
 
   document.querySelectorAll('.nav-item').forEach(btn => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
@@ -878,15 +1239,48 @@
   });
   $('returnToRoomBtn').addEventListener('click', () => switchView('room'));
 
-  // Modal open/close helpers
+  // Modal open/close helpers with A11y focus management & focus trap
+  let lastFocusedBeforeModal = null;
   function openModal(id) {
     const el = $(id);
-    if (el) el.classList.remove('hidden');
+    if (!el) return;
+    if (!document.querySelector('.modal-backdrop:not(.hidden)')) {
+      lastFocusedBeforeModal = document.activeElement;
+    }
+    el.classList.remove('hidden');
+    const firstFocusable = el.querySelector('input:not([type="hidden"]):not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    if (firstFocusable) {
+      setTimeout(() => { try { firstFocusable.focus(); } catch {} }, 20);
+    }
   }
   function closeModal(id) {
     const el = $(id);
     if (el) el.classList.add('hidden');
+    if (!document.querySelector('.modal-backdrop:not(.hidden)') && lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
+      const prev = lastFocusedBeforeModal;
+      lastFocusedBeforeModal = null;
+      try { prev.focus(); } catch {}
+    }
   }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const openModals = document.querySelectorAll('.modal-backdrop:not(.hidden)');
+    if (!openModals.length) return;
+    const activeModal = openModals[openModals.length - 1];
+    const focusables = Array.from(activeModal.querySelectorAll('button:not([disabled]), [href], input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+      .filter(el => el.offsetParent !== null);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
 
   // Universal Smart TV & Keyboard Select / OK key detector
   // Handles Samsung Tizen (13, 29443), LG webOS (13, 10182), Android TV / Fire TV (23, 66), and desktop
@@ -915,11 +1309,11 @@
 
   // Modal close handlers
   document.querySelectorAll('[data-close]').forEach(btn => {
-    btn.addEventListener('click', () => $(btn.dataset.close).classList.add('hidden'));
+    btn.addEventListener('click', () => closeModal(btn.dataset.close));
   });
   document.querySelectorAll('.modal-backdrop').forEach(backdrop => {
     backdrop.addEventListener('click', (e) => {
-      if (e.target === backdrop) backdrop.classList.add('hidden');
+      if (e.target === backdrop) closeModal(backdrop.id);
     });
   });
 
@@ -957,16 +1351,21 @@
     updateNotificationBellUi();
     ensureWebPushSubscribed();
     if (state.token) {
-      socket.emit('auth:identify', { token: state.token, visible: !document.hidden });
+      socket.emit('auth:identify', { token: state.token, visible: !document.hidden, isTv: !!state.tvMode });
     }
   }
 
   async function initAuth() {
     try {
-      // Remove any legacy browser cache token so only server session is used
       try { localStorage.removeItem('ravelampa_token'); } catch {}
       const data = await api('/api/auth/me');
-      if (data && data.user && data.user.username && data.user.username.startsWith('guest_')) {
+      if (!data || !data.user) {
+        state.token = '';
+        state.user = null;
+        updateHeaderUser();
+        return;
+      }
+      if (data.user.username && data.user.username.startsWith('guest_')) {
         try { await api('/api/auth/logout', { method: 'POST' }); } catch {}
         state.token = '';
         state.user = null;
@@ -982,43 +1381,11 @@
     }
   }
 
-  function computeUserAchievements(st = {}) {
-    const badges = [];
-    const watchHours = (st.watchSeconds || 0) / 3600;
-    const totalWatched = (st.moviesWatched || 0) + (st.episodesWatched || 0) || (st.historyCount || 0);
-    if (totalWatched >= 1 || watchHours >= 0.5) {
-      badges.push({ ico: '🍿', label: totalWatched >= 25 ? 'Киноман (25+)' : 'Зритель oulo' });
-    }
-    if (watchHours >= 10) {
-      badges.push({ ico: '🦉', label: `${Math.floor(watchHours)}ч в кинозале` });
-    }
-    if ((st.roomsCreated || 0) >= 1) {
-      badges.push({ ico: '👑', label: (st.roomsCreated || 0) >= 10 ? 'Топ-хост комнат' : 'Создатель комнат' });
-    }
-    if ((st.messagesSent || 0) >= 15 || (st.reactionsSent || 0) >= 15) {
-      badges.push({ ico: '🔥', label: 'Душа компании' });
-    }
-    if ((st.friendsCount || 0) >= 3) {
-      badges.push({ ico: '🤝', label: 'Киноклуб' });
-    }
-    return badges;
-  }
-
-  function renderBadgesStrip(containerId, st = {}) {
-    const el = $(containerId);
-    if (!el) return;
-    const badges = computeUserAchievements(st);
-    el.innerHTML = badges.map(b => `<span class="ach-badge"><span class="ach-badge-ico">${b.ico}</span><span>${esc(b.label)}</span></span>`).join('');
-  }
-
   function populateProfileStats(user) {
     const st = user?.stats || {};
     if ($('statWatchTime')) $('statWatchTime').textContent = formatWatchTime(st.watchSeconds || 0);
     const watchedTotal = (st.moviesWatched || 0) + (st.episodesWatched || 0) || (st.historyCount || state.history.length || 0);
     if ($('statWatchedCount')) $('statWatchedCount').textContent = watchedTotal;
-    if ($('statRoomsCreated')) $('statRoomsCreated').textContent = st.roomsCreated || 0;
-    if ($('statMessagesSent')) $('statMessagesSent').textContent = st.messagesSent || 0;
-    if ($('statReactionsSent')) $('statReactionsSent').textContent = st.reactionsSent || 0;
     const friendsCnt = st.friendsCount ?? state.friends.length ?? 0;
     if ($('statSocialCount')) $('statSocialCount').textContent = `${friendsCnt}`;
   }
@@ -1107,6 +1474,8 @@
     }
     const syncToggle = $('profileSyncToggle');
     if (syncToggle) syncToggle.checked = state.autoSync !== false;
+    const tvToggle = $('profileTvModeToggle');
+    if (tvToggle) tvToggle.checked = !!state.tvMode;
 
     document.querySelectorAll('.audio-boost-btn').forEach(btn => {
       const val = parseFloat(btn.dataset.boost);
@@ -1114,10 +1483,20 @@
     });
   }
 
+  $('profileTvModeToggle')?.addEventListener('change', (e) => {
+    const enabled = !!e.target.checked;
+    try { localStorage.setItem('oulo_tv_mode', enabled ? 'true' : 'false'); } catch {}
+    setSmartTvMode(enabled);
+    if (state.token && socket.connected) {
+      socket.emit('auth:identify', { token: state.token, visible: !document.hidden, isTv: enabled });
+    }
+    showToast(enabled ? 'Режим Smart TV включён' : 'Режим Smart TV выключен');
+  });
+
   document.querySelectorAll('.audio-boost-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const target = parseFloat(btn.dataset.boost);
-      adjustTvVolume(target - currentVolumeMultiplier);
+      setLocalVolume(target, false);
     });
   });
 
@@ -1138,18 +1517,18 @@
   });
 
   $('profileClearCacheBtn')?.addEventListener('click', () => {
-    localStorage.removeItem('ravelampa_progress');
-    showToast('Кэш просмотра очищен');
+    try {
+      localStorage.removeItem(MOVIE_PROGRESS_KEY);
+      localStorage.removeItem(WATCH_STATE_KEY);
+      localStorage.removeItem('ravelampa_progress');
+    } catch {}
+    showToast('Кэш просмотра и сохранённые таймкоды очищены');
   });
 
   $('copyMsxUrlBtn')?.addEventListener('click', () => {
     const msxHost = window.location.host || 'oulo.duckdns.org';
-    navigator.clipboard?.writeText(msxHost).catch(() => {});
+    copyTextSafe(msxHost).catch(() => {});
     showToast(`Скопировано: ${msxHost} (вставьте в Start Parameter в Media Station X)`);
-  });
-
-  $('savePersonalizationBtn')?.addEventListener('click', () => {
-    $('profileForm')?.requestSubmit();
   });
 
   async function openAuthModal(defaultTab = 'profile') {
@@ -1267,8 +1646,13 @@
     });
   });
 
+  let authSubmitting = false;
   $('authForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (authSubmitting) return;
+    authSubmitting = true;
+    const submitBtn = $('authSubmitBtn');
+    if (submitBtn) submitBtn.disabled = true;
     const errEl = $('authError');
     errEl.classList.add('hidden');
     const username = $('authUsername').value.trim();
@@ -1283,7 +1667,7 @@
         body: JSON.stringify({ username, password, displayName, avatar: selectedAv })
       });
       applyServerUserData(data);
-      $('authModal').classList.add('hidden');
+      closeModal('authModal');
       showToast(`Привет, ${state.user.displayName}!`);
       loadFriends();
       try {
@@ -1296,15 +1680,23 @@
     } catch (err) {
       errEl.textContent = err.message;
       errEl.classList.remove('hidden');
+    } finally {
+      authSubmitting = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
+  let profileSubmitting = false;
   $('profileForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (profileSubmitting) return;
+    profileSubmitting = true;
+    const submitBtn = $('profileForm')?.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
     const displayName = $('profileDisplayName').value.trim();
     const bio = $('profileBio').value.trim();
     const avatar = document.querySelector('#profileAvatarPicker .av-pick.selected')?.dataset.av || state.user.avatar;
-    const color = document.querySelector('#profileColorPicker .color-swatch.selected')?.dataset.color || state.user.color || '#00e676';
+    const color = document.querySelector('#profileColorPicker .color-swatch.selected')?.dataset.color || state.user.color || '#22c55e';
     const payload = { displayName, bio, avatar, color };
     if (pendingAvatarUrl !== null) {
       payload.avatarUrl = pendingAvatarUrl;
@@ -1315,12 +1707,17 @@
         body: JSON.stringify(payload)
       });
       state.user = data.user;
+      if (data.token) state.token = data.token;
+      pendingAvatarUrl = null;
       updateHeaderUser();
-      if (state.token) socket.emit('auth:identify', { token: state.token });
-      $('authModal').classList.add('hidden');
+      if (state.token) socket.emit('auth:identify', { token: state.token, visible: !document.hidden, isTv: !!state.tvMode });
+      closeModal('authModal');
       showToast('Профиль обновлён');
     } catch (err) {
       showToast(err.message);
+    } finally {
+      profileSubmitting = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
@@ -1391,14 +1788,27 @@
 
   $('logoutBtn').addEventListener('click', async () => {
     if (state.room) leaveRoom();
+    clearSavedWatchState();
     try { await api('/api/auth/logout', { method: 'POST' }); } catch {}
     state.token = '';
     state.user = null;
     state.bookmarks = [];
     state.history = [];
     state.progress = {};
+    state.friends = [];
+    state.incomingRequests = [];
+    state.outgoingRequests = [];
+    activeDmFriendId = null;
+    roomActiveDmFriendId = null;
+    lastFriendsRenderSig = '';
+    if ($('friendsList')) $('friendsList').innerHTML = '';
+    if ($('dmMessages')) $('dmMessages').innerHTML = '';
+    if ($('roomDmMessages')) $('roomDmMessages').innerHTML = '';
+    if ($('dmActiveBox')) $('dmActiveBox').classList.add('hidden');
+    if ($('dmEmptyPrompt')) $('dmEmptyPrompt').classList.remove('hidden');
+    updateDmBadges();
     updateHeaderUser();
-    $('authModal').classList.add('hidden');
+    closeModal('authModal');
     showToast('Вы вышли из аккаунта');
   });
 
@@ -1456,7 +1866,23 @@
 
       if (reset) {
         $('catalogGrid').innerHTML = '';
-        if (items.length > 0 && !state.searchQuery && state.page === 1) {
+        if (items.length === 0) {
+          $('catalogGrid').innerHTML = `
+            <div class="state-card">
+              <h3>${state.searchQuery ? 'Ничего не найдено' : 'Каталог пуст'}</h3>
+              <p>${state.searchQuery ? `По запросу «${esc(state.searchQuery)}» фильмов и сериалов не нашлось.` : 'Не удалось получить подборку.'}</p>
+              <button type="button" class="btn primary" id="catalogResetEmptyBtn">${state.searchQuery ? 'Сбросить поиск' : 'Обновить'}</button>
+            </div>
+          `;
+          $('catalogResetEmptyBtn')?.addEventListener('click', () => {
+            if (state.searchQuery) {
+              state.searchQuery = '';
+              $('globalSearchInput').value = '';
+              $('clearSearchBtn')?.classList.add('hidden');
+            }
+            loadCatalog(true);
+          });
+        } else if (!state.searchQuery && state.page === 1) {
           setHeroMovie(items[0]);
         }
       }
@@ -1477,7 +1903,14 @@
     } catch (e) {
       if (reqId !== catalogReqSeq) return;
       if (reset) {
-        $('catalogGrid').innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--text-muted);">Ошибка загрузки: ${esc(e.message)}</div>`;
+        $('catalogGrid').innerHTML = `
+          <div class="state-card">
+            <h3>Не удалось загрузить каталог</h3>
+            <p>${esc(e.message || 'Проверьте подключение к интернету')}</p>
+            <button type="button" class="btn primary" id="catalogRetryBtn">Повторить</button>
+          </div>
+        `;
+        $('catalogRetryBtn')?.addEventListener('click', () => loadCatalog(true));
       }
       catalogHasMore = false;
     } finally {
@@ -1500,7 +1933,8 @@
   function setHeroMovie(movie) {
     if (!movie) return;
     state.heroMovie = movie;
-    $('heroBackdrop').style.backgroundImage = `url('${movie.backdrop || movie.poster}')`;
+    const bgUrl = movie.backdrop || movie.poster || '';
+    $('heroBackdrop').style.backgroundImage = bgUrl ? `url("${encodeURI(bgUrl)}")` : 'none';
     $('heroType').textContent = movie.type === 'tv' ? 'Сериал' : 'Фильм';
     $('heroRating').textContent = movie.vote_average ? `★ ${movie.vote_average}` : '★ Новинка';
     $('heroYear').textContent = movie.year || '';
@@ -1508,7 +1942,7 @@
   }
 
   $('heroWatchPartyBtn').addEventListener('click', () => {
-    if (state.heroMovie) openMovieModal(state.heroMovie);
+    if (state.heroMovie) startRoomWithMovie(state.heroMovie, true);
   });
   $('heroDetailsBtn').addEventListener('click', () => {
     if (state.heroMovie) openMovieModal(state.heroMovie);
@@ -1520,10 +1954,12 @@
     gridEl._delegatedBound = true;
     const activateCard = (card) => {
       if (!card) return;
+      const mKey = card.dataset.movieKey || '';
       const movieId = card.dataset.movieId;
-      const item = (state.catalogItems || []).find(x => String(x.id) === String(movieId)) ||
-                   (state.bookmarks || []).find(x => String(x.id) === String(movieId)) ||
-                   (state.history || []).map(h => h.movie).find(x => String(x?.id) === String(movieId));
+      const matchItem = (x) => x && (mKey ? movieKey(x) === mKey : String(x.id) === String(movieId));
+      const item = (state.catalogItems || []).find(matchItem) ||
+                   (state.bookmarks || []).find(matchItem) ||
+                   (state.history || []).map(h => h.movie).find(matchItem);
       if (item) openMovieModal(item);
     };
     gridEl.addEventListener('click', (e) => {
@@ -1544,7 +1980,7 @@
   function renderPosterCards(items, container, clear = true) {
     if (clear) container.innerHTML = '';
     if (!items.length && clear) {
-      container.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--text-muted);">Пока пусто</div>';
+      container.innerHTML = '<div class="state-card"><h3>Пока пусто</h3></div>';
       return;
     }
     if (!items.length) return;
@@ -1558,19 +1994,35 @@
       card.type = 'button';
       card.className = 'poster-card tv-focusable';
       card.tabIndex = 0;
-      card.setAttribute('role', 'button');
       card.setAttribute('aria-label', item.title || 'Фильм');
       card.dataset.movieId = String(item.id);
-      const posterUrl = item.poster || item.backdrop || 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300"><rect width="200" height="300" fill="%23171a29"/></svg>';
+      card.dataset.movieKey = movieKey(item);
+      const posterUrl = item.poster || item.backdrop || '';
+      const artHtml = posterUrl
+        ? `<img src="${esc(posterUrl)}" width="200" height="300" loading="lazy" decoding="async" alt="${esc(item.title)}" />`
+        : `<span class="poster-fallback-txt">${esc(item.title || 'Без постера')}</span>`;
       card.innerHTML = `
-        <div class="poster-art">
-          <img src="${esc(posterUrl)}" loading="lazy" decoding="async" alt="${esc(item.title)}" />
+        <div class="poster-art ${posterUrl ? '' : 'poster-fallback'}">
+          ${artHtml}
           ${item.vote_average ? `<span class="poster-rating">★ ${esc(item.vote_average)}</span>` : ''}
           <span class="poster-type">${item.type === 'tv' ? 'Сериал' : 'Фильм'}</span>
         </div>
         <div class="poster-title">${esc(item.title)}</div>
         <div class="poster-sub">${esc(item.year || '')}</div>
       `;
+      const img = card.querySelector('img');
+      if (img) {
+        img.onerror = () => {
+          const art = img.parentElement;
+          img.remove();
+          if (art) {
+            art.classList.add('poster-fallback');
+            const sp = document.createElement('span');
+            sp.textContent = item.title || 'Нет постера';
+            art.prepend(sp);
+          }
+        };
+      }
       frag.appendChild(card);
     }
     container.appendChild(frag);
@@ -1672,7 +2124,8 @@
     state.selectedMovie = movie;
     try {
       if ($('modalBackdrop')) {
-        $('modalBackdrop').style.backgroundImage = `url('${movie.backdrop || movie.poster || ''}')`;
+        const mb = movie.backdrop || movie.poster || '';
+        $('modalBackdrop').style.backgroundImage = mb ? `url("${encodeURI(mb)}")` : 'none';
       }
       if ($('modalPoster')) {
         $('modalPoster').src = movie.poster || movie.backdrop || '';
@@ -1690,7 +2143,8 @@
         $('modalStartPublicRoomLabel').textContent = movie.type === 'tv' ? 'Смотреть сериал' : 'Смотреть фильм';
       }
 
-      const isBookmarked = Array.isArray(state.bookmarks) && state.bookmarks.some(m => String(m.id) === String(movie.id));
+      const targetMKey = movieKey(movie);
+      const isBookmarked = Array.isArray(state.bookmarks) && state.bookmarks.some(m => movieKey(m) === targetMKey);
       updateModalBookmarkUi(isBookmarked);
 
       if ($('modalPlayInCurrentRoomBtn')) {
@@ -1699,7 +2153,7 @@
       if ($('modalAddToQueueBtn')) {
         $('modalAddToQueueBtn').classList.toggle('hidden', !state.room);
       }
-      $('movieModal').classList.remove('hidden');
+      openModal('movieModal');
 
       // Auto-focus primary Watch button so Smart TV remote OK/Enter immediately starts watching
       setTimeout(() => {
@@ -1757,8 +2211,13 @@
     if (ico) ico.setAttribute('fill', isBookmarked ? 'currentColor' : 'none');
   }
 
+  let bookmarkToggleBusy = false;
   $('modalBookmarkBtn').addEventListener('click', async () => {
+    if (bookmarkToggleBusy) return;
     if (!(await ensureAuthenticated()) || !state.selectedMovie) return;
+    bookmarkToggleBusy = true;
+    const btn = $('modalBookmarkBtn');
+    if (btn) btn.disabled = true;
     try {
       const res = await api('/api/bookmarks/toggle', {
         method: 'POST',
@@ -1770,6 +2229,9 @@
       showToast(res.added ? 'Добавлено в закладки' : 'Удалено из закладок');
     } catch (e) {
       showToast(e.message);
+    } finally {
+      bookmarkToggleBusy = false;
+      if (btn) btn.disabled = false;
     }
   });
 
@@ -1861,7 +2323,7 @@
     el.tabIndex = 0;
     el.setAttribute('role', 'button');
     const bannerImg = r.media?.backdrop || r.media?.poster || '';
-    const avatarsHtml = (r.participants || []).slice(0, 5).map(p => `<span title="${esc(p.displayName)}" style="background:${esc(p.color || 'var(--bg-elevated)')}">${avatarInnerHtml(p)}</span>`).join('');
+    const avatarsHtml = (r.participants || []).slice(0, 5).map(p => `<span title="${esc(p.displayName)}" style="background:${safeColor(p.color || 'var(--bg-elevated)')}">${avatarInnerHtml(p)}</span>`).join('');
     const epInfo = r.media?.season && r.media?.episode ? ` · S${r.media.season}E${r.media.episode}` : '';
     const subInfo = r.media?.title ? `${r.media.title}${epInfo}` : 'Выбирают фильм...';
 
@@ -1889,11 +2351,13 @@
     return el;
   }
 
+  let startingRoomBusy = false;
   async function startRoomWithMovie(movie, isPublic = true) {
-    if (!movie) return;
-    showToast(`Запуск фильма «${movie.title || 'Фильм'}»...`);
-    if (!(await ensureAuthenticated())) return;
+    if (!movie || startingRoomBusy) return;
+    startingRoomBusy = true;
     try {
+      showToast(`Запуск «${movie.title || 'Фильм'}»...`);
+      if (!(await ensureAuthenticated())) return;
       const initialMedia = {
         type: 'z01',
         title: movie.title,
@@ -1914,6 +2378,8 @@
       await joinRoomByCode(res.room.code);
     } catch (e) {
       showToast(e.message);
+    } finally {
+      startingRoomBusy = false;
     }
   }
 
@@ -1922,8 +2388,7 @@
     if ($('createRoomNameInput')) {
       $('createRoomNameInput').value = `Комната ${state.user.displayName}`;
     }
-    $('createRoomModal')?.classList.remove('hidden');
-    $('createRoomNameInput')?.focus();
+    openModal('createRoomModal');
   });
 
   $('createRoomPrivacySwitch')?.addEventListener('click', (e) => {
@@ -1938,13 +2403,17 @@
     $('createRoomControlSwitch').querySelectorAll('.proxy-opt-btn').forEach(b => b.classList.toggle('active', b === btn));
   });
 
+  let createRoomBusy = false;
   $('createRoomForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (createRoomBusy) return;
     if (!(await ensureAuthenticated())) return;
+    createRoomBusy = true;
+    const submitBtn = $('createRoomForm')?.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
     const name = ($('createRoomNameInput')?.value || '').trim() || `Комната ${state.user.displayName}`;
     const isPublic = $('createRoomPrivacySwitch')?.querySelector('.proxy-opt-btn.active')?.dataset.pub !== 'false';
     const hostOnlyControl = $('createRoomControlSwitch')?.querySelector('.proxy-opt-btn.active')?.dataset.hostonly === 'true';
-    $('createRoomModal')?.classList.add('hidden');
     try {
       const res = await api('/api/rooms', {
         method: 'POST',
@@ -1954,9 +2423,13 @@
           hostOnlyControl
         })
       });
+      closeModal('createRoomModal');
       await joinRoomByCode(res.room.code);
     } catch (err) {
       showToast(err.message);
+    } finally {
+      createRoomBusy = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
@@ -1971,17 +2444,38 @@
         const res = await api(`/api/rooms/${encodeURIComponent(clean)}/join`, { method: 'POST' });
         if (res.room) handleRoomJoined(res.room);
       } catch (e) {
-        showToast(e.message);
+        if (state.pendingRestoreState && state.pendingRestoreState.roomCode === clean) {
+          const snap = state.pendingRestoreState;
+          state.pendingRestoreState = null;
+          await restoreExpiredMobileSession(snap);
+        } else {
+          showToast(e.message);
+        }
       }
     }
   }
 
   function leaveRoom() {
     const prevCode = state.room?.code;
-    try { sessionStorage.removeItem('active_room_code'); } catch {}
-    try { localStorage.removeItem('active_room_code'); } catch {}
+    flushProgressToServer(true);
+    clearSavedWatchState();
+    state.pendingRestoreState = null;
     stopVoiceChat();
     destroyPlayers();
+    // Clear room transient state maps to prevent memory/UI leaks across rooms
+    if (typeof activeBufferingPeers !== 'undefined') {
+      activeBufferingPeers.clear();
+      renderBufferingBanner();
+    }
+    if (typeof activeVoiceSpeakers !== 'undefined') {
+      activeVoiceSpeakers.clear();
+      renderVoiceSpeakersOverlay();
+    }
+    if (typeof roomTypingUsers !== 'undefined') {
+      for (const v of roomTypingUsers.values()) { if (v?.timer) clearTimeout(v.timer); }
+      roomTypingUsers.clear();
+      if (typeof syncRoomTypingUi === 'function') syncRoomTypingUi();
+    }
     if (socket && socket.connected) {
       socket.emit('room:leave');
     }
@@ -1989,9 +2483,6 @@
       api(`/api/rooms/${encodeURIComponent(prevCode)}/leave`, { method: 'POST' }).catch(() => {});
     }
     state.room = null;
-    const url = new URL(window.location.href);
-    url.searchParams.delete('room');
-    window.history.replaceState({}, '', url.toString());
     switchView('explore');
   }
 
@@ -2000,7 +2491,7 @@
   $('copyRoomCodeBtn').addEventListener('click', () => {
     if (!state.room) return;
     const shareUrl = `${window.location.origin}/?room=${state.room.code}`;
-    navigator.clipboard.writeText(shareUrl).then(() => {
+    copyTextSafe(shareUrl).then(() => {
       showToast(`Ссылка скопирована! Код: ${state.room.code}`);
     }).catch(() => {
       showToast(`Код комнаты: ${state.room.code}`);
@@ -2008,23 +2499,21 @@
   });
 
   $('joinByCodeBtn')?.addEventListener('click', () => {
-    $('joinCodeModal')?.classList.remove('hidden');
-    $('joinCodeInput')?.focus();
+    openModal('joinCodeModal');
   });
 
   $('joinCodeForm')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const code = $('joinCodeInput').value.trim().toUpperCase();
     if (!code) return;
-    $('joinCodeModal')?.classList.add('hidden');
+    closeModal('joinCodeModal');
     $('joinCodeInput').value = '';
     joinRoomByCode(code);
   });
 
   // Custom link (YouTube / MP4 / M3U8)
   function openCustomLinkModal() {
-    $('customLinkModal')?.classList.remove('hidden');
-    $('customLinkUrl')?.focus();
+    openModal('customLinkModal');
   }
   $('customLinkBtn')?.addEventListener('click', openCustomLinkModal);
   $('openLinkFromRoomBtn')?.addEventListener('click', openCustomLinkModal);
@@ -2032,15 +2521,15 @@
 
   function extractYouTubeId(url) {
     const m = String(url || '').match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
-    return m ? m[1] : null;
+    return m && /^[A-Za-z0-9_-]{11}$/.test(m[1]) ? m[1] : null;
   }
 
   async function handleLaunchCustomVideo(rawUrl, customTitle) {
     if (!(await ensureAuthenticated())) return;
     if (!rawUrl) return;
 
-    $('customLinkModal')?.classList.add('hidden');
-    $('authModal')?.classList.add('hidden');
+    closeModal('customLinkModal');
+    closeModal('authModal');
 
     if (/rezka/i.test(rawUrl)) {
       try {
@@ -2077,26 +2566,29 @@
       streamType: ytId ? 'youtube' : (isHls ? 'hls' : 'mp4')
     };
 
-    if (state.room) {
-      switchView('room');
-      socket.emit('room:set_media', { media });
-      if (!socket.connected) {
-        api(`/api/rooms/${encodeURIComponent(state.room.code)}/sync`, {
-          method: 'POST',
-          body: JSON.stringify({ media })
-        }).then(r => {
+    try {
+      if (state.room) {
+        switchView('room');
+        socket.emit('room:set_media', { media });
+        if (!socket.connected) {
+          const r = await api(`/api/rooms/${encodeURIComponent(state.room.code)}/sync`, {
+            method: 'POST',
+            body: JSON.stringify({ media })
+          });
           if (r.room) {
             state.room = r.room;
             loadMediaIntoPlayer(r.room.media, r.room.playback);
           }
-        }).catch(() => {});
+        }
+      } else {
+        const res = await api('/api/rooms', {
+          method: 'POST',
+          body: JSON.stringify({ name: customTitle, isPublic: true, media })
+        });
+        await joinRoomByCode(res.room.code);
       }
-    } else {
-      const res = await api('/api/rooms', {
-        method: 'POST',
-        body: JSON.stringify({ name: customTitle, isPublic: true, media })
-      });
-      await joinRoomByCode(res.room.code);
+    } catch (err) {
+      showToast('Не удалось запустить видео: ' + (err.message || 'ошибка сети'));
     }
   }
 
@@ -2109,20 +2601,27 @@
     handleLaunchCustomVideo(rawUrl, customTitle);
   });
 
-  $('pfolderCustomLinkForm')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const rawUrl = $('pfolderCustomLinkUrl').value.trim();
-    const customTitle = $('pfolderCustomLinkTitle').value.trim() || 'Видео по ссылке';
-    $('pfolderCustomLinkUrl').value = '';
-    $('pfolderCustomLinkTitle').value = '';
-    handleLaunchCustomVideo(rawUrl, customTitle);
-  });
+  // ================= Z01 ONLINE ENGINE IN ROOM (WITH RACE PROTECTION & PROGRESS RESTORE) =================
+  let z01ReqSeq = 0;
+  let z01AbortCtrl = null;
 
-  // ================= Z01 ONLINE ENGINE IN ROOM =================
+  function beginZ01Request() {
+    if (z01AbortCtrl) {
+      try { z01AbortCtrl.abort(); } catch {}
+    }
+    z01AbortCtrl = typeof window.AbortController === 'function' ? new window.AbortController() : null;
+    return { seq: ++z01ReqSeq, signal: z01AbortCtrl ? z01AbortCtrl.signal : undefined };
+  }
+
+  function isZ01Stale(seq) {
+    return seq !== z01ReqSeq;
+  }
+
   async function loadZ01ForMovieInRoom(movie, autoBroadcastFirstStream = false) {
     if (!movie) return;
+    const { seq, signal } = beginZ01Request();
     $('z01Panel').classList.remove('hidden');
-    setPlayerOverlay(true, true, `Опрашиваем источники Z01 для «${movie.title}»...`);
+    setPlayerOverlay(true, true, `Опрашиваем источники для «${movie.title}»...`);
 
     state.z01 = {
       movie,
@@ -2144,8 +2643,11 @@
     try {
       const data = await api('/api/z01/sources', {
         method: 'POST',
+        timeoutMs: 25000,
+        signal,
         body: JSON.stringify({ movie })
       });
+      if (isZ01Stale(seq)) return;
       state.z01.movie = data.movie || movie;
       state.z01.uid = data.uid || '';
       state.z01.sources = data.sources || [];
@@ -2153,24 +2655,28 @@
       const shownSources = state.z01.sources.filter(s => s.show);
       const firstSource = shownSources[0] || state.z01.sources[0];
       if (!firstSource) {
-        setPlayerOverlay(true, false, 'Источники Z01 не найдены для этого названия');
+        setPlayerOverlay(true, false, 'Источники не найдены для этого названия');
         renderZ01Panel();
         return;
       }
 
-      // If room already has a selected balancer (or user has saved server-side progress), prefer it
-      const savedProg = state.progress?.[String(movie.id)];
-      const preferredKey = state.room?.media?.balancerKey || savedProg?.balancerKey;
+      // Prefer room's active balancer, pending mobile restore state, or user's saved progress
+      const savedProg = getMergedMovieProgress(movie);
+      const restoreHint = state.pendingRestoreState;
+      const preferredKey = state.room?.media?.balancerKey || restoreHint?.balancerKey || savedProg?.balancerKey;
       const targetSource = state.z01.sources.find(s => s.key === preferredKey) || firstSource;
       await selectZ01Balancer(targetSource.key, autoBroadcastFirstStream);
     } catch (e) {
-      setPlayerOverlay(true, false, `Ошибка Z01: ${e.message}`);
+      if (e && e.name === 'AbortError') return;
+      if (isZ01Stale(seq)) return;
+      setPlayerOverlay(true, false, `Ошибка загрузки источников: ${e.message}`);
     }
   }
 
   async function selectZ01Balancer(sourceKey, autoPlay = true) {
     const src = state.z01.sources.find(s => s.key === sourceKey);
     if (!src) return;
+    const { seq, signal } = beginZ01Request();
 
     state.z01.activeSourceKey = src.key;
     state.z01.openDropdown = '';
@@ -2180,15 +2686,17 @@
     try {
       const bData = await api('/api/z01/balancer', {
         method: 'POST',
+        timeoutMs: 25000,
+        signal,
         body: JSON.stringify({
           url: src.url,
           movie: state.z01.movie,
           uid: state.z01.uid
         })
       });
+      if (isZ01Stale(seq)) return;
 
       if (bData.error || (!bData.videos?.length)) {
-        // Auto-try next active balancer if this one returned RCH or empty!
         const nextCandidate = state.z01.sources.find(
           s => s.show && s.key !== src.key && !s._tried
         );
@@ -2209,20 +2717,38 @@
       state.z01.activeVoiceIdx = Math.max(0, state.z01.voices.findIndex(v => v.active));
       state.z01.activeVideoIdx = 0;
 
-      // Auto-select user's preferred voice if available
-      const prefVoice = (localStorage.getItem('oulo_preferred_voice') || '').trim().toLowerCase();
-      if (prefVoice) {
+      // Restore saved voice / season / episode from mobile restore snapshot or saved movie progress
+      const savedProg = state.pendingRestoreState || getMergedMovieProgress(state.z01.movie);
+      const targetVoice = (savedProg?.voiceName || localStorage.getItem('oulo_preferred_voice') || '').trim().toLowerCase();
+      if (targetVoice) {
         if (state.z01.voices.length > 1) {
-          const matchVIdx = state.z01.voices.findIndex(v => (v.title || '').toLowerCase().includes(prefVoice));
+          const matchVIdx = state.z01.voices.findIndex(v => normYo(v.title).includes(normYo(targetVoice)));
           if (matchVIdx >= 0 && matchVIdx !== state.z01.activeVoiceIdx && state.z01.voices[matchVIdx].url) {
             renderZ01Panel();
-            return queryZ01SubUrl(state.z01.voices[matchVIdx].url, 'voice', matchVIdx);
+            return queryZ01SubUrl(state.z01.voices[matchVIdx].url, 'voice', matchVIdx, autoPlay);
           }
         } else if (state.z01.videos.length > 1 && !state.z01.seasons.length && !state.z01.videos[0]?.episode) {
-          const matchVidIdx = state.z01.videos.findIndex(v => ((v.voice_name || v.title || '').toLowerCase().includes(prefVoice)));
+          const matchVidIdx = state.z01.videos.findIndex(v => normYo(v.voice_name || v.title).includes(normYo(targetVoice)));
           if (matchVidIdx >= 0) {
             state.z01.activeVideoIdx = matchVidIdx;
           }
+        }
+      }
+
+      // Restore saved season if series has multiple seasons
+      if (savedProg?.season > 0 && state.z01.seasons.length > 1) {
+        const matchSIdx = state.z01.seasons.findIndex((s, i) => Number(s.season) === Number(savedProg.season) || (i + 1) === Number(savedProg.season));
+        if (matchSIdx >= 0 && matchSIdx !== state.z01.activeSeasonIdx && state.z01.seasons[matchSIdx].url) {
+          renderZ01Panel();
+          return queryZ01SubUrl(state.z01.seasons[matchSIdx].url, 'season', matchSIdx, autoPlay);
+        }
+      }
+
+      // Restore saved episode index inside active season
+      if (savedProg?.episode > 0 && state.z01.videos.length > 1) {
+        const matchEIdx = state.z01.videos.findIndex((v, i) => Number(v.episode) === Number(savedProg.episode) || (i + 1) === Number(savedProg.episode));
+        if (matchEIdx >= 0) {
+          state.z01.activeVideoIdx = matchEIdx;
         }
       }
 
@@ -2234,22 +2760,28 @@
         setPlayerOverlay(false, false, '');
       }
     } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      if (isZ01Stale(seq)) return;
       setPlayerOverlay(true, false, `Ошибка балансера ${src.name}: ${e.message}`);
     }
   }
 
-  async function queryZ01SubUrl(url, type, index) {
+  async function queryZ01SubUrl(url, type, index, autoPlay = true) {
+    const { seq, signal } = beginZ01Request();
     state.z01.openDropdown = '';
     setPlayerOverlay(true, true, 'Обновляем список...');
     try {
       const bData = await api('/api/z01/balancer', {
         method: 'POST',
+        timeoutMs: 25000,
+        signal,
         body: JSON.stringify({
           url,
           movie: state.z01.movie,
           uid: state.z01.uid
         })
       });
+      if (isZ01Stale(seq)) return;
       if (bData.seasons?.length) state.z01.seasons = bData.seasons;
       if (bData.voices?.length) state.z01.voices = bData.voices;
       if (bData.videos?.length) state.z01.videos = bData.videos;
@@ -2258,11 +2790,22 @@
       if (type === 'voice') state.z01.activeVoiceIdx = index;
       state.z01.activeVideoIdx = 0;
 
+      // Match saved episode if restoring
+      const savedProg = state.pendingRestoreState || getMergedMovieProgress(state.z01.movie);
+      if (savedProg?.episode > 0 && state.z01.videos.length > 1) {
+        const matchEIdx = state.z01.videos.findIndex((v, i) => Number(v.episode) === Number(savedProg.episode) || (i + 1) === Number(savedProg.episode));
+        if (matchEIdx >= 0) state.z01.activeVideoIdx = matchEIdx;
+      }
+
       renderZ01Panel();
-      if (state.z01.videos[0]) {
-        await selectZ01VideoItem(0, true);
+      if (autoPlay && state.z01.videos[state.z01.activeVideoIdx]) {
+        await selectZ01VideoItem(state.z01.activeVideoIdx, true);
+      } else {
+        setPlayerOverlay(false, false, '');
       }
     } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      if (isZ01Stale(seq)) return;
       showToast(e.message);
       setPlayerOverlay(false, false, '');
     }
@@ -2271,6 +2814,7 @@
   async function selectZ01VideoItem(videoIndex, broadcastToRoom = true) {
     const item = state.z01.videos[videoIndex];
     if (!item) return;
+    const { seq, signal } = beginZ01Request();
     state.z01.activeVideoIdx = videoIndex;
     renderZ01Panel();
 
@@ -2278,6 +2822,8 @@
     try {
       const resolved = await api('/api/z01/resolve', {
         method: 'POST',
+        timeoutMs: 25000,
+        signal,
         body: JSON.stringify({
           url: item.url,
           method: item.method,
@@ -2287,6 +2833,7 @@
           uid: state.z01.uid
         })
       });
+      if (isZ01Stale(seq)) return;
 
       const rawQualities = resolved.proxiedQualities || {};
       const sortedQKeys = sortQualityKeys(Object.keys(rawQualities));
@@ -2294,7 +2841,8 @@
       sortedQKeys.forEach(k => { sortedQualities[k] = rawQualities[k]; });
       state.z01.qualities = sortedQualities;
 
-      const prefQuality = localStorage.getItem('oulo_preferred_quality') || '';
+      const restoreHint = state.pendingRestoreState;
+      const prefQuality = restoreHint?.quality || localStorage.getItem('oulo_preferred_quality') || '';
       const matchedQ = (prefQuality && sortedQKeys.find(k => k.toLowerCase() === prefQuality.toLowerCase())) || sortedQKeys[0] || item.quality || 'Auto';
       state.z01.activeQuality = matchedQ;
       const needsProxy = resolved.recommendedUrl === resolved.proxyUrl;
@@ -2333,6 +2881,21 @@
         subtitles: resolved.subtitles || []
       };
 
+      // Determine resume timestamp from mobile restore snapshot or saved movie progress (if same episode)
+      let resumeSec = 0;
+      const prog = restoreHint || getMergedMovieProgress(state.z01.movie);
+      if (prog && prog.currentTime > 10) {
+        const sameEpisode = (!newMedia.episode && !prog.episode) ||
+          (Number(prog.season || 0) === Number(newMedia.season || 0) && Number(prog.episode || 0) === Number(newMedia.episode || 0));
+        const notFinished = !prog.duration || prog.currentTime < (prog.duration - 20);
+        if (sameEpisode && notFinished) {
+          resumeSec = Math.floor(prog.currentTime);
+        }
+      }
+      if (state.pendingRestoreState) {
+        state.pendingRestoreState = null;
+      }
+
       // Save to user watch history on server
       if (state.user && state.z01.movie) {
         api('/api/history', {
@@ -2343,7 +2906,9 @@
             balancer: newMedia.balancerName,
             season: newMedia.season,
             episode: newMedia.episode,
-            voiceName: newMedia.voiceName
+            voiceName: newMedia.voiceName,
+            quality: newMedia.quality,
+            currentTime: resumeSec
           })
         }).then(r => {
           if (r.history) state.history = r.history;
@@ -2351,20 +2916,36 @@
         }).catch(() => {});
       }
 
+      const initialPlaying = restoreHint ? !!restoreHint.playing : true;
+      const initialPlayback = { playing: initialPlaying, currentTime: resumeSec };
       if (broadcastToRoom && state.room) {
-        socket.emit('room:set_media', { media: newMedia });
-        if (!socket.connected) {
+        state.room.media = newMedia;
+        state.room.playback = { ...initialPlayback, rate: 1, updatedAt: Date.now() };
+        if (resumeSec > 10) {
+          showToast(`Продолжаем с ${formatTvTime(resumeSec)}`);
+        }
+        if (socket.connected) {
+          socket.emit('room:set_media', {
+            media: newMedia,
+            initialTime: resumeSec,
+            playing: initialPlaying
+          });
+        } else {
           api(`/api/rooms/${encodeURIComponent(state.room.code)}/sync`, {
             method: 'POST',
-            body: JSON.stringify({ media: newMedia })
+            body: JSON.stringify({ media: newMedia, initialTime: resumeSec, playing: initialPlaying })
           }).catch(() => {});
-          loadMediaIntoPlayer(newMedia, { playing: true, currentTime: 0 });
+          loadMediaIntoPlayer(newMedia, initialPlayback);
         }
       } else {
-        loadMediaIntoPlayer(newMedia, { playing: true, currentTime: 0 });
+        loadMediaIntoPlayer(newMedia, initialPlayback);
       }
+      saveWatchState(true);
     } catch (e) {
-      setPlayerOverlay(true, false, `Ошибка потока: ${e.message}. Попробуйте другой источник Z01.`);
+      if (e && e.name === 'AbortError') return;
+      if (isZ01Stale(seq)) return;
+      if (tryFallbackToNextBalancer()) return;
+      setPlayerOverlay(true, false, `Ошибка потока: ${e.message}. Попробуйте другой источник.`);
     }
   }
 
@@ -2602,7 +3183,7 @@
     // Episodes Strip for TV series
     const isSeriesEpisodes = videos.length > 1 && (seasons.length > 0 || videos.some(v => v.episode > 0));
     if ($('mobileZ01TabLabel')) {
-      $('mobileZ01TabLabel').textContent = isSeriesEpisodes ? 'Озвучка и серии' : 'Озвучка';
+      $('mobileZ01TabLabel').textContent = isSeriesEpisodes ? 'Серии' : 'Озвучка';
     }
     const tvSrcLbl = document.querySelector('#tvSourceBtn .tv-ctrl-lbl');
     if (tvSrcLbl) {
@@ -2672,11 +3253,34 @@
     if (text) txt.textContent = text;
   }
 
+  let ytApiPromise = null;
+  function ensureYouTubeApi() {
+    if (window.YT && typeof window.YT.Player === 'function') return Promise.resolve(window.YT);
+    if (ytApiPromise) return ytApiPromise;
+    ytApiPromise = new Promise((resolve) => {
+      const prevReady = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        if (typeof prevReady === 'function') try { prevReady(); } catch {}
+        resolve(window.YT);
+      };
+      const sc = document.createElement('script');
+      sc.src = 'https://www.youtube.com/iframe_api';
+      sc.async = true;
+      document.head.appendChild(sc);
+    });
+    return ytApiPromise;
+  }
+
   function destroyPlayers() {
     state.loadedStreamKey = '';
     if (state.hls) {
-      state.hls.destroy();
+      try { state.hls.destroy(); } catch {}
       state.hls = null;
+    }
+    if (state.ytPlayer) {
+      try { state.ytPlayer.destroy(); } catch {}
+      state.ytPlayer = null;
+      state.ytReady = false;
     }
     const video = $('mainVideo');
     video.pause();
@@ -2692,13 +3296,13 @@
     state.loadedStreamKey = media?.streamUrl || media?.youtubeId || '';
     $('unmuteSyncBtn').classList.add('hidden');
     if (!media || (!media.streamUrl && !media.youtubeId)) {
-      setPlayerOverlay(true, false, 'Выберите фильм из каталога или источник Z01 ниже');
+      setPlayerOverlay(true, false, 'Выберите фильм из каталога или источник ниже');
       return;
     }
 
     setPlayerOverlay(false, false, '');
     const video = $('mainVideo');
-    video.controls = window.innerWidth <= 900;
+    video.controls = window.innerWidth <= 900 && !state.tvMode;
     state.justLoadedMediaUntil = Date.now() + 2600;
 
     if (media.qualities && Object.keys(media.qualities).length > 0 && (!state.z01.qualities || Object.keys(state.z01.qualities).length === 0)) {
@@ -2712,27 +3316,75 @@
     const voiceTag = media.voiceName ? ` · ${media.voiceName}` : '';
     $('roomSubText').textContent = `${media.title || 'Видео'}${epTag}${voiceTag}${balTag}`;
 
-    // Case 1: YouTube
+    // Case 1: YouTube (with real IFrame Player API sync & strict 11-char ID validation)
     if (media.streamType === 'youtube' || media.youtubeId) {
       video.classList.add('hidden');
       const ytBox = $('youtubeContainer');
       ytBox.classList.remove('hidden');
-      const ytId = media.youtubeId || extractYouTubeId(media.streamUrl);
-      const startSec = Math.floor(playback.currentTime || 0);
-      ytBox.innerHTML = `<iframe src="https://www.youtube.com/embed/${esc(ytId)}?autoplay=${playback.playing ? 1 : 0}&start=${startSec}&enablejsapi=1&rel=0" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+      const rawYtId = media.youtubeId || extractYouTubeId(media.streamUrl) || '';
+      const ytId = /^[A-Za-z0-9_-]{11}$/.test(rawYtId) ? rawYtId : '';
+      if (!ytId) {
+        setPlayerOverlay(true, false, 'Некорректная ссылка YouTube');
+        return;
+      }
+      const startSec = Math.max(0, Math.floor(playback.currentTime || 0));
+      const hostEl = document.createElement('div');
+      hostEl.id = 'ytPlayerMount';
+      ytBox.innerHTML = '';
+      ytBox.appendChild(hostEl);
+      ensureYouTubeApi().then((YT) => {
+        if (!YT || !document.getElementById('ytPlayerMount')) return;
+        state.ytPlayer = new YT.Player('ytPlayerMount', {
+          videoId: ytId,
+          playerVars: {
+            autoplay: playback.playing ? 1 : 0,
+            start: startSec,
+            rel: 0,
+            playsinline: 1,
+            origin: window.location.origin
+          },
+          events: {
+            onReady: (ev) => {
+              state.ytReady = true;
+              if (startSec > 0) try { ev.target.seekTo(startSec, true); } catch {}
+              if (playback.playing) try { ev.target.playVideo(); } catch {}
+              if (state.room && socket.connected) socket.emit('player:request_sync');
+            },
+            onStateChange: (ev) => {
+              if (!state.room || state.suppressSyncEmit) return;
+              const cur = typeof ev.target.getCurrentTime === 'function' ? ev.target.getCurrentTime() : 0;
+              if (ev.data === YT.PlayerState.PLAYING) {
+                emitPlayerSync('play', { playing: true, currentTime: cur });
+              } else if (ev.data === YT.PlayerState.PAUSED) {
+                emitPlayerSync('pause', { playing: false, currentTime: cur });
+              }
+              saveWatchState(true);
+            }
+          }
+        });
+      }).catch(() => {
+        ytBox.innerHTML = `<iframe src="https://www.youtube.com/embed/${esc(ytId)}?autoplay=${playback.playing ? 1 : 0}&start=${startSec}&enablejsapi=1&rel=0" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+      });
       return;
     }
 
     // Case 2: HLS (.m3u8) or MP4 stream
     const streamUrl = pickStreamUrl(media);
     const isHls = media.streamType === 'hls' || /\.m3u8(\?|$)/i.test(streamUrl);
+    const isSameOriginStream = streamUrl.startsWith('/') || streamUrl.startsWith(window.location.origin);
+
+    // Only set crossorigin="anonymous" on same-origin/proxied streams when boost is active so direct non-CORS streams never lose audio!
+    if (isSameOriginStream && currentVolumeMultiplier > 1.01) {
+      video.setAttribute('crossorigin', 'anonymous');
+    } else if (!audioBoostGain) {
+      video.removeAttribute('crossorigin');
+    }
 
     const tryAutoplaySynced = () => {
       if (!playback.playing) return;
       video.play().then(() => {
         $('unmuteSyncBtn').classList.toggle('hidden', !video.muted);
       }).catch(() => {
-        // Browser blocked unmuted autoplay on second device: play muted so video frames stay 100% synced!
         video.muted = true;
         $('unmuteSyncBtn').classList.remove('hidden');
         video.play().catch(() => {
@@ -2741,6 +3393,10 @@
       });
     };
 
+    let userActedSinceLoad = false;
+    const markUserSeeked = () => { userActedSinceLoad = true; };
+    video.addEventListener('seeking', markUserSeeked, { once: true });
+
     const onLoaded = () => {
       state.suppressSyncEmit = true;
       state.justLoadedMediaUntil = Date.now() + 2200;
@@ -2748,86 +3404,16 @@
         try { video.currentTime = playback.currentTime; } catch {}
       }
       tryAutoplaySynced();
+      saveWatchState(true);
       setTimeout(() => {
         state.suppressSyncEmit = false;
-        // Request fresh timecode from server right after stream buffer initializes
-        if (state.room) socket.emit('player:request_sync');
+        if (!userActedSinceLoad && state.room && socket.connected) {
+          socket.emit('player:request_sync');
+        }
       }, 650);
     };
 
-    if (isHls && window.Hls && window.Hls.isSupported()) {
-      const hls = new window.Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        maxBufferLength: 45,             // Buffer up to 45s ahead to eliminate internet hiccups
-        maxMaxBufferLength: 120,         // Healthy max buffer
-        maxBufferSize: 60 * 1000 * 1000, // 60MB max buffer size
-        backBufferLength: 20,            // Clean up played segments (essential for Smart TV memory)
-        maxBufferHole: 0.6,              // Bridge micro-drops in video without freeze
-        highBufferWatchdogPeriod: 2,
-        nudgeOffset: 0.1,
-        nudgeMaxRetry: 5,
-        manifestLoadingTimeOut: 12000,
-        levelLoadingTimeOut: 12000,
-        fragLoadingTimeOut: 25000,
-        fragLoadingMaxRetry: 6,
-        levelLoadingMaxRetry: 5
-      });
-      state.hls = hls;
-      hls.loadSource(streamUrl);
-      hls.attachMedia(video);
-      hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
-        const existingQKeys = Object.keys(state.z01.qualities || {});
-        const hasUrlMap = existingQKeys.length > 1 && state.z01.qualities[existingQKeys[0]]?.raw;
-        if (!hasUrlMap && Array.isArray(hls.levels) && hls.levels.length > 1) {
-          const levelMap = {};
-          hls.levels.forEach((lvl, idx) => {
-            const h = lvl.height || (lvl.attrs && parseInt(lvl.attrs.RESOLUTION?.split('x')[1], 10)) || 0;
-            const label = h ? `${h}p` : `Уровень ${idx + 1}`;
-            levelMap[label] = { hlsLevel: idx };
-          });
-          const sortedLabels = sortQualityKeys(Object.keys(levelMap));
-          const orderedMap = {};
-          sortedLabels.forEach(k => { orderedMap[k] = levelMap[k]; });
-          orderedMap['Авто'] = { hlsLevel: -1 };
-          state.z01.qualities = orderedMap;
-
-          const prefQ = localStorage.getItem('oulo_preferred_quality') || '';
-          const matchKey = (prefQ && Object.keys(orderedMap).find(k => k.toLowerCase() === prefQ.toLowerCase())) || sortedLabels[0] || 'Авто';
-          state.z01.activeQuality = matchKey;
-          if (orderedMap[matchKey] && typeof orderedMap[matchKey].hlsLevel === 'number') {
-            hls.currentLevel = orderedMap[matchKey].hlsLevel;
-          }
-          renderZ01Panel();
-        }
-        onLoaded();
-      });
-      hls.on(window.Hls.Events.ERROR, (_, data) => {
-        if (data.fatal) {
-          switch (data.type) {
-            case window.Hls.ErrorTypes.NETWORK_ERROR:
-              console.warn('HLS network error, attempting auto-recovery...', data.details);
-              hls.startLoad();
-              break;
-            case window.Hls.ErrorTypes.MEDIA_ERROR:
-              console.warn('HLS media error, attempting auto-recovery...', data.details);
-              hls.recoverMediaError();
-              break;
-            default:
-              if (media.proxyUrl && streamUrl !== media.proxyUrl) {
-                console.log('Direct HLS unrecoverable, falling back to backend stream proxy...');
-                media.recommendedUrl = media.proxyUrl;
-                media.streamUrl = media.proxyUrl;
-                hls.loadSource(media.proxyUrl);
-              } else {
-                hls.destroy();
-                tryFallbackToNextBalancer();
-              }
-              break;
-          }
-        }
-      });
-    } else {
+    const attachNativeStream = () => {
       video.src = streamUrl;
       video.addEventListener('loadedmetadata', onLoaded, { once: true });
       video.addEventListener('error', () => {
@@ -2840,18 +3426,111 @@
           tryFallbackToNextBalancer();
         }
       }, { once: true });
+    };
+
+    const canNativeHls = Boolean(video.canPlayType && video.canPlayType('application/vnd.apple.mpegurl'));
+
+    if (isHls && !canNativeHls) {
+      const loadKeyAtStart = state.loadedStreamKey;
+      ensureHlsLoaded().then((Hls) => {
+        if (state.loadedStreamKey !== loadKeyAtStart) return;
+        if (!Hls || !Hls.isSupported()) {
+          attachNativeStream();
+          return;
+        }
+        const hls = new Hls({
+          enableWorker: true,
+          lowLatencyMode: false,
+          maxBufferLength: 35,
+          maxMaxBufferLength: 90,
+          maxBufferSize: 45 * 1000 * 1000,
+          backBufferLength: 15,
+          maxBufferHole: 0.6,
+          highBufferWatchdogPeriod: 2,
+          nudgeOffset: 0.1,
+          nudgeMaxRetry: 4,
+          manifestLoadingTimeOut: 12000,
+          levelLoadingTimeOut: 12000,
+          fragLoadingTimeOut: 25000,
+          fragLoadingMaxRetry: 4,
+          levelLoadingMaxRetry: 4
+        });
+        state.hls = hls;
+        let fatalRecoveries = 0;
+        let triedProxyFallback = false;
+        hls.loadSource(streamUrl);
+        hls.attachMedia(video);
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          fatalRecoveries = 0;
+          const existingQKeys = Object.keys(state.z01.qualities || {});
+          const hasUrlMap = existingQKeys.length > 1 && state.z01.qualities[existingQKeys[0]]?.raw;
+          if (!hasUrlMap && Array.isArray(hls.levels) && hls.levels.length > 1) {
+            const levelMap = {};
+            hls.levels.forEach((lvl, idx) => {
+              const h = lvl.height || (lvl.attrs && parseInt(lvl.attrs.RESOLUTION?.split('x')[1], 10)) || 0;
+              const label = h ? `${h}p` : `Уровень ${idx + 1}`;
+              levelMap[label] = { hlsLevel: idx };
+            });
+            const sortedLabels = sortQualityKeys(Object.keys(levelMap));
+            const orderedMap = {};
+            sortedLabels.forEach(k => { orderedMap[k] = levelMap[k]; });
+            orderedMap['Авто'] = { hlsLevel: -1 };
+            state.z01.qualities = orderedMap;
+
+            const prefQ = localStorage.getItem('oulo_preferred_quality') || '';
+            const matchKey = (prefQ && Object.keys(orderedMap).find(k => k.toLowerCase() === prefQ.toLowerCase())) || sortedLabels[0] || 'Авто';
+            state.z01.activeQuality = matchKey;
+            if (orderedMap[matchKey] && typeof orderedMap[matchKey].hlsLevel === 'number') {
+              hls.currentLevel = orderedMap[matchKey].hlsLevel;
+            }
+            renderZ01Panel();
+          }
+          onLoaded();
+        });
+        hls.on(Hls.Events.ERROR, (_, data) => {
+          if (!data.fatal) return;
+          fatalRecoveries++;
+          if (fatalRecoveries <= 3 && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            hls.startLoad();
+            return;
+          }
+          if (fatalRecoveries <= 3 && data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
+            return;
+          }
+          if (!triedProxyFallback && media.proxyUrl && streamUrl !== media.proxyUrl) {
+            triedProxyFallback = true;
+            fatalRecoveries = 0;
+            media.recommendedUrl = media.proxyUrl;
+            media.streamUrl = media.proxyUrl;
+            hls.loadSource(media.proxyUrl);
+            return;
+          }
+          hls.destroy();
+          state.hls = null;
+          if (!tryFallbackToNextBalancer()) {
+            setPlayerOverlay(true, false, 'Не удалось воспроизвести поток. Попробуйте другой источник или включите прокси.');
+          }
+        });
+      }).catch(() => {
+        if (state.loadedStreamKey === loadKeyAtStart) attachNativeStream();
+      });
+    } else {
+      attachNativeStream();
     }
   }
 
   function tryFallbackToNextBalancer() {
-    if (!state.z01 || !Array.isArray(state.z01.sources) || !state.z01.sources.length) return;
+    if (!state.z01 || !Array.isArray(state.z01.sources) || !state.z01.sources.length) return false;
     const curSrc = state.z01.sources.find(s => s.key === state.z01.activeSourceKey);
     if (curSrc) curSrc._tried = true;
     const nextCandidate = state.z01.sources.find(s => s.show && s.key !== state.z01.activeSourceKey && !s._tried);
     if (nextCandidate) {
       showToast(`Поток недоступен, переключаем на ${nextCandidate.name}...`);
       selectZ01Balancer(nextCandidate.key, true);
+      return true;
     }
+    return false;
   }
 
   $('unmuteSyncBtn').addEventListener('click', () => {
@@ -2867,10 +3546,17 @@
 
   function emitPlayerSync(action, extra = {}) {
     if (!state.room || state.suppressSyncEmit) return;
-    if (!state.room.media || state.room.media.streamType === 'youtube') return;
+    if (!state.room.media) return;
+
+    const isYt = state.room.media.streamType === 'youtube' || !!state.room.media.youtubeId;
+    const curPos = typeof extra.currentTime === 'number'
+      ? extra.currentTime
+      : (isYt && state.ytPlayer && typeof state.ytPlayer.getCurrentTime === 'function'
+          ? (state.ytPlayer.getCurrentTime() || 0)
+          : (mainVideo.currentTime || 0));
 
     // Guard: if this device just loaded the stream at 0:00 while the room is already ahead, request sync instead of resetting room!
-    if (Date.now() < state.justLoadedMediaUntil && (mainVideo.currentTime || 0) < 2 && action !== 'seek' && action !== 'remote') {
+    if (!isYt && Date.now() < state.justLoadedMediaUntil && curPos < 2 && action !== 'seek' && action !== 'remote') {
       socket.emit('player:request_sync');
       return;
     }
@@ -2882,8 +3568,8 @@
     const payload = {
       action,
       playing: typeof extra.playing === 'boolean' ? extra.playing : !mainVideo.paused,
-      currentTime: typeof extra.currentTime === 'number' ? extra.currentTime : (mainVideo.currentTime || 0),
-      rate: mainVideo.playbackRate || 1,
+      currentTime: curPos,
+      rate: isYt ? 1 : (mainVideo.playbackRate || 1),
       clientId: state.clientId,
       ...extra
     };
@@ -2901,25 +3587,8 @@
       }).catch(() => {});
     }
 
-    // Save playback timecode on the server
-    if (state.user && state.room?.media?.movie?.id && mainVideo.currentTime > 5) {
-      const m = state.room.media;
-      api('/api/user/progress', {
-        method: 'POST',
-        body: JSON.stringify({
-          movieId: m.movie.id,
-          balancerKey: m.balancerKey,
-          balancerName: m.balancerName,
-          season: m.season,
-          episode: m.episode,
-          voiceName: m.voiceName,
-          currentTime: Math.floor(mainVideo.currentTime),
-          duration: Math.floor(mainVideo.duration || 0)
-        })
-      }).then(r => {
-        if (r.progress) state.progress[String(m.movie.id)] = r.progress;
-      }).catch(() => {});
-    }
+    saveWatchState(action !== 'timeupdate');
+    flushProgressToServer(false);
   }
 
   mainVideo.addEventListener('play', () => {
@@ -2928,30 +3597,35 @@
   });
   mainVideo.addEventListener('pause', () => {
     updateTvOsdUi();
+    saveWatchState(true);
+    flushProgressToServer(false);
     if (mainVideo.seeking) return;
     emitPlayerSync('pause');
   });
   mainVideo.addEventListener('seeked', () => {
     updateTvOsdUi();
+    saveWatchState(true);
+    flushProgressToServer(false);
     emitPlayerSync('seek');
   });
   mainVideo.addEventListener('timeupdate', () => {
     updateTvOsdUi();
+    saveWatchState(false);
   });
   mainVideo.addEventListener('loadedmetadata', () => {
-    updateTvOsdUi();
+    updateTvOsdUi(true);
+    saveWatchState(true);
   });
   mainVideo.addEventListener('ratechange', () => emitPlayerSync('rate'));
   mainVideo.addEventListener('volumechange', () => {
     if (!mainVideo.muted) $('unmuteSyncBtn').classList.add('hidden');
-    updateTvOsdUi();
+    updateTvOsdUi(true);
   });
 
-  // Periodic 2.5s Heartbeat for tight multi-device sync + watch time stats + Serverless HTTP Room Poll
+  // Periodic 2.5s Heartbeat for tight multi-device sync + fallback HTTP room poll ONLY when Socket.IO is disconnected
   setInterval(async () => {
-    if (!state.room) return;
+    if (!state.room || document.hidden) return;
 
-    // If running on Vercel Serverless (where WebSockets are disabled), poll room state via HTTP
     if (!socket.connected) {
       try {
         const isHost = state.user && state.room.hostId === state.user.id;
@@ -2993,7 +3667,24 @@
       return;
     }
 
-    if (!state.room.media || state.room.media.streamType === 'youtube') return;
+    if (!state.room.media) return;
+    if (state.room.media.streamType === 'youtube' || state.room.media.youtubeId) {
+      if (state.ytReady && state.ytPlayer && typeof state.ytPlayer.getPlayerState === 'function') {
+        try {
+          if (state.ytPlayer.getPlayerState() === 1 && !state.suppressSyncEmit) {
+            socket.emit('player:heartbeat', {
+              playing: true,
+              currentTime: state.ytPlayer.getCurrentTime() || 0,
+              rate: 1,
+              watchDelta: 2.5,
+              clientId: state.clientId
+            });
+            saveWatchState(false);
+          }
+        } catch {}
+      }
+      return;
+    }
     if (mainVideo.paused || state.suppressSyncEmit) return;
     if (Date.now() < state.justLoadedMediaUntil && (mainVideo.currentTime || 0) < 2) return;
     socket.emit('player:heartbeat', {
@@ -3005,9 +3696,10 @@
     });
   }, 2500);
 
-  // Fast HTTP DM poll when in Friends / Room DMs
-  async function pollActiveDmChat() {
+  // Fallback HTTP DM poll ONLY when Socket.IO is disconnected and page is visible
+  async function pollActiveDmChat(force = false) {
     if (!state.user || dmPollInFlight) return;
+    if (!force && (socket.connected || document.hidden)) return;
     const targetFriendId = state.currentView === 'friends' ? activeDmFriendId : (state.currentView === 'room' ? roomActiveDmFriendId : null);
     if (!targetFriendId) return;
     dmPollInFlight = true;
@@ -3023,7 +3715,7 @@
       dmPollInFlight = false;
     }
   }
-  setInterval(pollActiveDmChat, 1200);
+  setInterval(() => pollActiveDmChat(false), 10000);
 
   async function triggerPlayerResync() {
     if (socket.connected) {
@@ -3042,66 +3734,57 @@
   });
 
   function applyRemoteSync(data, isHeartbeat = false) {
-    if (!state.room || !state.room.media || state.room.media.streamType === 'youtube') return;
-    if (!mainVideo.src && !state.hls) return;
+    if (!state.room || !state.room.media) return;
+    // Respect user's Auto-Sync setting for passive drift heartbeats (explicit resync always works)
+    if (isHeartbeat && state.autoSync === false) return;
 
     if (data.lastActionId) {
       state.lastAppliedActionId = data.lastActionId;
     }
 
     const targetTime = Number(data.currentTime) || 0;
+
+    // YouTube IFrame Player Sync
+    if (state.room.media.streamType === 'youtube' || state.room.media.youtubeId) {
+      if (!state.ytReady || !state.ytPlayer) return;
+      try {
+        const ytCur = typeof state.ytPlayer.getCurrentTime === 'function' ? state.ytPlayer.getCurrentTime() : 0;
+        const ytState = typeof state.ytPlayer.getPlayerState === 'function' ? state.ytPlayer.getPlayerState() : -1;
+        state.suppressSyncEmit = true;
+        if (Math.abs(targetTime - ytCur) > (isHeartbeat ? 2.5 : 1.5)) {
+          state.ytPlayer.seekTo(targetTime, true);
+        }
+        if (data.playing && ytState !== 1) state.ytPlayer.playVideo();
+        else if (!data.playing && ytState === 1 && !isHeartbeat) state.ytPlayer.pauseVideo();
+      } catch {}
+      setTimeout(() => { state.suppressSyncEmit = false; }, 450);
+      return;
+    }
+
+    if (!mainVideo.src && !state.hls) return;
+
     const curTime = mainVideo.currentTime || 0;
     const timeDiff = targetTime - curTime;
     const absDiff = Math.abs(timeDiff);
 
     state.suppressSyncEmit = true;
 
-    // Remote volume / mute control (e.g. from Phone TV Remote to Smart TV)
-    if (!isHeartbeat && (data.action === 'volume' || data.action === 'mute')) {
-      if (typeof data.volume === 'number') {
-        const nextMultiplier = Math.max(0, Math.min(2.5, data.volume));
-        currentVolumeMultiplier = nextMultiplier;
-        localStorage.setItem('oulo_volume_multiplier', String(currentVolumeMultiplier));
-        mainVideo.volume = Math.min(1, nextMultiplier);
-        if (typeof audioBoostGain !== 'undefined' && audioBoostGain && audioBoostCtx) {
-          if (audioBoostCtx.state === 'suspended') audioBoostCtx.resume().catch(() => {});
-          audioBoostGain.gain.setTargetAtTime(nextMultiplier, audioBoostCtx.currentTime, 0.05);
-        }
-      }
-      if (typeof data.muted === 'boolean') {
-        mainVideo.muted = data.muted;
-        $('unmuteSyncBtn').classList.toggle('hidden', !mainVideo.muted);
-      }
-      const pct = Math.round((currentVolumeMultiplier ?? 1) * 100);
-      const boostLabel = (currentVolumeMultiplier ?? 1) > 1 ? ' (Усиление)' : '';
-      showTvCenterFeedback(mainVideo.muted ? '🔇' : ((currentVolumeMultiplier ?? 1) > 1 ? '📢' : '🔊'), mainVideo.muted ? 'Без звука' : `Громкость ${pct}%${boostLabel}`);
-      updateTvOsdUi();
-      updateProfilePlaybackUI();
-    }
-
     if (isHeartbeat) {
-      // Smooth Sync Algorithm (No Buffer Flush Stuttering):
-      // 1. Tiny drift (< 0.8s): completely imperceptible, do nothing!
       if (absDiff < 0.8) {
         if (mainVideo.playbackRate !== (data.rate || 1.0)) {
           mainVideo.playbackRate = data.rate || 1.0;
         }
-      }
-      // 2. Moderate drift (0.8s - 3.5s): gently speed up / slow down by 4% to smoothly catch up without flushing video buffer!
-      else if (absDiff <= 3.5) {
+      } else if (absDiff <= 3.5) {
         const baseRate = data.rate || 1.0;
         const adjustedRate = timeDiff > 0 ? baseRate * 1.04 : baseRate * 0.96;
         if (Math.abs(mainVideo.playbackRate - adjustedRate) > 0.01) {
           mainVideo.playbackRate = adjustedRate;
         }
-      }
-      // 3. Massive drift (> 3.5s): long pause/buffering occurred, perform hard seek
-      else {
+      } else {
         mainVideo.playbackRate = data.rate || 1.0;
         try { mainVideo.currentTime = targetTime; } catch {}
       }
     } else if (data.action === 'seek' || data.action === 'resync' || absDiff > 4.0) {
-      // Explicit user seek or resync
       mainVideo.playbackRate = data.rate || 1.0;
       try { mainVideo.currentTime = targetTime; } catch {}
       if (data.actor) {
@@ -3116,12 +3799,12 @@
     if (data.playing && mainVideo.paused) {
       mainVideo.play().then(() => {
         $('unmuteSyncBtn').classList.toggle('hidden', !mainVideo.muted);
-        updateTvOsdUi();
+        updateTvOsdUi(true);
       }).catch(() => {
         mainVideo.muted = true;
         $('unmuteSyncBtn').classList.remove('hidden');
         mainVideo.play().catch(() => {});
-        updateTvOsdUi();
+        updateTvOsdUi(true);
       });
       if (!isHeartbeat && data.actor) {
         showSyncBadge(`${data.actor.avatar || '▶️'} ${data.actor.displayName} нажал(а) Play`);
@@ -3129,14 +3812,14 @@
       }
     } else if (!data.playing && !mainVideo.paused && !isHeartbeat) {
       mainVideo.pause();
-      updateTvOsdUi();
+      updateTvOsdUi(true);
       if (data.actor) {
         showSyncBadge(`${data.actor.avatar || '⏸️'} ${data.actor.displayName} поставил(а) на паузу`);
         showTvCenterFeedback('⏸️', 'Пауза');
       }
     }
 
-    updateTvOsdUi();
+    updateTvOsdUi(true);
     setTimeout(() => { state.suppressSyncEmit = false; }, 450);
   }
 
@@ -3177,45 +3860,57 @@
     }, 1150);
   }
 
-  function updateTvOsdUi() {
+  // Memoized OSD updater (0 DOM innerHTML reparsing during playback when values haven't changed or OSD is hidden)
+  const osdCache = { curSec: -1, durSec: -1, paused: null, muted: null, volPct: '' };
+  const SVG_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+  const SVG_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
+  const SVG_MUTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+  const SVG_VOL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+
+  function updateTvOsdUi(force = false) {
+    const osd = $('tvPlayerOsd');
+    const remoteModal = $('tvRemoteModal');
+    const osdVisible = osd && !osd.classList.contains('hidden');
+    const remoteVisible = remoteModal && !remoteModal.classList.contains('hidden');
+    if (!force && !osdVisible && !remoteVisible) return;
+
     const cur = mainVideo.currentTime || 0;
     const dur = (mainVideo.duration && isFinite(mainVideo.duration)) ? mainVideo.duration : 0;
-    const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
+    const curSec = Math.floor(cur);
+    const durSec = Math.floor(dur);
 
-    if ($('tvTimeCurrent')) $('tvTimeCurrent').textContent = formatTvTime(cur);
-    if ($('tvTimeDuration')) $('tvTimeDuration').textContent = formatTvTime(dur);
-    if ($('tvTimelineFill')) $('tvTimelineFill').style.width = `${pct.toFixed(2)}%`;
-    if ($('tvTimelineThumb')) $('tvTimelineThumb').style.left = `${pct.toFixed(2)}%`;
+    if (force || curSec !== osdCache.curSec || durSec !== osdCache.durSec) {
+      osdCache.curSec = curSec;
+      osdCache.durSec = durSec;
+      const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
+      const fmtCur = formatTvTime(curSec);
+      const fmtDur = formatTvTime(durSec);
+      if ($('tvTimeCurrent')) $('tvTimeCurrent').textContent = fmtCur;
+      if ($('tvTimeDuration')) $('tvTimeDuration').textContent = fmtDur;
+      if ($('tvTimelineFill')) $('tvTimelineFill').style.width = `${pct.toFixed(2)}%`;
+      if ($('tvTimelineThumb')) $('tvTimelineThumb').style.left = `${pct.toFixed(2)}%`;
+      if ($('tvRemoteTimeText')) $('tvRemoteTimeText').textContent = `${fmtCur} / ${fmtDur}`;
+    }
 
     const isPaused = mainVideo.paused;
-    if ($('tvPlayPauseIcon')) {
-      $('tvPlayPauseIcon').innerHTML = isPaused
-        ? '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
-        : '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
+    if (force || isPaused !== osdCache.paused) {
+      osdCache.paused = isPaused;
+      if ($('tvPlayPauseIcon')) $('tvPlayPauseIcon').innerHTML = isPaused ? SVG_PLAY : SVG_PAUSE;
+      if ($('tvRemoteStateBadge')) $('tvRemoteStateBadge').textContent = isPaused ? '⏸ Пауза' : '▶️ Идёт показ';
+      if ($('tvRemotePlayIcon')) $('tvRemotePlayIcon').textContent = isPaused ? '▶️' : '⏸️';
+      if ($('tvRemotePlayLbl')) $('tvRemotePlayLbl').textContent = isPaused ? 'Плей' : 'Пауза';
     }
-    if ($('tvPlayPauseLabel')) $('tvPlayPauseLabel').textContent = isPaused ? 'Плей' : 'Пауза';
 
-    const effectiveVol = (typeof currentVolumeMultiplier !== 'undefined' && currentVolumeMultiplier !== null) ? currentVolumeMultiplier : (mainVideo.volume ?? 1);
+    const effectiveVol = (typeof currentVolumeMultiplier === 'number') ? currentVolumeMultiplier : (mainVideo.volume ?? 1);
+    const isMuted = mainVideo.muted || effectiveVol === 0;
     const volPct = mainVideo.muted ? 'Выкл' : `${Math.round(effectiveVol * 100)}%`;
-    if ($('tvMuteIcon')) {
-      $('tvMuteIcon').innerHTML = (mainVideo.muted || effectiveVol === 0)
-        ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>'
-        : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+    if (force || isMuted !== osdCache.muted) {
+      osdCache.muted = isMuted;
+      if ($('tvMuteIcon')) $('tvMuteIcon').innerHTML = isMuted ? SVG_MUTE : SVG_VOL;
     }
-    if ($('tvVolumeLabel')) $('tvVolumeLabel').textContent = volPct;
-
-    // Also update Remote Deck modal if open
-    if ($('tvRemoteTimeText')) {
-      $('tvRemoteTimeText').textContent = `${formatTvTime(cur)} / ${formatTvTime(dur)}`;
-    }
-    if ($('tvRemoteStateBadge')) {
-      $('tvRemoteStateBadge').textContent = isPaused ? '⏸ Пауза' : '▶️ Идёт показ';
-    }
-    if ($('tvRemotePlayIcon')) {
-      $('tvRemotePlayIcon').textContent = isPaused ? '▶️' : '⏸️';
-    }
-    if ($('tvRemotePlayLbl')) {
-      $('tvRemotePlayLbl').textContent = isPaused ? 'Плей' : 'Пауза';
+    if (force || volPct !== osdCache.volPct) {
+      osdCache.volPct = volPct;
+      if ($('tvVolumeLabel')) $('tvVolumeLabel').textContent = volPct;
     }
   }
 
@@ -3277,23 +3972,30 @@
     emitPlayerSync('seek', { currentTime: nextTime, playing: !mainVideo.paused });
   }
 
-  // ================= DYNAMIC AUDIO BOOSTER (UP TO 250% LOUDNESS) =================
+  // ================= OPT-IN CORS-SAFE LOCAL AUDIO BOOSTER (DEFAULT 100%, NEVER TAINT DIRECT STREAMS) =================
   let audioBoostCtx = null;
   let audioBoostSource = null;
   let audioBoostGain = null;
   let audioBoostCompressor = null;
-  let currentVolumeMultiplier = parseFloat(localStorage.getItem('oulo_volume_multiplier') || '1.8'); // 180% boost by default!
+  const savedVolRaw = parseFloat(localStorage.getItem('oulo_volume_multiplier') || '1.0');
+  let currentVolumeMultiplier = (isFinite(savedVolRaw) && savedVolRaw >= 0 && savedVolRaw <= 2.5) ? savedVolRaw : 1.0;
+  mainVideo.volume = Math.min(1, currentVolumeMultiplier);
 
-  function initAudioBooster() {
-    if (audioBoostGain) return;
+  function canUseWebAudioBoost() {
+    const src = mainVideo.currentSrc || mainVideo.src || '';
+    if (!src) return false;
+    return src.startsWith('/') || src.startsWith(window.location.origin) || src.startsWith('blob:');
+  }
+
+  function initAudioBoosterIfSafe() {
+    if (audioBoostGain) return true;
+    if (!canUseWebAudioBoost()) return false;
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
+      if (!AudioCtx) return false;
       audioBoostCtx = new AudioCtx();
       audioBoostSource = audioBoostCtx.createMediaElementSource(mainVideo);
       audioBoostGain = audioBoostCtx.createGain();
-
-      // Professional limiter compressor to prevent distortion or clipping when sound is boosted up to 250%
       audioBoostCompressor = audioBoostCtx.createDynamicsCompressor();
       audioBoostCompressor.threshold.setValueAtTime(-4, audioBoostCtx.currentTime);
       audioBoostCompressor.knee.setValueAtTime(8, audioBoostCtx.currentTime);
@@ -3302,33 +4004,27 @@
       audioBoostCompressor.release.setValueAtTime(0.2, audioBoostCtx.currentTime);
 
       audioBoostGain.gain.setValueAtTime(currentVolumeMultiplier, audioBoostCtx.currentTime);
-
       audioBoostSource.connect(audioBoostGain);
       audioBoostGain.connect(audioBoostCompressor);
       audioBoostCompressor.connect(audioBoostCtx.destination);
-    } catch (e) {
-      console.warn('AudioBooster init fallback:', e);
+      return true;
+    } catch {
+      return false;
     }
   }
 
-  function ensureAudioBoosterActive() {
-    if (!audioBoostGain) initAudioBooster();
-    if (audioBoostCtx && audioBoostCtx.state === 'suspended') {
-      audioBoostCtx.resume().catch(() => {});
-    }
-  }
-
-  document.addEventListener('click', ensureAudioBoosterActive, { passive: true });
-  document.addEventListener('touchstart', ensureAudioBoosterActive, { passive: true });
-  mainVideo.addEventListener('play', ensureAudioBoosterActive);
-
-  function adjustTvVolume(delta) {
-    wakeTvOsd();
-    ensureAudioBoosterActive();
-    let nextVol = Math.round((currentVolumeMultiplier + delta) * 10) / 10;
+  function setLocalVolume(targetVol, sendToOwnTv = false) {
+    let nextVol = Math.round(targetVol * 10) / 10;
     nextVol = Math.max(0, Math.min(2.5, nextVol));
+
+    // Only activate Web Audio booster when user explicitly exceeds 100% AND stream is CORS-safe
+    if (nextVol > 1.0 && !initAudioBoosterIfSafe()) {
+      nextVol = 1.0;
+      showToast('Усиление >100% доступно только для потоков через прокси');
+    }
+
     currentVolumeMultiplier = nextVol;
-    localStorage.setItem('oulo_volume_multiplier', String(currentVolumeMultiplier));
+    try { localStorage.setItem('oulo_volume_multiplier', String(currentVolumeMultiplier)); } catch {}
 
     if (nextVol === 0) {
       mainVideo.muted = true;
@@ -3345,18 +4041,25 @@
     const pct = Math.round(nextVol * 100);
     const boostLabel = nextVol > 1 ? ' (Усиление)' : '';
     showTvCenterFeedback(nextVol === 0 ? '🔇' : (nextVol > 1 ? '📢' : '🔊'), nextVol === 0 ? 'Без звука' : `Громкость ${pct}%${boostLabel}`);
-    updateTvOsdUi();
+    updateTvOsdUi(true);
     updateProfilePlaybackUI();
-    emitPlayerSync('remote', { remoteCmd: 'volume', volume: nextVol, muted: mainVideo.muted });
+
+    if (sendToOwnTv && state.room && socket.connected) {
+      socket.emit('tv:remote_audio', { volume: nextVol, muted: mainVideo.muted });
+    }
   }
 
-  function toggleTvMute() {
+  function adjustTvVolume(delta, sendToOwnTv = false) {
     wakeTvOsd();
-    ensureAudioBoosterActive();
+    setLocalVolume(currentVolumeMultiplier + delta, sendToOwnTv);
+  }
+
+  function toggleTvMute(sendToOwnTv = false) {
+    wakeTvOsd();
     mainVideo.muted = !mainVideo.muted;
     if (!mainVideo.muted && currentVolumeMultiplier === 0) {
       currentVolumeMultiplier = 1.0;
-      localStorage.setItem('oulo_volume_multiplier', '1.0');
+      try { localStorage.setItem('oulo_volume_multiplier', '1.0'); } catch {}
     }
     if (!mainVideo.muted) {
       mainVideo.volume = Math.min(1, currentVolumeMultiplier);
@@ -3367,10 +4070,24 @@
     }
     const pct = Math.round(currentVolumeMultiplier * 100);
     showTvCenterFeedback(mainVideo.muted ? '🔇' : '🔊', mainVideo.muted ? 'Без звука' : `Звук ${pct}%`);
-    updateTvOsdUi();
+    updateTvOsdUi(true);
     updateProfilePlaybackUI();
-    emitPlayerSync('remote', { remoteCmd: 'mute', volume: currentVolumeMultiplier, muted: mainVideo.muted });
+
+    if (sendToOwnTv && state.room && socket.connected) {
+      socket.emit('tv:remote_audio', { volume: currentVolumeMultiplier, muted: mainVideo.muted });
+    }
   }
+
+  // Receive addressable audio remote control ONLY on Smart TV devices for the same account
+  socket.on('tv:remote_audio', ({ volume, muted }) => {
+    if (!state.tvMode) return;
+    if (typeof volume === 'number') setLocalVolume(volume, false);
+    if (typeof muted === 'boolean' && mainVideo.muted !== muted) {
+      mainVideo.muted = muted;
+      $('unmuteSyncBtn').classList.toggle('hidden', !mainVideo.muted);
+      updateTvOsdUi(true);
+    }
+  });
 
   function switchTvEpisode(deltaIdx) {
     const videos = state.z01?.videos || [];
@@ -3524,13 +4241,18 @@
       else if (cmd === 'seek_+10') seekTvRelative(10);
       else if (cmd === 'seek_-30') seekTvRelative(-30);
       else if (cmd === 'seek_+30') seekTvRelative(30);
-      else if (cmd === 'vol_up') adjustTvVolume(0.1);
-      else if (cmd === 'vol_down') adjustTvVolume(-0.1);
-      else if (cmd === 'toggle_mute') toggleTvMute();
+      else if (cmd === 'vol_up') adjustTvVolume(0.1, true);
+      else if (cmd === 'vol_down') adjustTvVolume(-0.1, true);
+      else if (cmd === 'toggle_mute') toggleTvMute(true);
       else if (cmd === 'prev_ep') switchTvEpisode(-1);
       else if (cmd === 'next_ep') switchTvEpisode(1);
       else if (cmd === 'toggle_tv_mode') {
-        setSmartTvMode(!state.tvMode);
+        const nextTv = !state.tvMode;
+        try { localStorage.setItem('oulo_tv_mode', nextTv ? 'true' : 'false'); } catch {}
+        setSmartTvMode(nextTv);
+        if (state.token && socket.connected) {
+          socket.emit('auth:identify', { token: state.token, visible: !document.hidden, isTv: nextTv });
+        }
         showToast(state.tvMode ? 'Режим Smart TV включён' : 'Режим Smart TV выключен');
       } else if (cmd === 'open_z01') {
         closeModal('tvRemoteModal');
@@ -3569,7 +4291,7 @@
   }
 
   function moveSpatialDpadFocus(dir) {
-    setSmartTvMode(true);
+    // Do NOT force tv-mode on desktop keyboard navigation — tv-mode is explicit only!
     const items = getFocusableElements();
     if (!items.length) return false;
 
@@ -3671,12 +4393,13 @@
       return;
     }
 
-    // Back button on Tizen (10009) / webOS (461) / MSX Backspace (8) / Escape (27)
-    if (key === 'Escape' || key === 'GoBack' || key === 'Backspace' || key === 'BrowserBack' || kc === 10009 || kc === 461 || kc === 8 || kc === 27) {
+    // Back button on Tizen (10009) / webOS (461) / Escape (27) — NEVER kick desktop users out of room on Backspace!
+    const isTvBackKey = key === 'GoBack' || key === 'BrowserBack' || kc === 10009 || kc === 461;
+    if (key === 'Escape' || kc === 27 || isTvBackKey) {
       const openModals = document.querySelectorAll('.modal-backdrop:not(.hidden)');
       if (openModals.length > 0) {
         e.preventDefault();
-        openModals.forEach(m => m.classList.add('hidden'));
+        openModals.forEach(m => closeModal(m.id));
         return;
       }
       if (state.tvCinemaMode) {
@@ -3684,12 +4407,12 @@
         toggleTvCinemaMode();
         return;
       }
-      if (state.currentView === 'room') {
+      if (isTvBackKey && state.currentView === 'room') {
         e.preventDefault();
         leaveRoom();
         return;
       }
-      if (state.currentView !== 'explore') {
+      if (isTvBackKey && state.currentView !== 'explore') {
         e.preventDefault();
         switchView('explore');
         return;
@@ -3879,8 +4602,7 @@
     try { destroyPlayers(); } catch {}
 
     // 3. Clear stored room tokens and state
-    try { sessionStorage.removeItem('active_room_code'); } catch {}
-    try { localStorage.removeItem('active_room_code'); } catch {}
+    clearSavedWatchState();
     state.room = null;
 
     // 4. Save eviction notice to show toast on home screen
@@ -3916,10 +4638,74 @@
   socket.on('room:kicked', handleRoomClosedEviction);
   socket.on('room:evicted', handleRoomClosedEviction);
 
-  socket.on('room:error', ({ error }) => {
-    try { sessionStorage.removeItem('active_room_code'); } catch {}
-    try { localStorage.removeItem('active_room_code'); } catch {}
-    if (state.currentView === 'room' || window.location.search.includes('room=')) {
+  async function restoreExpiredMobileSession(snap) {
+    if (!snap || !state.user) return false;
+    const media = snap.media;
+    if (!media) {
+      clearSavedWatchState();
+      return false;
+    }
+    try {
+      if (media.type === 'z01' && media.movie) {
+        const res = await api('/api/rooms', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: snap.roomName || media.title || 'Комната',
+            isPublic: snap.isPublic !== false,
+            media: {
+              type: 'z01',
+              title: media.title,
+              poster: media.poster,
+              backdrop: media.backdrop,
+              movie: media.movie,
+              balancerKey: snap.balancerKey || '',
+              streamUrl: '',
+              streamType: 'hls'
+            },
+            playback: {
+              currentTime: Math.max(0, Number(snap.currentTime) || 0),
+              playing: !!snap.playing
+            }
+          })
+        });
+        state.pendingRestoreState = { ...snap, roomCode: res.room.code };
+        showToast(`Восстанавливаем просмотр «${media.title}»${snap.currentTime > 10 ? ` с ${formatTvTime(snap.currentTime)}` : ''}...`);
+        await joinRoomByCode(res.room.code);
+        return true;
+      } else if (media.streamUrl || media.youtubeId) {
+        const res = await api('/api/rooms', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: snap.roomName || media.title || 'Комната',
+            isPublic: snap.isPublic !== false,
+            media,
+            playback: {
+              currentTime: Math.max(0, Number(snap.currentTime) || 0),
+              playing: !!snap.playing
+            }
+          })
+        });
+        state.pendingRestoreState = { ...snap, roomCode: res.room.code };
+        showToast(`Восстанавливаем просмотр «${media.title || 'Видео'}»${snap.currentTime > 10 ? ` с ${formatTvTime(snap.currentTime)}` : ''}...`);
+        await joinRoomByCode(res.room.code);
+        return true;
+      }
+    } catch {
+      state.pendingRestoreState = null;
+      clearSavedWatchState();
+    }
+    return false;
+  }
+
+  socket.on('room:error', async ({ error }) => {
+    const snap = state.pendingRestoreState;
+    if (snap && state.user) {
+      state.pendingRestoreState = null;
+      const restored = await restoreExpiredMobileSession(snap);
+      if (restored) return;
+    }
+    clearSavedWatchState();
+    if (state.currentView === 'room' || window.location.search.includes('room=') || /^\/room\//i.test(window.location.pathname)) {
       forceEvictToHomeScreen(error || 'Комната недоступна');
     } else {
       showToast(error || 'Ошибка комнаты');
@@ -3930,18 +4716,24 @@
     const isRejoin = state.room && state.room.code === room.code;
     state.room = room;
     try { sessionStorage.setItem('active_room_code', room.code); } catch {}
+    const savedTab = (!isRejoin && state.pendingRestoreState?.roomCode === room.code && state.pendingRestoreState?.mobileRoomTab)
+      ? state.pendingRestoreState.mobileRoomTab
+      : null;
     switchView('room');
-    setMobileRoomTab('chat');
-
-    // Update URL query param so user can share or refresh
-    const url = new URL(window.location.href);
-    url.searchParams.set('room', room.code);
-    window.history.replaceState({}, '', url.toString());
+    if (!isRejoin) {
+      setMobileRoomTab(savedTab || state.pendingInitialTab || 'chat');
+      state.pendingInitialTab = '';
+    }
 
     renderRoomHeader(room);
     renderRoomParticipants(room.participants || []);
     renderRoomMessages(room.messages || []);
     renderRoomQueue(room.queue || []);
+    // Do not overwrite saved watch snapshot with t=0 while an expired mobile session is still resolving its stream
+    const waitingForZ01Restore = !!(state.pendingRestoreState && room.media?.type === 'z01' && !room.media.streamUrl);
+    if (!waitingForZ01Restore) {
+      saveWatchState(true);
+    }
 
     if (room.media) {
       const streamKey = room.media.streamUrl || room.media.youtubeId || '';
@@ -3949,6 +4741,7 @@
 
       if (room.media.type === 'z01' && room.media.movie) {
         if (room.media.streamUrl) {
+          state.pendingRestoreState = null;
           if (isAlreadyPlayingSameMedia) {
             applyRemoteSync(room.playback, false);
           } else {
@@ -3959,6 +4752,7 @@
           await loadZ01ForMovieInRoom(room.media.movie, true);
         }
       } else {
+        state.pendingRestoreState = null;
         $('z01Panel').classList.add('hidden');
         if (isAlreadyPlayingSameMedia) {
           applyRemoteSync(room.playback, false);
@@ -3967,6 +4761,7 @@
         }
       }
     } else {
+      state.pendingRestoreState = null;
       $('z01Panel').classList.add('hidden');
       setPlayerOverlay(true, false, 'Выберите фильм из каталога или вставьте ссылку');
     }
@@ -4675,7 +5470,7 @@
     });
 
     el.innerHTML = `
-      <div class="chat-av" style="background:${esc(u?.color || '#00e676')}">${avatarInnerHtml(u)}</div>
+      <div class="chat-av" style="background:${safeColor(u?.color || '#00e676')}">${avatarInnerHtml(u)}</div>
       <div class="chat-msg-body">
         <div class="chat-bubble">
           ${buildRichBubbleInner(msg, { showAuthor: contextType === 'room', isOwn, contextType })}
@@ -4747,7 +5542,7 @@
       box.appendChild(row);
     }
     row.innerHTML = `
-      <div class="chat-av" style="background:${esc(first.color || '#00e676')}">${avatarInnerHtml(first)}</div>
+      <div class="chat-av" style="background:${safeColor(first.color || '#00e676')}">${avatarInnerHtml(first)}</div>
       <div class="chat-typing-bubble">
         ${labelText ? `<span class="chat-typing-label">${esc(labelText)}</span>` : ''}
         ${renderTypingDotsHtml()}
@@ -5105,21 +5900,24 @@
   });
 
   function renderRoomParticipants(list) {
-    $('roomUserCount').textContent = list.length;
+    const uniqMap = new Map();
+    (list || []).forEach(p => { if (p && p.id) uniqMap.set(p.id, p); });
+    const uniqueList = Array.from(uniqMap.values());
+    $('roomUserCount').textContent = uniqueList.length;
     const mobCnt = $('roomUserCountMobile');
-    if (mobCnt) mobCnt.textContent = list.length;
+    if (mobCnt) mobCnt.textContent = uniqueList.length;
     const headCnt = $('roomViewersHeadCount');
-    if (headCnt) headCnt.textContent = list.length;
+    if (headCnt) headCnt.textContent = uniqueList.length;
     const container = $('roomParticipantsList');
     container.innerHTML = '';
-    list.forEach(p => {
+    uniqueList.forEach(p => {
       const isHost = state.room && p.id === state.room.hostId;
       const row = document.createElement('div');
       row.className = 'user-row viewer-card-row';
       row.innerHTML = `
         <div class="user-row-left">
           <div class="viewer-avatar-wrap">
-            <div class="avatar-circle" style="background:${esc(p.color || '#00e676')}">${avatarInnerHtml(p)}</div>
+            <div class="avatar-circle" style="background:${safeColor(p.color || '#00e676')}">${avatarInnerHtml(p)}</div>
             <span class="viewer-online-dot"></span>
           </div>
           <div class="viewer-meta-col">
@@ -5202,8 +6000,9 @@
     box.scrollTop = box.scrollHeight;
   }
 
+  let roomChatSending = false;
   async function sendActiveRoomChat() {
-    if (!state.room) return;
+    if (!state.room || roomChatSending) return;
     const input = $('chatInput');
     const text = getChatInputValue(input);
     const comp = composers.room;
@@ -5211,20 +6010,25 @@
     // Handle Edit Mode in Room Chat
     if (comp.editingMsg) {
       const editId = comp.editingMsg.id;
-      clearChatInput(input);
-      comp.editingMsg = null;
-      renderComposerBar('room');
       if (!text) return;
-      if (socket.connected) {
-        socket.emit('chat:edit', { messageId: editId, text });
-      } else {
-        try {
+      roomChatSending = true;
+      try {
+        if (socket.connected) {
+          socket.emit('chat:edit', { messageId: editId, text });
+        } else {
           const res = await api(`/api/rooms/${encodeURIComponent(state.room.code)}/chat/${encodeURIComponent(editId)}`, {
             method: 'PUT',
             body: JSON.stringify({ text })
           });
           if (res.message) updateChatMessageDom(res.message, 'room');
-        } catch (err) { showToast(err.message); }
+        }
+        clearChatInput(input);
+        comp.editingMsg = null;
+        renderComposerBar('room');
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        roomChatSending = false;
       }
       return;
     }
@@ -5238,22 +6042,28 @@
       replyTo: comp.replyTo || null
     };
 
-    clearChatInput(input);
-    emitLocalTyping('room', '', false);
-    focusChatInput(input);
-    comp.imageUrl = '';
-    comp.viewOnce = false;
-    comp.replyTo = null;
-    renderComposerBar('room');
-
+    roomChatSending = true;
+    const sendBtn = $('chatSendBtn');
+    if (sendBtn) sendBtn.disabled = true;
     try {
       const res = await api(`/api/rooms/${encodeURIComponent(state.room.code)}/chat`, {
         method: 'POST',
         body: JSON.stringify(payload)
       });
+      // Clear draft ONLY after server confirms delivery so network blips never destroy user input
+      clearChatInput(input);
+      emitLocalTyping('room', '', false);
+      focusChatInput(input);
+      comp.imageUrl = '';
+      comp.viewOnce = false;
+      comp.replyTo = null;
+      renderComposerBar('room');
       if (res.message) appendChatMessage(res.message, false);
     } catch (err) {
-      showToast(err.message);
+      showToast(err.message || 'Не удалось отправить сообщение');
+    } finally {
+      roomChatSending = false;
+      if (sendBtn) sendBtn.disabled = false;
     }
   }
 
@@ -5291,6 +6101,7 @@
         openRoomSettingsModal();
       }
     }
+    if (state.room) saveWatchState(true);
   }
 
   document.querySelectorAll('.m-rtab').forEach(btn => {
@@ -5564,48 +6375,37 @@
     }
   }
 
-  // Fast background poll every 1.5s (throttled to 15s on Smart TVs to eliminate CPU lag)
-  let lastTvBgSyncAt = 0;
-  function runBackgroundSyncTick() {
-    if (!state.user) return;
-    if (state.tvMode && state.currentView !== 'friends') {
-      const now = Date.now();
-      if (now - lastTvBgSyncAt < 15000) return;
-      lastTvBgSyncAt = now;
-    }
+  // Event-driven architecture: only run lightweight 10s fallback polling when Socket.IO is disconnected and page is visible (zero bgWorker!)
+  let lastFriendsRenderSig = '';
+  function runFallbackSyncTick() {
+    if (!state.user || document.hidden || socket.connected) return;
     loadFriends();
-    pollActiveDmChat();
+    pollActiveDmChat(false);
   }
-  setInterval(runBackgroundSyncTick, 1500);
-
-  if (!state.tvMode) {
-    try {
-      const workerBlob = new Blob([
-        'setInterval(function(){ postMessage("tick"); }, 2000);'
-      ], { type: 'application/javascript' });
-      const bgWorker = new Worker(URL.createObjectURL(workerBlob));
-      bgWorker.onmessage = () => {
-        if (document.hidden && state.user) {
-          runBackgroundSyncTick();
-        }
-      };
-    } catch {}
-  }
+  setInterval(runFallbackSyncTick, 10000);
 
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && state.user) {
       loadFriends();
-      pollActiveDmChat();
+      pollActiveDmChat(true);
     }
   });
   window.addEventListener('focus', () => {
-    if (state.user) {
+    if (state.user && !socket.connected) {
       loadFriends();
-      pollActiveDmChat();
+      pollActiveDmChat(true);
     }
   });
 
   function renderFriendsView() {
+    const sig = JSON.stringify({
+      active: activeDmFriendId,
+      typing: Array.from(dmTypingUsers.keys()),
+      inc: state.incomingRequests.map(r => r.id),
+      fr: state.friends.map(f => [f.id, f.online, f.unreadCount, f.currentRoom?.code || '', f.lastMessage?.id || '', f.displayName])
+    });
+    if (sig === lastFriendsRenderSig) return;
+    lastFriendsRenderSig = sig;
     // Incoming requests
     const incBlock = $('incomingRequestsBlock');
     const incList = $('incomingRequestsList');
@@ -5617,7 +6417,7 @@
         row.className = 'user-row';
         row.innerHTML = `
           <div class="user-row-left" style="cursor:pointer;">
-            <div class="avatar-circle" style="background:${esc(req.user.color)}">${avatarInnerHtml(req.user)}</div>
+            <div class="avatar-circle" style="background:${safeColor(req.user.color)}">${avatarInnerHtml(req.user)}</div>
             <div>
               <div class="user-row-name">${esc(req.user.displayName)}</div>
               <div class="user-row-sub">@${esc(req.user.username)}</div>
@@ -5661,7 +6461,7 @@
       row.innerHTML = `
         <div class="user-row-left">
           <span class="status-dot ${f.online ? 'online' : ''}"></span>
-          <div class="avatar-circle" style="background:${esc(f.color)}">${avatarInnerHtml(f)}</div>
+          <div class="avatar-circle" style="background:${safeColor(f.color)}">${avatarInnerHtml(f)}</div>
           <div style="min-width:0;">
             <div class="user-row-name">${esc(f.displayName)}</div>
             <div class="user-row-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px;">${subHtml}</div>
@@ -5719,7 +6519,9 @@
     }
   }
 
+  let dmOpenSeq = 0;
   async function openFriendChat(friendId) {
+    const seq = ++dmOpenSeq;
     activeDmFriendId = friendId;
     $('friendsLayout')?.classList.add('chat-open');
     document.body.classList.add('in-friends-chat');
@@ -5739,11 +6541,12 @@
 
     try {
       const data = await api(`/api/dms/${encodeURIComponent(friendId)}`);
+      if (seq !== dmOpenSeq || activeDmFriendId !== friendId) return;
       if (data.friend) updateDmHeader(data.friend);
       box.innerHTML = '';
       const msgs = data.messages || [];
       if (msgs.length === 0) {
-        box.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:24px;font-size:0.84rem;">Сообщений пока нет. Напишите привет или отправьте фото! 👋📷</div>';
+        box.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:24px;font-size:0.84rem;">Сообщений пока нет. Напишите привет или отправьте фото!</div>';
       } else {
         msgs.forEach(m => {
           if (m.id) notifiedDmIds.add(m.id);
@@ -5754,7 +6557,9 @@
       }
       focusChatInput('dmInput');
     } catch (e) {
-      box.innerHTML = `<div style="text-align:center;color:var(--danger);padding:20px;">${esc(e.message)}</div>`;
+      if (seq !== dmOpenSeq) return;
+      box.innerHTML = `<div class="state-card"><p>${esc(e.message || 'Ошибка загрузки чата')}</p><button type="button" class="btn primary tiny" id="retryDmLoadBtn">Повторить</button></div>`;
+      $('retryDmLoadBtn')?.addEventListener('click', () => openFriendChat(friendId));
     }
   }
 
@@ -5763,8 +6568,9 @@
     document.body.classList.remove('in-friends-chat');
   });
 
+  let dmSending = false;
   async function submitDirectMessageForm(friendId, inputId, composerKey) {
-    if (!friendId) return;
+    if (!friendId || dmSending) return;
     const input = $(inputId);
     const text = getChatInputValue(input);
     const comp = composers[composerKey];
@@ -5772,20 +6578,25 @@
     // Handle Edit Mode in Direct Messages
     if (comp && comp.editingMsg) {
       const editId = comp.editingMsg.id;
-      clearChatInput(input);
-      comp.editingMsg = null;
-      renderComposerBar(composerKey);
       if (!text) return;
-      if (socket.connected) {
-        socket.emit('dm:edit', { friendId, messageId: editId, text });
-      } else {
-        try {
+      dmSending = true;
+      try {
+        if (socket.connected) {
+          socket.emit('dm:edit', { friendId, messageId: editId, text });
+        } else {
           const res = await api(`/api/dms/${encodeURIComponent(friendId)}/${encodeURIComponent(editId)}`, {
             method: 'PUT',
             body: JSON.stringify({ text })
           });
           if (res.message) updateChatMessageDom(res.message, 'dm');
-        } catch (err) { showToast(err.message); }
+        }
+        clearChatInput(input);
+        comp.editingMsg = null;
+        renderComposerBar(composerKey);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        dmSending = false;
       }
       return;
     }
@@ -5800,24 +6611,27 @@
       replyTo: comp?.replyTo || null
     };
 
-    clearChatInput(input);
-    emitLocalTyping('dm', friendId, false);
-    focusChatInput(input);
-    if (comp) {
-      comp.imageUrl = '';
-      comp.viewOnce = false;
-      comp.replyTo = null;
-      renderComposerBar(composerKey);
-    }
-
+    dmSending = true;
     try {
       const res = await api(`/api/dms/${encodeURIComponent(friendId)}`, {
         method: 'POST',
         body: JSON.stringify(payload)
       });
+      // Clear draft only after confirmed send
+      clearChatInput(input);
+      emitLocalTyping('dm', friendId, false);
+      focusChatInput(input);
+      if (comp) {
+        comp.imageUrl = '';
+        comp.viewOnce = false;
+        comp.replyTo = null;
+        renderComposerBar(composerKey);
+      }
       if (res.message) handleIncomingOrOutgoingDm(res.message);
     } catch (err) {
-      showToast(err.message);
+      showToast(err.message || 'Не удалось отправить сообщение');
+    } finally {
+      dmSending = false;
     }
   }
 
@@ -5854,7 +6668,7 @@
       row.innerHTML = `
         <div class="user-row-left">
           <span class="status-dot ${f.online ? 'online' : ''}"></span>
-          <div class="avatar-circle" style="background:${esc(f.color)}">${avatarInnerHtml(f)}</div>
+          <div class="avatar-circle" style="background:${safeColor(f.color)}">${avatarInnerHtml(f)}</div>
           <div style="min-width:0;">
             <div class="user-row-name">${esc(f.displayName)}</div>
             <div class="user-row-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px;">${subHtml}</div>
@@ -5870,7 +6684,9 @@
     });
   }
 
+  let roomDmOpenSeq = 0;
   async function openRoomDmChat(friendId) {
+    const seq = ++roomDmOpenSeq;
     roomActiveDmFriendId = friendId;
     $('roomDmFriendsView')?.classList.add('hidden');
     $('roomDmChatView')?.classList.remove('hidden');
@@ -5889,15 +6705,25 @@
     box.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:16px;font-size:0.82rem;">Загрузка...</div>';
     try {
       const data = await api(`/api/dms/${encodeURIComponent(friendId)}`);
+      if (seq !== roomDmOpenSeq || roomActiveDmFriendId !== friendId) return;
       box.innerHTML = '';
-      (data.messages || []).forEach(m => {
-        if (m.id) notifiedDmIds.add(m.id);
-        box.appendChild(createRichMessageElement(m, 'dm', 'roomDm', friendId));
-      });
-      refreshMessageGrouping(box);
-      box.scrollTop = box.scrollHeight;
+      const msgs = data.messages || [];
+      if (!msgs.length) {
+        box.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:16px;font-size:0.82rem;">Сообщений пока нет</div>';
+      } else {
+        msgs.forEach(m => {
+          if (m.id) notifiedDmIds.add(m.id);
+          box.appendChild(createRichMessageElement(m, 'dm', 'roomDm', friendId));
+        });
+        refreshMessageGrouping(box);
+        box.scrollTop = box.scrollHeight;
+      }
       focusChatInput('roomDmInput');
-    } catch {}
+    } catch (e) {
+      if (seq !== roomDmOpenSeq) return;
+      box.innerHTML = `<div class="state-card"><p>${esc(e.message || 'Не удалось загрузить переписку')}</p><button type="button" class="btn primary tiny" id="retryRoomDmBtn">Повторить</button></div>`;
+      $('retryRoomDmBtn')?.addEventListener('click', () => openRoomDmChat(friendId));
+    }
   }
 
   $('roomDmBackBtn')?.addEventListener('click', () => {
@@ -6054,7 +6880,7 @@
         row.className = 'user-row';
         row.innerHTML = `
           <div class="user-row-left" style="cursor:pointer;">
-            <div class="avatar-circle" style="background:${esc(u.color)}">${avatarInnerHtml(u)}</div>
+            <div class="avatar-circle" style="background:${safeColor(u.color)}">${avatarInnerHtml(u)}</div>
             <div>
               <div class="user-row-name">${esc(u.displayName)}</div>
               <div class="user-row-sub">@${esc(u.username)}</div>
@@ -6103,7 +6929,7 @@
       row.innerHTML = `
         <div class="user-row-left">
           <span class="status-dot ${f.online ? 'online' : ''}"></span>
-          <div class="avatar-circle" style="background:${esc(f.color)}">${avatarInnerHtml(f)}</div>
+          <div class="avatar-circle" style="background:${safeColor(f.color)}">${avatarInnerHtml(f)}</div>
           <div class="user-row-name">${esc(f.displayName)}</div>
         </div>
         <button class="pill-btn tiny accent">Пригласить</button>
@@ -6116,8 +6942,10 @@
   });
 
   $('copyShareUrlBtn').addEventListener('click', () => {
-    navigator.clipboard.writeText($('inviteShareUrl').value).then(() => {
+    copyTextSafe($('inviteShareUrl').value).then(() => {
       showToast('Ссылка скопирована!');
+    }).catch(() => {
+      showToast('Не удалось скопировать ссылку');
     });
   });
 
@@ -6137,6 +6965,7 @@
       state.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       state.voiceActive = true;
       updateVoiceSettingsUi();
+      startVoiceActivityMonitor();
       socket.emit('voice:toggle', { active: true, muted: false });
       showToast('🎙️ Вы подключились к голосовому чату');
     } catch {
@@ -6146,10 +6975,17 @@
 
   function stopVoiceChat() {
     state.voiceActive = false;
+    stopVoiceActivityMonitor();
     updateVoiceSettingsUi();
     if (state.localStream) {
       state.localStream.getTracks().forEach(t => t.stop());
       state.localStream = null;
+    }
+    if (localVoiceCtx) {
+      try { localVoiceCtx.close().catch(() => {}); } catch {}
+      localVoiceCtx = null;
+      localAnalyser = null;
+      localAnalyserStream = null;
     }
     for (const pc of state.peers.values()) {
       try { pc.close(); } catch {}
@@ -6205,20 +7041,20 @@
   });
 
   socket.on('voice:signal', async ({ fromSocketId, data }) => {
-    if (!state.voiceActive) return;
-    const pc = createPeerConnection(fromSocketId, false);
-    if (data.sdp) {
-      await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
-      if (data.sdp.type === 'offer') {
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        socket.emit('voice:signal', { toSocketId: fromSocketId, data: { sdp: answer } });
-      }
-    } else if (data.candidate) {
-      try {
+    if (!state.voiceActive || !fromSocketId || !data) return;
+    try {
+      const pc = createPeerConnection(fromSocketId, false);
+      if (data.sdp) {
+        await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+        if (data.sdp.type === 'offer') {
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          socket.emit('voice:signal', { toSocketId: fromSocketId, data: { sdp: answer } });
+        }
+      } else if (data.candidate) {
         await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
-      } catch {}
-    }
+      }
+    } catch {}
   });
 
   socket.on('voice:peer_left', ({ socketId }) => {
@@ -6266,14 +7102,14 @@
         </div>
       `;
       row.querySelector('.queue-vote-btn').onclick = () => {
-        socket.emit('room:queue_vote', { itemId: item.id });
+        socket.emit('room:queue_vote', { queueId: item.id });
       };
       row.querySelector('.queue-play-btn').onclick = async () => {
-        socket.emit('room:queue_remove', { itemId: item.id });
+        socket.emit('room:queue_remove', { queueId: item.id });
         await loadZ01ForMovieInRoom(m, true);
       };
       row.querySelector('.queue-del-btn').onclick = () => {
-        socket.emit('room:queue_remove', { itemId: item.id });
+        socket.emit('room:queue_remove', { queueId: item.id });
       };
       listEl.appendChild(row);
     });
@@ -6284,7 +7120,7 @@
     showToast('Выберите фильм в каталоге и нажмите «В очередь комнаты»');
   });
 
-  // Skip Intro (+85s) & Auto-Next Episode / Queue Prompt
+  // Auto-Next Episode / Queue Prompt
   let nextEpDismissedForVideo = '';
 
   function getNextPlayableCandidate() {
@@ -6310,31 +7146,16 @@
     if (cand.type === 'episode') {
       selectZ01VideoItem(cand.index, true);
     } else if (cand.type === 'queue' && cand.item) {
-      socket.emit('room:queue_remove', { itemId: cand.item.id });
+      socket.emit('room:queue_remove', { queueId: cand.item.id });
       await loadZ01ForMovieInRoom(cand.item.movie, true);
     }
   }
 
-  $('skipIntroBtn')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    seekTvRelative(85);
-    $('skipIntroBtn')?.classList.add('hidden');
-  });
-
-  $('nextEpPlayNowBtn')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    triggerNextPlayable();
-  });
   $('playNextEpNowBtn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     triggerNextPlayable();
   });
 
-  $('nextEpCancelBtn')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    nextEpDismissedForVideo = state.loadedStreamKey || 'dismissed';
-    $('nextEpisodePrompt')?.classList.add('hidden');
-  });
   $('cancelNextEpBtn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     nextEpDismissedForVideo = state.loadedStreamKey || 'dismissed';
@@ -6362,40 +7183,14 @@
   });
 
   mainVideo.addEventListener('ended', () => {
+    // Only room host (or solo viewer) auto-advances to avoid multi-viewer episode race
+    const isHostOrSolo = !state.room || !state.user || state.room.hostId === state.user.id || (state.room.participants?.length || 1) <= 1;
+    if (!isHostOrSolo) return;
     const cand = getNextPlayableCandidate();
     if (cand && nextEpDismissedForVideo !== (state.loadedStreamKey || 'dismissed')) {
       triggerNextPlayable();
     }
   });
-
-  // Ambient Cinema Glow
-  let ambientEnabled = localStorage.getItem('oulo_ambient_glow') !== 'false';
-  function updateAmbientUi() {
-    const wrapper = $('playerWrapper');
-    const btn = $('toggleAmbientBtn');
-    if (wrapper) wrapper.classList.toggle('ambient-active', ambientEnabled);
-    if (btn) btn.classList.toggle('active', ambientEnabled);
-  }
-  updateAmbientUi();
-
-  $('toggleAmbientBtn')?.addEventListener('click', () => {
-    ambientEnabled = !ambientEnabled;
-    localStorage.setItem('oulo_ambient_glow', ambientEnabled ? 'true' : 'false');
-    updateAmbientUi();
-    showToast(ambientEnabled ? 'Фоновая подсветка включена' : 'Фоновая подсветка выключена');
-  });
-
-  setInterval(() => {
-    if (state.tvMode || !ambientEnabled || mainVideo.paused || mainVideo.ended || state.currentView !== 'room') return;
-    const canvas = $('ambientGlowCanvas');
-    if (!canvas) return;
-    try {
-      const ctx = canvas.getContext('2d');
-      if (ctx && mainVideo.readyState >= 2) {
-        ctx.drawImage(mainVideo, 0, 0, canvas.width, canvas.height);
-      }
-    } catch {}
-  }, 260);
 
   // Picture-in-Picture (PiP)
   $('togglePipBtn')?.addEventListener('click', async () => {
@@ -6483,12 +7278,14 @@
   mainVideo.addEventListener('canplay', clearBufferingState);
   mainVideo.addEventListener('pause', clearBufferingState);
 
-  socket.on('player:buffering_state', ({ userId, user, buffering }) => {
-    if (!userId || (state.user && userId === state.user.id)) return;
-    if (buffering && user) {
-      activeBufferingPeers.set(userId, user.displayName || 'зрителя');
+  socket.on('player:buffering_state', (payload = {}) => {
+    const uid = payload.userId || payload.user?.id;
+    const userObj = payload.user || null;
+    if (!uid || (state.user && uid === state.user.id)) return;
+    if (payload.buffering && userObj) {
+      activeBufferingPeers.set(uid, userObj.displayName || 'зрителя');
     } else {
-      activeBufferingPeers.delete(userId);
+      activeBufferingPeers.delete(uid);
     }
     renderBufferingBanner();
   });
@@ -6515,60 +7312,86 @@
     `).join('');
   }
 
-  socket.on('voice:speaking', ({ userId, user, speaking }) => {
-    if (!userId) return;
-    if (speaking && user) {
-      activeVoiceSpeakers.set(userId, user);
+  socket.on('voice:speaking', (payload = {}) => {
+    const uid = payload.userId || payload.user?.id;
+    if (!uid) return;
+    const userObj = payload.user || (payload.displayName ? {
+      id: uid,
+      displayName: payload.displayName,
+      avatar: payload.avatar,
+      avatarUrl: payload.avatarUrl || '',
+      color: payload.color || '#22c55e'
+    } : null);
+    if (payload.speaking && userObj) {
+      activeVoiceSpeakers.set(uid, userObj);
     } else {
-      activeVoiceSpeakers.delete(userId);
+      activeVoiceSpeakers.delete(uid);
     }
     renderVoiceSpeakersOverlay();
   });
 
-  // Detect local microphone activity when voice chat is active
+  // Detect local microphone activity ONLY while voice chat is active (0 idle wakeups on low-end devices)
+  let localVoiceCtx = null;
   let localAnalyser = null;
   let localAnalyserStream = null;
-  setInterval(() => {
-    if (!state.voiceActive || !state.localStream || !state.room) {
-      if (localVoiceSpeaking) {
-        localVoiceSpeaking = false;
-        if (state.user) activeVoiceSpeakers.delete(state.user.id);
-        renderVoiceSpeakersOverlay();
-        socket.emit('voice:speaking', { speaking: false });
-      }
-      return;
+  let voiceMonitorTimer = null;
+
+  function stopVoiceActivityMonitor() {
+    if (voiceMonitorTimer) {
+      clearInterval(voiceMonitorTimer);
+      voiceMonitorTimer = null;
     }
-    try {
-      if (localAnalyserStream !== state.localStream) {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = new AudioCtx();
-          const src = ctx.createMediaStreamSource(state.localStream);
-          localAnalyser = ctx.createAnalyser();
-          localAnalyser.fftSize = 256;
-          src.connect(localAnalyser);
-          localAnalyserStream = state.localStream;
-        }
+    if (localVoiceSpeaking) {
+      localVoiceSpeaking = false;
+      if (state.user) activeVoiceSpeakers.delete(state.user.id);
+      renderVoiceSpeakersOverlay();
+      if (state.room) socket.emit('voice:speaking', { speaking: false });
+    }
+  }
+
+  function startVoiceActivityMonitor() {
+    if (voiceMonitorTimer) return;
+    voiceMonitorTimer = setInterval(() => {
+      if (!state.voiceActive || !state.localStream || !state.room) {
+        stopVoiceActivityMonitor();
+        return;
       }
-      if (localAnalyser) {
-        const data = new Uint8Array(localAnalyser.frequencyBinCount);
-        localAnalyser.getByteFrequencyData(data);
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) sum += data[i];
-        const avg = sum / data.length;
-        const nowSpeaking = avg > 16;
-        if (nowSpeaking !== localVoiceSpeaking) {
-          localVoiceSpeaking = nowSpeaking;
-          if (state.user) {
-            if (nowSpeaking) activeVoiceSpeakers.set(state.user.id, state.user);
-            else activeVoiceSpeakers.delete(state.user.id);
-            renderVoiceSpeakersOverlay();
+      try {
+        if (localAnalyserStream !== state.localStream) {
+          if (localVoiceCtx) {
+            try { localVoiceCtx.close().catch(() => {}); } catch {}
+            localVoiceCtx = null;
           }
-          socket.emit('voice:speaking', { speaking: nowSpeaking });
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) {
+            localVoiceCtx = new AudioCtx();
+            const src = localVoiceCtx.createMediaStreamSource(state.localStream);
+            localAnalyser = localVoiceCtx.createAnalyser();
+            localAnalyser.fftSize = 256;
+            src.connect(localAnalyser);
+            localAnalyserStream = state.localStream;
+          }
         }
-      }
-    } catch {}
-  }, 240);
+        if (localAnalyser) {
+          const data = new Uint8Array(localAnalyser.frequencyBinCount);
+          localAnalyser.getByteFrequencyData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i];
+          const avg = sum / data.length;
+          const nowSpeaking = avg > 16;
+          if (nowSpeaking !== localVoiceSpeaking) {
+            localVoiceSpeaking = nowSpeaking;
+            if (state.user) {
+              if (nowSpeaking) activeVoiceSpeakers.set(state.user.id, state.user);
+              else activeVoiceSpeakers.delete(state.user.id);
+              renderVoiceSpeakersOverlay();
+            }
+            socket.emit('voice:speaking', { speaking: nowSpeaking });
+          }
+        }
+      } catch {}
+    }, 240);
+  }
 
   // ================= INITIALIZATION =================
   async function boot() {
@@ -6595,33 +7418,42 @@
       }, 1200);
     }
 
-    // Check URL or session for push deep-link (DM chat, view, or active room)
+    // Parse SPA pathname & URL query deep-links (?dm=, ?view=, ?room=, ?tab=chat, /room/:code)
     const params = new URLSearchParams(window.location.search);
+    const path = window.location.pathname || '/';
+    const pathRoomMatch = path.match(/^\/room\/([A-Za-z0-9]+)/i);
     const dmFriendId = params.get('dm');
-    const targetView = params.get('view');
-    let roomCode = params.get('room');
+    const targetView = params.get('view') || (path === '/rooms' ? 'rooms' : path === '/friends' ? 'friends' : path === '/saved' ? 'saved' : '');
+    const tabParam = params.get('tab');
+    let roomCode = params.get('room') || (pathRoomMatch ? pathRoomMatch[1] : '');
+
+    if (tabParam === 'chat' || tabParam === 'z01' || tabParam === 'users' || tabParam === 'dms') {
+      state.pendingInitialTab = tabParam;
+    }
 
     if (dmFriendId && state.user) {
-      // Clean ?dm= from URL bar and jump directly into friend DM chat
-      const cleanUrl = new URL(window.location.href);
-      cleanUrl.searchParams.delete('dm');
-      window.history.replaceState({}, '', cleanUrl.toString());
-      switchView('friends');
+      switchView('friends', { replace: true });
       await loadFriends();
       openFriendChat(dmFriendId);
       return;
     }
 
-    if (targetView && state.user) {
-      const cleanUrl = new URL(window.location.href);
-      cleanUrl.searchParams.delete('view');
-      window.history.replaceState({}, '', cleanUrl.toString());
-      switchView(targetView);
+    if (targetView) {
+      switchView(VALID_VIEWS.has(targetView) ? targetView : 'explore', { replace: true });
     }
 
-    if (!roomCode) {
-      try { roomCode = sessionStorage.getItem('active_room_code'); } catch {}
+    // Mobile & cross-session watch state auto-restore (works with or without sessionStorage)
+    const savedSnap = loadSavedWatchState();
+    if (!roomCode && !targetView) {
+      try { roomCode = sessionStorage.getItem('active_room_code') || ''; } catch {}
+      if (!roomCode && savedSnap && savedSnap.roomCode) {
+        roomCode = savedSnap.roomCode;
+      }
     }
+    if (roomCode && savedSnap && savedSnap.roomCode === roomCode.toUpperCase()) {
+      state.pendingRestoreState = savedSnap;
+    }
+
     if (roomCode) {
       if (!state.user) {
         try { sessionStorage.setItem('active_room_code', roomCode); } catch {}

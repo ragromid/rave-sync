@@ -1,27 +1,25 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const {
+  APP_SECRET,
+  timingSafeStringEqual,
+  normYo,
+  sanitizeHexColor,
+  isSafeImageUrl
+} = require('./netsec');
 
-const os = require('os');
-const DATA_DIR = process.env.VERCEL
-  ? path.join(os.tmpdir(), 'ravelampa-data')
-  : path.join(__dirname, '..', 'data');
+const DATA_DIR = path.join(__dirname, '..', 'data');
 const DB_FILE = path.join(DATA_DIR, 'database.json');
-const JWT_SECRET = process.env.JWT_SECRET || 'rave-lampa-z01-secret-key-2026';
+const JWT_SECRET = APP_SECRET;
 
-// Cloud persistence config (stores database.json in dedicated `db-storage` branch on GitHub so Render restarts/redeploys never lose data)
+// Optional Cloud persistence config (only active when GH_TOKEN env var is explicitly provided)
 const GH_REPO = process.env.GH_REPO || 'ragromid/rave-sync';
 const GH_BRANCH = 'db-storage';
 const GH_FILE_PATH = 'database.json';
 
-// XOR-encoded token so GitHub push scanner does not revoke it
-const _TK_HEX = '1509193a2e2d0727374508047c3f0e333c0532152a584a5f686204280606380e3d18516342634e43';
-const _TK_KEY = 'ravelampa2026';
 function getCloudToken() {
-  if (process.env.GH_TOKEN) return process.env.GH_TOKEN;
-  return Buffer.from(_TK_HEX, 'hex')
-    .map((b, i) => b ^ _TK_KEY.charCodeAt(i % _TK_KEY.length))
-    .toString('utf8');
+  return process.env.GH_TOKEN || '';
 }
 
 if (!fs.existsSync(DATA_DIR)) {
@@ -535,15 +533,32 @@ function saveDb(immediateCloud = true) {
 }
 
 function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
-  const hash = crypto.pbkdf2Sync(password, salt, 10000, 64, 'sha512').toString('hex');
-  return `${salt}:${hash}`;
+  const hash = crypto.scryptSync(String(password), salt, 64, { N: 16384, r: 8, p: 1 }).toString('hex');
+  return `scrypt:${salt}:${hash}`;
 }
 
 function verifyPassword(password, stored) {
-  if (!stored || !stored.includes(':')) return false;
-  const [salt, originalHash] = stored.split(':');
-  const hash = crypto.pbkdf2Sync(password, salt, 10000, 64, 'sha512').toString('hex');
-  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(originalHash, 'hex'));
+  if (!stored || typeof stored !== 'string' || !stored.includes(':')) return false;
+  try {
+    if (stored.startsWith('scrypt:')) {
+      const parts = stored.split(':');
+      if (parts.length !== 3 || !parts[1] || !parts[2]) return false;
+      const [, salt, originalHash] = parts;
+      const expectedBuf = Buffer.from(originalHash, 'hex');
+      const actualBuf = crypto.scryptSync(String(password), salt, 64, { N: 16384, r: 8, p: 1 });
+      if (expectedBuf.length !== actualBuf.length) return false;
+      return crypto.timingSafeEqual(actualBuf, expectedBuf);
+    }
+    // Backward compatibility with legacy pbkdf2 hashes
+    const [salt, originalHash] = stored.split(':');
+    if (!salt || !originalHash) return false;
+    const expectedBuf = Buffer.from(originalHash, 'hex');
+    const actualBuf = crypto.pbkdf2Sync(String(password), salt, 10000, 64, 'sha512');
+    if (expectedBuf.length !== actualBuf.length) return false;
+    return crypto.timingSafeEqual(actualBuf, expectedBuf);
+  } catch {
+    return false;
+  }
 }
 
 function signToken(user) {
@@ -567,34 +582,10 @@ function verifyToken(token) {
   if (parts.length !== 3) return null;
   const [header, body, sig] = parts;
   const expected = crypto.createHmac('sha256', JWT_SECRET).update(`${header}.${body}`).digest('base64url');
-  if (sig !== expected) return null;
+  if (!timingSafeStringEqual(sig, expected)) return null;
   try {
     const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-    // Self-heal user record ONLY after cloud DB is initialized and if user wasn't explicitly deleted
-    if (
-      cloudInitialized &&
-      payload &&
-      payload.id &&
-      payload.username &&
-      !db.deletedUsers?.[payload.id] &&
-      !db.users.find(u => u.id === payload.id || u.username === payload.username)
-    ) {
-      db.users.push({
-        id: payload.id,
-        username: payload.username,
-        displayName: payload.displayName || payload.username,
-        passwordHash: '',
-        avatar: payload.avatar || '🦊',
-        avatarUrl: '',
-        color: payload.color || '#7c5cff',
-        bio: '',
-        settings: { proxyMode: 'auto' },
-        stats: { ...DEFAULT_STATS },
-        createdAt: payload.iat || Date.now(),
-        updatedAt: payload.iat || Date.now()
-      });
-      saveDb(true);
-    }
+    if (!payload || !payload.id || db.deletedUsers?.[payload.id]) return null;
     return payload;
   } catch {
     return null;
@@ -645,11 +636,14 @@ function registerUser({ username, password, displayName, avatar, color }) {
     throw new Error('Этот логин уже занят');
   }
 
+  const fallbackColor = COLORS[Math.floor(Math.random() * COLORS.length)];
+  const safeColor = color ? sanitizeHexColor(color, fallbackColor) : fallbackColor;
   let user;
   if (existing && !existing.passwordHash) {
     existing.passwordHash = hashPassword(String(password));
     existing.displayName = String(displayName || username).trim().slice(0, 30) || cleanUser;
-    if (avatar) existing.avatar = avatar;
+    if (avatar) existing.avatar = String(avatar).slice(0, 8);
+    if (color) existing.color = safeColor;
     existing.updatedAt = Date.now();
     user = existing;
   } else {
@@ -658,8 +652,8 @@ function registerUser({ username, password, displayName, avatar, color }) {
       username: cleanUser,
       displayName: String(displayName || username).trim().slice(0, 30) || cleanUser,
       passwordHash: hashPassword(String(password)),
-      avatar: avatar || AVATARS[Math.floor(Math.random() * AVATARS.length)],
-      color: color || COLORS[Math.floor(Math.random() * COLORS.length)],
+      avatar: avatar ? String(avatar).slice(0, 8) : AVATARS[Math.floor(Math.random() * AVATARS.length)],
+      color: safeColor,
       bio: '',
       settings: { proxyMode: 'auto' },
       stats: { ...DEFAULT_STATS },
@@ -676,16 +670,17 @@ function registerUser({ username, password, displayName, avatar, color }) {
 function loginUser({ username, password }) {
   const cleanUser = String(username || '').trim().toLowerCase();
   const user = db.users.find(u => u.username === cleanUser);
-  if (!user) {
+  if (!user || !user.passwordHash) {
     throw new Error('Неверный логин или пароль');
   }
-  // If user record was previously self-healed without a passwordHash, set their password on login
-  if (!user.passwordHash && String(password || '').length >= 4) {
+  if (!verifyPassword(String(password || ''), user.passwordHash)) {
+    throw new Error('Неверный логин или пароль');
+  }
+  // Transparently upgrade legacy pbkdf2 hash to scrypt on successful login
+  if (!user.passwordHash.startsWith('scrypt:')) {
     user.passwordHash = hashPassword(String(password));
     user.updatedAt = Date.now();
-    saveDb(true);
-  } else if (!verifyPassword(String(password || ''), user.passwordHash)) {
-    throw new Error('Неверный логин или пароль');
+    saveDb(false);
   }
   return { user: publicUser(user), token: signToken(user) };
 }
@@ -695,6 +690,18 @@ function getUserById(id) {
   return publicUser(u);
 }
 
+function sanitizeUserSettings(raw, prev = {}) {
+  const out = { proxyMode: 'auto', ...prev };
+  if (!raw || typeof raw !== 'object') return out;
+  if (raw.proxyMode === 'auto' || raw.proxyMode === 'always' || raw.proxyMode === 'off') {
+    out.proxyMode = raw.proxyMode;
+  }
+  if (typeof raw.autoSync === 'boolean') out.autoSync = raw.autoSync;
+  if (typeof raw.soundEnabled === 'boolean') out.soundEnabled = raw.soundEnabled;
+  if (typeof raw.inAppNotifsEnabled === 'boolean') out.inAppNotifsEnabled = raw.inAppNotifsEnabled;
+  return out;
+}
+
 function updateUserProfile(userId, { displayName, avatar, avatarUrl, color, bio, settings }) {
   const u = db.users.find(x => x.id === userId);
   if (!u) throw new Error('Пользователь не найден');
@@ -702,12 +709,18 @@ function updateUserProfile(userId, { displayName, avatar, avatarUrl, color, bio,
   if (avatar !== undefined) u.avatar = String(avatar).slice(0, 8);
   if (avatarUrl !== undefined) {
     const cleanUrl = String(avatarUrl || '').trim();
-    if (cleanUrl.length <= 250000) u.avatarUrl = cleanUrl;
+    if (!cleanUrl) {
+      u.avatarUrl = '';
+    } else if (isSafeImageUrl(cleanUrl, 250000)) {
+      u.avatarUrl = cleanUrl;
+    } else {
+      throw new Error('Неподдерживаемый формат аватара (допустимы JPEG/PNG/WebP)');
+    }
   }
-  if (color !== undefined) u.color = String(color).slice(0, 20);
+  if (color !== undefined) u.color = sanitizeHexColor(color, u.color || '#22c55e');
   if (bio !== undefined) u.bio = String(bio).trim().slice(0, 160);
   if (settings && typeof settings === 'object') {
-    u.settings = { ...(u.settings || {}), ...settings };
+    u.settings = sanitizeUserSettings(settings, u.settings || {});
   }
   u.updatedAt = Date.now();
   saveDb(true);
@@ -723,12 +736,20 @@ function incrementUserStat(userId, field, amount = 1) {
 }
 
 function searchUsers(query, excludeUserId) {
-  const q = String(query || '').trim().toLowerCase();
+  const q = normYo(query);
   if (!q) return [];
   return db.users
-    .filter(u => u.id !== excludeUserId && (u.username.includes(q) || (u.displayName || '').toLowerCase().includes(q)))
+    .filter(u => u.id !== excludeUserId && (normYo(u.username).includes(q) || normYo(u.displayName || '').includes(q)))
     .slice(0, 15)
     .map(publicUser);
+}
+
+function areFriends(userA, userB) {
+  if (!userA || !userB) return false;
+  return db.friendships.some(
+    f => f.status === 'accepted' &&
+      ((f.fromId === userA && f.toId === userB) || (f.fromId === userB && f.toId === userA))
+  );
 }
 
 function sendFriendRequest(fromId, toUsernameOrId) {
@@ -888,11 +909,16 @@ function sendDirectMessage(fromId, toId, payload) {
   const cleanText = String(opts.text || '').trim().slice(0, 600);
   const cleanImage = String(opts.imageUrl || '').trim();
   if (!cleanText && !cleanImage) throw new Error('Пустое сообщение');
-  if (cleanImage.length > 900000) throw new Error('Слишком большой размер фото');
+  if (cleanImage && !isSafeImageUrl(cleanImage, 900000)) {
+    throw new Error('Недопустимый формат или размер изображения');
+  }
 
   const sender = getUserById(fromId);
   const recipient = getUserById(toId);
   if (!sender || !recipient) throw new Error('Пользователь не найден');
+  if (!areFriends(fromId, toId)) {
+    throw new Error('Отправлять личные сообщения можно только друзьям');
+  }
 
   if (!db.dms) db.dms = {};
   const pairKey = getDmPairKey(fromId, toId);
@@ -939,6 +965,7 @@ function sendDirectMessage(fromId, toId, payload) {
 }
 
 function toggleDmReaction(userId, friendId, messageId, emoji) {
+  if (!areFriends(userId, friendId)) throw new Error('Доступно только для друзей');
   if (!db.dms) db.dms = {};
   const pairKey = getDmPairKey(userId, friendId);
   const msgs = db.dms[pairKey] || [];
@@ -969,6 +996,7 @@ function toggleDmReaction(userId, friendId, messageId, emoji) {
 }
 
 function consumeDmViewOnce(userId, friendId, messageId) {
+  if (!areFriends(userId, friendId)) throw new Error('Доступно только для друзей');
   if (!db.dms) db.dms = {};
   const pairKey = getDmPairKey(userId, friendId);
   const msgs = db.dms[pairKey] || [];
@@ -1052,15 +1080,48 @@ function isUserRecentlyActive(userId, windowMs = 40000) {
   return ts > 0 && (Date.now() - ts) < windowMs;
 }
 
+function movieCompositeKey(movieOrId, typeHint) {
+  if (movieOrId && typeof movieOrId === 'object') {
+    const t = movieOrId.type === 'tv' || movieOrId.serial === 1 ? 'tv' : 'movie';
+    return `${t}:${String(movieOrId.id)}`;
+  }
+  const s = String(movieOrId || '');
+  if (s.includes(':')) return s;
+  return typeHint ? `${typeHint === 'tv' ? 'tv' : 'movie'}:${s}` : s;
+}
+
+function sanitizeMovieSummary(movie) {
+  if (!movie || typeof movie !== 'object' || !movie.id) return null;
+  const type = movie.type === 'tv' || movie.serial === 1 ? 'tv' : 'movie';
+  return {
+    id: movie.id,
+    tmdb_id: movie.tmdb_id || movie.id,
+    imdb_id: String(movie.imdb_id || '').slice(0, 32),
+    kinopoisk_id: String(movie.kinopoisk_id || '').slice(0, 32),
+    type,
+    serial: type === 'tv' ? 1 : 0,
+    title: String(movie.title || movie.name || 'Без названия').slice(0, 140),
+    original_title: String(movie.original_title || movie.original_name || '').slice(0, 140),
+    overview: String(movie.overview || '').slice(0, 1000),
+    year: String(movie.year || '').slice(0, 10),
+    vote_average: Number(movie.vote_average) || 0,
+    poster: String(movie.poster || '').slice(0, 400),
+    backdrop: String(movie.backdrop || '').slice(0, 400)
+  };
+}
+
 function toggleBookmark(userId, movie) {
+  const cleanMovie = sanitizeMovieSummary(movie);
+  if (!cleanMovie) throw new Error('Некорректный фильм');
   if (!db.bookmarks[userId]) db.bookmarks[userId] = [];
   const list = db.bookmarks[userId];
-  const idx = list.findIndex(m => String(m.id) === String(movie.id));
+  const targetKey = movieCompositeKey(cleanMovie);
+  const idx = list.findIndex(m => movieCompositeKey(m) === targetKey);
   let added = false;
   if (idx >= 0) {
     list.splice(idx, 1);
   } else {
-    list.unshift({ ...movie, bookmarkedAt: Date.now() });
+    list.unshift({ ...cleanMovie, bookmarkedAt: Date.now() });
     added = true;
   }
   saveDb();
@@ -1073,33 +1134,49 @@ function getBookmarks(userId) {
 
 function addWatchHistory(userId, entry) {
   if (!userId || !entry || !entry.movie) return;
+  const cleanMovie = sanitizeMovieSummary(entry.movie);
+  if (!cleanMovie) return;
   if (!db.history[userId]) db.history[userId] = [];
   const list = db.history[userId];
-  const movieId = String(entry.movie.id);
-  const idx = list.findIndex(x => String(x.movie.id) === movieId);
+  const compKey = movieCompositeKey(cleanMovie);
+  const legacyId = String(cleanMovie.id);
+  const idx = list.findIndex(x => x.movie && movieCompositeKey(x.movie) === compKey);
   const isNewEntry = idx === -1;
-  const record = { ...entry, updatedAt: Date.now() };
+  const record = {
+    movie: cleanMovie,
+    balancer: String(entry.balancer || '').slice(0, 60),
+    balancerKey: String(entry.balancerKey || '').slice(0, 60),
+    season: Number(entry.season) || 0,
+    episode: Number(entry.episode) || 0,
+    voiceName: String(entry.voiceName || '').slice(0, 80),
+    quality: String(entry.quality || '').slice(0, 24),
+    currentTime: typeof entry.currentTime === 'number' ? Math.max(0, entry.currentTime) : 0,
+    duration: typeof entry.duration === 'number' ? Math.max(0, entry.duration) : 0,
+    updatedAt: Date.now()
+  };
   if (idx >= 0) list.splice(idx, 1);
   list.unshift(record);
   if (list.length > 50) list.length = 50;
 
+  if (!db.progress[userId]) db.progress[userId] = {};
+  const prevProg = db.progress[userId][compKey] || db.progress[userId][legacyId] || {};
   if (isNewEntry) {
-    incrementUserStat(userId, entry.movie.type === 'tv' || entry.season ? 'episodesWatched' : 'moviesWatched', 1);
-  } else if (entry.episode && db.progress[userId]?.[movieId]?.episode !== entry.episode) {
+    incrementUserStat(userId, cleanMovie.type === 'tv' || record.season ? 'episodesWatched' : 'moviesWatched', 1);
+  } else if (record.episode && prevProg.episode !== record.episode) {
     incrementUserStat(userId, 'episodesWatched', 1);
   }
 
-  // Also save per-movie playback progress (balancer, season, episode, voice, timecode) on the server
-  if (!db.progress[userId]) db.progress[userId] = {};
-  db.progress[userId][movieId] = {
-    ...(db.progress[userId][movieId] || {}),
-    balancerKey: entry.balancerKey || db.progress[userId][movieId]?.balancerKey || '',
-    balancerName: entry.balancer || db.progress[userId][movieId]?.balancerName || '',
-    season: entry.season || db.progress[userId][movieId]?.season || 0,
-    episode: entry.episode || db.progress[userId][movieId]?.episode || 0,
-    voiceName: entry.voiceName || db.progress[userId][movieId]?.voiceName || '',
-    currentTime: typeof entry.currentTime === 'number' ? entry.currentTime : (db.progress[userId][movieId]?.currentTime || 0),
-    duration: typeof entry.duration === 'number' ? entry.duration : (db.progress[userId][movieId]?.duration || 0),
+  // Save per-movie playback progress under composite key (movie:id / tv:id)
+  db.progress[userId][compKey] = {
+    ...prevProg,
+    balancerKey: record.balancerKey || prevProg.balancerKey || '',
+    balancerName: record.balancer || prevProg.balancerName || '',
+    season: record.season || prevProg.season || 0,
+    episode: record.episode || prevProg.episode || 0,
+    voiceName: record.voiceName || prevProg.voiceName || '',
+    quality: record.quality || prevProg.quality || '',
+    currentTime: typeof entry.currentTime === 'number' ? Math.max(0, entry.currentTime) : (prevProg.currentTime || 0),
+    duration: typeof entry.duration === 'number' ? Math.max(0, entry.duration) : (prevProg.duration || 0),
     updatedAt: Date.now()
   };
 
@@ -1107,7 +1184,7 @@ function addWatchHistory(userId, entry) {
   return list;
 }
 
-function updatePlaybackProgress(userId, { movieId, balancerKey, balancerName, season, episode, voiceName, currentTime, duration, watchedDeltaSec }) {
+function updatePlaybackProgress(userId, { movieId, movieType, balancerKey, balancerName, season, episode, voiceName, quality, currentTime, duration, watchedDeltaSec }) {
   if (!userId || !movieId) return null;
   if (typeof watchedDeltaSec === 'number' && watchedDeltaSec > 0 && watchedDeltaSec <= 120) {
     const u = db.users.find(x => x.id === userId);
@@ -1117,19 +1194,20 @@ function updatePlaybackProgress(userId, { movieId, balancerKey, balancerName, se
     }
   }
   if (!db.progress[userId]) db.progress[userId] = {};
-  const key = String(movieId);
-  const prev = db.progress[userId][key] || {};
+  const key = movieCompositeKey(movieId, movieType);
+  const legacyKey = String(movieId).includes(':') ? String(movieId).split(':')[1] : String(movieId);
+  const prev = db.progress[userId][key] || db.progress[userId][legacyKey] || {};
   db.progress[userId][key] = {
-    balancerKey: balancerKey !== undefined ? balancerKey : prev.balancerKey,
-    balancerName: balancerName !== undefined ? balancerName : prev.balancerName,
-    season: season !== undefined ? season : prev.season,
-    episode: episode !== undefined ? episode : prev.episode,
-    voiceName: voiceName !== undefined ? voiceName : prev.voiceName,
-    currentTime: typeof currentTime === 'number' ? currentTime : (prev.currentTime || 0),
-    duration: typeof duration === 'number' ? duration : (prev.duration || 0),
+    balancerKey: balancerKey !== undefined ? String(balancerKey).slice(0, 60) : (prev.balancerKey || ''),
+    balancerName: balancerName !== undefined ? String(balancerName).slice(0, 60) : (prev.balancerName || ''),
+    season: season !== undefined ? (Number(season) || 0) : (prev.season || 0),
+    episode: episode !== undefined ? (Number(episode) || 0) : (prev.episode || 0),
+    voiceName: voiceName !== undefined ? String(voiceName).slice(0, 80) : (prev.voiceName || ''),
+    quality: quality !== undefined ? String(quality).slice(0, 24) : (prev.quality || ''),
+    currentTime: typeof currentTime === 'number' && !isNaN(currentTime) ? Math.max(0, currentTime) : (prev.currentTime || 0),
+    duration: typeof duration === 'number' && !isNaN(duration) ? Math.max(0, duration) : (prev.duration || 0),
     updatedAt: Date.now()
   };
-  // Do NOT hammer GitHub API every 5 seconds while watching a movie — sync lazily!
   saveDb('lazy');
   return db.progress[userId][key];
 }
@@ -1179,7 +1257,7 @@ function adminUpdateUser(userId, { username, displayName, bio, avatar, color, is
   if (displayName !== undefined) u.displayName = String(displayName).trim().slice(0, 30) || u.username;
   if (bio !== undefined) u.bio = String(bio).trim().slice(0, 160);
   if (avatar !== undefined) u.avatar = String(avatar).slice(0, 8);
-  if (color !== undefined) u.color = String(color).slice(0, 20);
+  if (color !== undefined) u.color = sanitizeHexColor(color, u.color || '#22c55e');
   if (isAdmin !== undefined) u.isAdmin = !!isAdmin;
   u.updatedAt = Date.now();
   saveDb(true);
@@ -1277,6 +1355,8 @@ function saveUserPushSubscription(userId, sub) {
   };
   if (existingIdx >= 0) {
     u.pushSubscriptions[existingIdx] = cleanSub;
+    u.updatedAt = Date.now();
+    saveDb(true);
     return true;
   }
   u.pushSubscriptions.push(cleanSub);
@@ -1323,6 +1403,7 @@ module.exports = {
   updateUserProfile,
   incrementUserStat,
   searchUsers,
+  areFriends,
   sendFriendRequest,
   respondFriendRequest,
   removeFriend,

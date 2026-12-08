@@ -6,6 +6,7 @@
  */
 
 const crypto = require('crypto');
+const { assertSafePublicUrl, safeFetchPublic } = require('./netsec');
 
 const DEFAULT_MIRROR = 'https://hdrezka.me';
 const FALLBACK_MIRRORS = [
@@ -13,6 +14,19 @@ const FALLBACK_MIRRORS = [
   'https://rezka.ag',
   'https://hdrezka.ag',
   'https://hdrezka.ac'
+];
+const REZKA_ALLOWED_HOSTS = [
+  'hdrezka.me',
+  'rezka.ag',
+  'hdrezka.ag',
+  'hdrezka.ac',
+  'hdrezka.co',
+  'hdrezka.cc',
+  'hdrezka.cm',
+  'hdrezka.website',
+  'rezka-ua.tv',
+  'rezka-ua.in',
+  'kinopub.me'
 ];
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -47,7 +61,7 @@ class CookieJar {
   }
 }
 
-// In-memory cookie jar and caches
+// In-memory cookie jar and bounded caches
 const jar = new CookieJar();
 const searchCache = new Map();
 const detailsCache = new Map();
@@ -55,9 +69,29 @@ const episodesCache = new Map();
 const idToUrlMap = new Map();
 const visitedPages = new Set();
 
+function setIdUrl(id, url) {
+  if (!id || !url) return;
+  const k = String(id);
+  if (idToUrlMap.has(k)) idToUrlMap.delete(k);
+  if (idToUrlMap.size >= 1000) {
+    idToUrlMap.delete(idToUrlMap.keys().next().value);
+  }
+  idToUrlMap.set(k, url);
+}
+
+function markVisitedPage(url) {
+  if (!url) return;
+  if (visitedPages.has(url)) return;
+  if (visitedPages.size >= 500) {
+    visitedPages.delete(visitedPages.values().next().value);
+  }
+  visitedPages.add(url);
+}
+
 function getCached(map, key, ttl = 5 * 60 * 1000) {
   const item = map.get(key);
   if (item && Date.now() - item.time < ttl) return item.data;
+  if (item) map.delete(key);
   return null;
 }
 
@@ -71,7 +105,7 @@ function setCached(map, key, data) {
 }
 
 /**
- * Solves Anubis Proof-of-Work challenge in Node.js
+ * Solves Anubis Proof-of-Work challenge asynchronously without blocking Node's event loop.
  */
 async function solveAnubis(domain, html) {
   const match = html.match(/<script id="anubis_challenge"[^>]*>([\s\S]*?)<\/script>/);
@@ -87,7 +121,7 @@ async function solveAnubis(domain, html) {
   const { challenge, rules } = challengeData;
   if (!challenge || !rules) return false;
   const { randomData, id } = challenge;
-  const difficulty = rules.difficulty || 2;
+  const difficulty = Math.min(6, Math.max(1, Number(rules.difficulty) || 2));
 
   const p = Math.floor(difficulty / 2);
   const u = difficulty % 2 !== 0;
@@ -95,20 +129,32 @@ async function solveAnubis(domain, html) {
   let nonce = 0;
   let hashStr = '';
   const t0 = Date.now();
-  while (true) {
-    const input = randomData + nonce;
-    const buf = crypto.createHash('sha256').update(input).digest();
-    let ok = true;
-    for (let s = 0; s < p; s++) {
-      if (buf[s] !== 0) { ok = false; break; }
+  const MAX_NONCE = 2000000;
+  const MAX_MS = 12000;
+  const BATCH_SIZE = 4000;
+
+  while (nonce < MAX_NONCE) {
+    const batchEnd = Math.min(MAX_NONCE, nonce + BATCH_SIZE);
+    let found = false;
+    for (; nonce < batchEnd; nonce++) {
+      const input = randomData + nonce;
+      const buf = crypto.createHash('sha256').update(input).digest();
+      let ok = true;
+      for (let s = 0; s < p; s++) {
+        if (buf[s] !== 0) { ok = false; break; }
+      }
+      if (ok && u && (buf[p] >> 4) !== 0) ok = false;
+      if (ok) {
+        hashStr = buf.toString('hex');
+        found = true;
+        break;
+      }
     }
-    if (ok && u && (buf[p] >> 4) !== 0) ok = false;
-    if (ok) {
-      hashStr = buf.toString('hex');
-      break;
-    }
-    nonce++;
+    if (found) break;
+    if (Date.now() - t0 > MAX_MS) return false;
+    await new Promise(resolve => setImmediate(resolve));
   }
+  if (!hashStr) return false;
   const elapsed = Date.now() - t0;
 
   const passUrl = `${domain}/.within.website/x/cmd/anubis/api/pass-challenge?id=${encodeURIComponent(id)}&response=${encodeURIComponent(hashStr)}&nonce=${encodeURIComponent(nonce)}&redir=%2F&elapsedTime=${elapsed}`;
@@ -119,7 +165,8 @@ async function solveAnubis(domain, html) {
       'Cookie': jar.toString(),
       'Referer': `${domain}/`
     },
-    redirect: 'manual'
+    redirect: 'manual',
+    signal: AbortSignal.timeout(10000)
   });
 
   const setCookies = passRes.headers.getSetCookie ? passRes.headers.getSetCookie() : [passRes.headers.get('set-cookie')];
@@ -128,10 +175,11 @@ async function solveAnubis(domain, html) {
 }
 
 /**
- * Standard fetch with automatic Anubis resolution and cookie retention
+ * Standard fetch with SSRF validation, timeout, automatic Anubis resolution and cookie retention
  */
 async function rezkaFetch(url, options = {}) {
-  const domain = new URL(url).origin;
+  const parsed = await assertSafePublicUrl(url, { allowHttp: true });
+  const domain = parsed.origin;
   const headers = {
     'User-Agent': UA,
     'Referer': `${domain}/`,
@@ -140,7 +188,8 @@ async function rezkaFetch(url, options = {}) {
   const cookieStr = jar.toString();
   if (cookieStr) headers['Cookie'] = cookieStr;
 
-  let res = await fetch(url, { ...options, headers });
+  const signal = options.signal || AbortSignal.timeout(10000);
+  let { response: res } = await safeFetchPublic(url, { ...options, headers, signal }, { allowHttp: true });
   jar.setFromHeader(res.headers.getSetCookie ? res.headers.getSetCookie() : [res.headers.get('set-cookie')]);
 
   // Check if we hit an Anubis challenge
@@ -155,7 +204,7 @@ async function rezkaFetch(url, options = {}) {
           ...headers,
           'Cookie': jar.toString()
         };
-        res = await fetch(url, { ...options, headers: newHeaders });
+        ({ response: res } = await safeFetchPublic(url, { ...options, headers: newHeaders, signal: AbortSignal.timeout(10000) }, { allowHttp: true }));
         jar.setFromHeader(res.headers.getSetCookie ? res.headers.getSetCookie() : [res.headers.get('set-cookie')]);
         return res;
       }
@@ -207,23 +256,74 @@ function decodeHDRezkaUrl(encoded) {
 }
 
 /**
+ * Extract the CDN directory prefix from a voidboost/rezka stream URL (e.g. "/1/5/6/9/7/9/7/")
+ * so we can detect HDRezka Premium stub videos whose directory differs from the actual movie streams.
+ */
+function extractStreamDirPrefix(urlStr) {
+  const m = String(urlStr || '').match(/\/(\d+(?:\/\d+){3,})\/[^/]+$/);
+  return m ? m[1] : '';
+}
+
+function isPremiumQualityLabel(rawLabel, cleanLabel) {
+  if (/pjs-prem-quality|prem-icon|premium/i.test(rawLabel || '')) return true;
+  if (/ultra|\b2k\b|\b4k\b|1440|2160|uhd|prem/i.test(cleanLabel || '')) return true;
+  return false;
+}
+
+/**
  * Parses decoded HDRezka stream string into { "1080p": "url", "720p": "url", ... }
+ * Strictly strips all HDRezka Premium qualities & promo stub URLs.
  */
 function parseStreamQualities(rawStreams) {
   const qualities = {};
   if (!rawStreams) return qualities;
   const decoded = decodeHDRezkaUrl(rawStreams);
   const parts = decoded.split(',');
+  const stubUrls = new Set();
+
   for (const part of parts) {
     const match = part.trim().match(/^\[([^\]]+)\](.*)$/);
     if (match) {
-      const q = match[1].replace(/<[^>]+>/g, '').trim();
-      const urls = match[2].trim().split(' or ');
-      qualities[q] = urls[urls.length - 1]; // Highest reliability mirror
+      const rawLabel = match[1];
+      const q = rawLabel.replace(/<[^>]+>/g, '').trim();
+      const urls = match[2].trim().split(' or ').map(s => s.trim()).filter(Boolean);
+      const chosenUrl = urls[urls.length - 1] || '';
+      if (!chosenUrl) continue;
+
+      // Skip any HDRezka Premium quality (marked with pjs-prem-quality / prem-icon.svg or 1080p Ultra / 2K / 4K)
+      if (isPremiumQualityLabel(rawLabel, q)) {
+        for (const u of urls) {
+          const tail = extractStreamDirPrefix(u);
+          if (tail) stubUrls.add(tail);
+          stubUrls.add(u.split('/').pop() || '');
+        }
+        continue;
+      }
+
+      qualities[q] = chosenUrl;
     } else if (part.trim().startsWith('http')) {
       qualities['auto'] = part.trim();
     }
   }
+
+  // Defense-in-depth: remove any remaining quality that points to the exact same stub directory/file as a detected premium stub
+  if (stubUrls.size > 0) {
+    for (const [qk, qu] of Object.entries(qualities)) {
+      const dir = extractStreamDirPrefix(qu);
+      const file = (qu.split('/').pop() || '').split(':')[0];
+      if ((dir && stubUrls.has(dir)) || (file && stubUrls.has(file))) {
+        delete qualities[qk];
+      }
+    }
+  }
+
+  // Also reject known HDRezka Premium stub filename if it ever appears without HTML tags
+  for (const [qk, qu] of Object.entries(qualities)) {
+    if (/\/1\/5\/3\/6\/4\/2\/4\/zrkms\.mp4/i.test(qu)) {
+      delete qualities[qk];
+    }
+  }
+
   return qualities;
 }
 
@@ -367,7 +467,7 @@ async function searchOnce(q, domain = DEFAULT_MIRROR) {
     for (const item of pageItems) {
       if (!seenIds.has(item.id)) {
         seenIds.add(item.id);
-        idToUrlMap.set(String(item.id), item.url);
+        setIdUrl(item.id, item.url);
         items.push(item);
       }
     }
@@ -384,7 +484,7 @@ async function searchOnce(q, domain = DEFAULT_MIRROR) {
     for (const item of ajaxItems) {
       if (!seenIds.has(item.id)) {
         seenIds.add(item.id);
-        idToUrlMap.set(String(item.id), item.url);
+        setIdUrl(item.id, item.url);
         items.push(item);
       }
     }
@@ -394,7 +494,12 @@ async function searchOnce(q, domain = DEFAULT_MIRROR) {
 }
 
 function cleanTitle(s) {
-  return String(s || '').toLowerCase().replace(/[^a-zа-я0-9\s]/gi, ' ').replace(/\s+/g, ' ').trim();
+  return String(s || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[^a-zа-я0-9\s]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function scoreMatch(item, movie) {
@@ -518,8 +623,11 @@ async function getDetails(idOrUrl, domain = DEFAULT_MIRROR) {
     if (idToUrlMap.has(String(idOrUrl))) {
       targetUrl = idToUrlMap.get(String(idOrUrl));
     } else {
-      targetUrl = `${domain}/films/fiction/${idOrUrl}.html`; // fallback format
+      targetUrl = `${domain}/films/fiction/${encodeURIComponent(String(idOrUrl))}.html`; // fallback format
     }
+  } else {
+    // Validate external URL against SSRF and restrict to HDRezka domains
+    await assertSafePublicUrl(targetUrl, { allowHttp: true, allowedHosts: REZKA_ALLOWED_HOSTS });
   }
 
   const cacheKey = `details:${targetUrl}`;
@@ -534,8 +642,8 @@ async function getDetails(idOrUrl, domain = DEFAULT_MIRROR) {
   const id = idMatch ? idMatch[1] : null;
   if (!id) throw new Error('Не удалось определить ID медиа на HDRezka');
 
-  idToUrlMap.set(String(id), targetUrl);
-  visitedPages.add(targetUrl);
+  setIdUrl(id, targetUrl);
+  markVisitedPage(targetUrl);
 
   // Title & Poster
   const titleMatch = html.match(/<h1[^>]*itemprop="name"[^>]*>([^<]+)<\/h1>/i) || html.match(/<title>([^<]+)<\/title>/i);
@@ -570,7 +678,8 @@ async function getDetails(idOrUrl, domain = DEFAULT_MIRROR) {
 
     const isActive = /\bclass=["'][^"']*\bactive\b[^"']*["']/i.test(attrStr) || /\bclass=["'][^"']*\bactive\b[^"']*["']/i.test(trm[0]);
     const isPremium = /\bb-prem_translator\b|\bprem_translator\b|data-premium=["']?1["']?/i.test(attrStr) ||
-                      /\bb-prem_translator\b|\bprem_translator\b/i.test(trm[0]);
+                      /\bb-prem_translator\b|\bprem_translator\b|prem-icon|pjs-prem/i.test(trm[0]) ||
+                      /prem-icon|pjs-prem/i.test(innerHtml);
 
     if (!translatorsMap.has(trId)) {
       translatorsMap.set(trId, {
@@ -603,9 +712,8 @@ async function getDetails(idOrUrl, domain = DEFAULT_MIRROR) {
   }
 
   // Filter out HDRezka premium stub translators (which play a 1-minute "Buy Premium" stub video instead of actual content)
-  const freeTranslators = translators.filter(t => !t.isPremium);
-  // Only fallback to premium if there are literally zero free translators
-  translators = freeTranslators.length > 0 ? freeTranslators : translators;
+  // Never fall back to premium translators: let the player auto-switch to the next free balancer instead.
+  translators = translators.filter(t => !t.isPremium);
 
   // Ensure at least one is active/default among the valid translators
   if (translators.length > 0 && !translators.some(t => t.isDefault)) {
@@ -702,11 +810,16 @@ async function getStream({ id, translatorId, season = null, episode = null, isMo
   }
   if (!tId) tId = '0';
 
+  // Validate user-supplied refererUrl against SSRF
+  if (ref && /^https?:\/\//i.test(ref)) {
+    await assertSafePublicUrl(ref, { allowHttp: true, allowedHosts: REZKA_ALLOWED_HOSTS });
+  }
+
   // Ensure page has been visited in current session so HDRezka sets proper session cookies
   if (ref && /^https?:\/\//i.test(ref) && !visitedPages.has(ref)) {
     try {
       await rezkaFetch(ref);
-      visitedPages.add(ref);
+      markVisitedPage(ref);
     } catch {}
   }
 
@@ -733,7 +846,7 @@ async function getStream({ id, translatorId, season = null, episode = null, isMo
     // If session expired, refresh target page and retry once
     try {
       await rezkaFetch(ref);
-      visitedPages.add(ref);
+      markVisitedPage(ref);
       res = await rezkaFetch(url, {
         method: 'POST',
         headers: {
@@ -755,8 +868,12 @@ async function getStream({ id, translatorId, season = null, episode = null, isMo
   const qualities = parseStreamQualities(rawUrl);
   const subtitles = parseSubtitles(json.subtitle || '');
 
-  // Strictly omit 1080p Ultra as requested by user (only 1080p or lower)
-  delete qualities['1080p Ultra'];
+  // Strictly omit any premium / ultra / 2K / 4K keys as defense-in-depth
+  for (const qk of Object.keys(qualities)) {
+    if (isPremiumQualityLabel('', qk)) {
+      delete qualities[qk];
+    }
+  }
 
   // Recommended URL: prefer 1080p -> 720p -> 480p -> 360p
   const order = ['1080p', '720p', '480p', '360p', 'auto'];
@@ -772,6 +889,10 @@ async function getStream({ id, translatorId, season = null, episode = null, isMo
   if (!primaryUrl) {
     primaryUrl = Object.values(qualities)[0] || '';
     primaryQuality = Object.keys(qualities)[0] || 'HD';
+  }
+
+  if (!primaryUrl) {
+    throw new Error('HDRezka вернула только Premium-заглушку для этой озвучки. Переключаем на другой источник.');
   }
 
   return {

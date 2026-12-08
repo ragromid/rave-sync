@@ -63,6 +63,12 @@ const polyfills = `/* Smart TV / Older WebView Polyfills (Chrome 49+ / WebOS / T
       return String(val).replace(/([^a-zA-Z0-9_-])/g, '\\\\$1');
     };
   }
+  if (typeof window.AbortController === 'undefined') {
+    window.AbortController = function () {
+      this.signal = { aborted: false, addEventListener: function () {}, removeEventListener: function () {} };
+      this.abort = function () { this.signal.aborted = true; };
+    };
+  }
 })();
 `;
 
@@ -77,7 +83,7 @@ const result = babel.transformSync(source, {
       modules: false
     }]
   ],
-  compact: false,
+  compact: true,
   comments: false
 });
 

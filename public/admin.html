@@ -2,48 +2,57 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <script>
-    if ((/^(\d{1,3}\.){3}\d{1,3}$/.test(window.location.hostname) && window.location.hostname !== '127.0.0.1' && window.location.hostname !== 'localhost') || (window.location.hostname === 'oulo.duckdns.org' && window.location.protocol === 'http:') || window.location.hostname === 'rave-sync.duckdns.org') {
-      window.location.replace('https://oulo.duckdns.org' + window.location.pathname + window.location.search + window.location.hash);
-    }
-  </script>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="robots" content="noindex, nofollow, noarchive" />
+  <meta name="theme-color" content="#090B0E" />
   <title>oulo — Админ-панель</title>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg-main: #000000;
-      --bg-elevated: #0a0a0a;
-      --bg-card: #121212;
-      --border: rgba(255, 255, 255, 0.09);
-      --accent: #00e676;
-      --accent-pink: #00e676;
-      --accent-cyan: #00e676;
-      --text-main: #ffffff;
-      --text-muted: #888888;
-      --success: #00e676;
-      --danger: #ffffff;
+      --bg-canvas: #090B0E;
+      --bg-surface: #111419;
+      --bg-elevated: #181D24;
+      --bg-subtle: #202630;
+      --border-hair: rgba(255, 255, 255, 0.08);
+      --border-med: rgba(255, 255, 255, 0.14);
+      --border-focus: #34D399;
+      --text-primary: #F3F5F8;
+      --text-secondary: #9CA6B5;
+      --text-muted: #7C8798;
+      --accent: #22C55E;
+      --accent-hover: #16A34A;
+      --accent-on: #052E16;
+      --danger: #EF4444;
+      --danger-bg: rgba(239, 68, 68, 0.14);
+      --warning: #F59E0B;
+      --info: #38BDF8;
+      --r-sm: 6px;
+      --r-md: 10px;
+      --r-lg: 14px;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      background: var(--bg-main);
-      color: var(--text-main);
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', Arial, sans-serif;
       min-height: 100vh;
       padding-bottom: 60px;
+      line-height: 1.45;
+    }
+    :focus-visible {
+      outline: 2px solid var(--border-focus);
+      outline-offset: 2px;
     }
     header {
-      background: rgba(18, 20, 31, 0.92);
-      backdrop-filter: blur(14px);
-      border-bottom: 1px solid var(--border);
-      padding: 14px 20px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-hair);
+      padding: 12px 20px;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 12px;
       position: sticky;
       top: 0;
-      z-index: 20;
+      z-index: 30;
     }
     .brand {
       display: flex;
@@ -51,15 +60,23 @@
       gap: 10px;
       font-weight: 800;
       font-size: 1.15rem;
+      color: var(--text-primary);
       text-decoration: none;
-      color: #fff;
     }
     .brand-badge {
       padding: 3px 9px;
-      border-radius: 99px;
-      background: linear-gradient(135deg, var(--accent), var(--accent-pink));
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--accent-on);
       font-size: 0.72rem;
-      font-weight: 700;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
     }
     .container {
       max-width: 1060px;
@@ -71,85 +88,102 @@
       align-items: center;
       justify-content: center;
       gap: 6px;
-      height: 36px;
+      height: 38px;
       padding: 0 14px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: var(--bg-card);
-      color: var(--text-main);
+      border-radius: var(--r-md);
+      border: 1px solid var(--border-med);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
       font-weight: 600;
-      font-size: 0.84rem;
+      font-size: 0.85rem;
       cursor: pointer;
       text-decoration: none;
-      transition: all 0.15s;
+      transition: background-color 0.15s, border-color 0.15s, transform 0.1s;
     }
-    .btn:hover { background: rgba(255, 255, 255, 0.12); }
+    @media (hover: hover) {
+      .btn:hover { background: var(--bg-subtle); }
+      .btn.primary:hover { background: var(--accent-hover); }
+      .btn.danger:hover { background: rgba(239, 68, 68, 0.24); }
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .btn.primary {
-      background: linear-gradient(135deg, var(--accent), #6241ea);
+      background: var(--accent);
       border-color: transparent;
-      color: #fff;
+      color: var(--accent-on);
+      font-weight: 700;
     }
     .btn.success {
-      background: rgba(46, 229, 157, 0.16);
-      border-color: rgba(46, 229, 157, 0.4);
-      color: var(--success);
+      background: rgba(34, 197, 94, 0.14);
+      border-color: rgba(34, 197, 94, 0.35);
+      color: #4ADE80;
     }
     .btn.danger {
-      background: rgba(255, 77, 106, 0.14);
-      border-color: rgba(255, 77, 106, 0.35);
-      color: var(--danger);
+      background: var(--danger-bg);
+      border-color: rgba(239, 68, 68, 0.38);
+      color: #FCA5A5;
     }
     .login-card {
       max-width: 400px;
-      margin: 70px auto;
-      background: var(--bg-elevated);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 26px;
+      margin: 72px auto;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-med);
+      border-radius: var(--r-lg);
+      padding: 24px;
       display: flex;
       flex-direction: column;
       gap: 14px;
     }
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .field-label {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
     input[type="text"], input[type="password"] {
       width: 100%;
       height: 40px;
-      padding: 0 13px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: var(--bg-card);
-      color: #fff;
+      padding: 0 12px;
+      border-radius: var(--r-md);
+      border: 1px solid var(--border-med);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
       font-size: 15px;
-      outline: none;
     }
-    input:focus { border-color: var(--accent); }
+    input::placeholder { color: var(--text-muted); }
     .stats-row {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
       gap: 12px;
-      margin-bottom: 22px;
+      margin-bottom: 20px;
     }
     .stat-box {
-      background: var(--bg-elevated);
-      border: 1px solid var(--border);
-      border-radius: 14px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hair);
+      border-radius: var(--r-lg);
       padding: 16px;
     }
     .stat-box .num {
-      font-size: 1.65rem;
+      font-size: 1.75rem;
       font-weight: 800;
-      color: #fff;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
     }
     .stat-box .lbl {
-      font-size: 0.8rem;
-      color: var(--text-muted);
-      margin-top: 3px;
+      font-size: 0.82rem;
+      color: var(--text-secondary);
+      margin-top: 4px;
     }
     .panel {
-      background: var(--bg-elevated);
-      border: 1px solid var(--border);
-      border-radius: 16px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hair);
+      border-radius: var(--r-lg);
       padding: 18px;
-      margin-bottom: 22px;
+      margin-bottom: 20px;
     }
     .panel-head {
       display: flex;
@@ -165,9 +199,9 @@
       gap: 10px;
     }
     .user-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: 12px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-hair);
+      border-radius: var(--r-md);
       padding: 14px;
       display: flex;
       align-items: center;
@@ -186,16 +220,17 @@
       height: 44px;
       border-radius: 50%;
       background: var(--accent);
+      color: var(--accent-on);
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 1.3rem;
+      font-size: 1.25rem;
       overflow: hidden;
       flex-shrink: 0;
     }
     .u-av img { width: 100%; height: 100%; object-fit: cover; }
-    .u-name { font-weight: 700; font-size: 0.96rem; display: flex; align-items: center; gap: 6px; }
-    .u-sub { font-size: 0.78rem; color: var(--text-muted); margin-top: 2px; }
+    .u-name { font-weight: 700; font-size: 0.96rem; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .u-sub { font-size: 0.8rem; color: var(--text-secondary); margin-top: 2px; font-variant-numeric: tabular-nums; }
     .u-actions {
       display: flex;
       align-items: center;
@@ -206,33 +241,32 @@
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: #555;
+      background: var(--text-muted);
       display: inline-block;
     }
-    .dot.online { background: var(--success); box-shadow: 0 0 6px var(--success); }
+    .dot.online { background: var(--accent); }
     .create-row {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
       gap: 10px;
-      align-items: center;
+      align-items: end;
     }
     .modal-backdrop {
       position: fixed;
-      inset: 0;
-      background: rgba(5, 6, 10, 0.8);
-      backdrop-filter: blur(8px);
+      top: 0; right: 0; bottom: 0; left: 0;
+      background: rgba(5, 6, 10, 0.84);
       display: flex;
       align-items: center;
       justify-content: center;
       padding: 16px;
-      z-index: 100;
+      z-index: 500;
     }
     .modal-box {
       width: 100%;
-      max-width: 400px;
-      background: var(--bg-elevated);
-      border: 1px solid var(--border);
-      border-radius: 16px;
+      max-width: 420px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-med);
+      border-radius: var(--r-lg);
       padding: 22px;
       display: flex;
       flex-direction: column;
@@ -243,13 +277,13 @@
       position: fixed;
       bottom: 20px;
       right: 20px;
-      background: #1d2136;
+      background: var(--bg-elevated);
       border: 1px solid var(--accent);
+      color: var(--text-primary);
       padding: 12px 16px;
-      border-radius: 12px;
+      border-radius: var(--r-md);
       font-size: 0.86rem;
-      z-index: 200;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+      z-index: 700;
     }
   </style>
 </head>
@@ -259,94 +293,107 @@
       <span>oulo</span>
       <span class="brand-badge">ADMIN</span>
     </div>
-    <div style="display:flex;gap:8px;">
+    <div class="header-actions">
       <a href="/" class="btn">← На сайт</a>
-      <button id="refreshBtn" class="btn">🔄 Обновить</button>
+      <button type="button" id="refreshBtn" class="btn">Обновить</button>
+      <button type="button" id="adminLogoutBtn" class="btn danger hidden">Выйти</button>
     </div>
   </header>
 
   <!-- Admin Login Gate -->
   <div id="loginGate" class="login-card hidden">
-    <h3>Вход в Админ-панель</h3>
-    <p style="font-size:0.84rem;color:var(--text-muted);">Введите мастер-ключ администратора для доступа.</p>
+    <h1>Вход в Админ-панель</h1>
+    <p style="font-size:0.86rem;color:var(--text-secondary);">Введите мастер-ключ администратора для доступа.</p>
     <form id="loginForm" style="display:flex;flex-direction:column;gap:12px;">
-      <input type="password" id="adminKeyInput" placeholder="Мастер-ключ администратора" required />
-      <div id="loginErr" style="color:var(--danger);font-size:0.82rem;" class="hidden"></div>
-      <button type="submit" class="btn primary" style="height:40px;">Войти в админку</button>
+      <div class="field-group">
+        <label class="field-label" for="adminKeyInput">Мастер-ключ</label>
+        <input type="password" id="adminKeyInput" placeholder="Мастер-ключ администратора" autocomplete="current-password" required />
+      </div>
+      <div id="loginErr" style="color:#FCA5A5;font-size:0.84rem;" class="hidden" role="alert"></div>
+      <button type="submit" id="loginSubmitBtn" class="btn primary" style="height:40px;">Войти в админку</button>
     </form>
   </div>
 
   <!-- Admin Dashboard Content -->
-  <div id="dashboard" class="container hidden">
+  <main id="dashboard" class="container hidden">
     <div class="stats-row">
       <div class="stat-box">
         <div class="num" id="stTotalUsers">0</div>
-        <div class="lbl">👥 Всего пользователей</div>
+        <div class="lbl">Всего пользователей</div>
       </div>
       <div class="stat-box">
         <div class="num" id="stOnlineUsers">0</div>
-        <div class="lbl">🟢 Сейчас онлайн</div>
+        <div class="lbl">Сейчас онлайн</div>
       </div>
       <div class="stat-box">
         <div class="num" id="stActiveRooms">0</div>
-        <div class="lbl">🍿 Активных комнат</div>
+        <div class="lbl">Активных комнат</div>
       </div>
     </div>
 
     <!-- Create User Panel -->
-    <div class="panel">
+    <section class="panel">
       <div class="panel-head">
-        <h3>➕ Создать нового пользователя</h3>
+        <h2>Создать нового пользователя</h2>
       </div>
       <form id="createUserForm" class="create-row">
-        <input type="text" id="newUsername" placeholder="Логин (напр. alex)" required />
-        <input type="text" id="newDisplayName" placeholder="Отображаемое имя" />
-        <input type="text" id="newPassword" placeholder="Пароль (мин. 4 симв.)" required />
-        <button type="submit" class="btn primary" style="height:40px;">Создать аккаунт</button>
+        <div class="field-group">
+          <label class="field-label" for="newUsername">Логин</label>
+          <input type="text" id="newUsername" placeholder="например, alex" autocomplete="off" required />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="newDisplayName">Отображаемое имя</label>
+          <input type="text" id="newDisplayName" placeholder="Имя в профиле" autocomplete="off" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="newPassword">Пароль</label>
+          <input type="password" id="newPassword" placeholder="Минимум 4 символа" autocomplete="new-password" required />
+        </div>
+        <button type="submit" id="createUserBtn" class="btn primary" style="height:40px;">Создать аккаунт</button>
       </form>
-    </div>
+    </section>
 
     <!-- Users Management List -->
-    <div class="panel">
+    <section class="panel">
       <div class="panel-head">
-        <h3>👥 Пользователи (<span id="uCount">0</span>)</h3>
-        <input type="text" id="userFilterInput" placeholder="Быстрый поиск по логину или имени..." style="max-width:300px;" />
+        <h2>Пользователи (<span id="uCount">0</span>)</h2>
+        <input type="text" id="userFilterInput" aria-label="Поиск пользователей" placeholder="Поиск по логину или имени (е/ё)..." style="max-width:300px;" />
       </div>
       <div id="usersList" class="users-list"></div>
-    </div>
+    </section>
 
     <!-- Active Rooms List -->
-    <div class="panel">
+    <section class="panel">
       <div class="panel-head">
-        <h3>🍿 Активные комнаты</h3>
-        <button type="button" id="closeAllRoomsBtn" class="btn danger" style="padding:4px 10px;font-size:0.75rem;">Закрыть все комнаты</button>
+        <h2>Активные комнаты</h2>
+        <button type="button" id="closeAllRoomsBtn" class="btn danger" style="height:34px;font-size:0.8rem;">Закрыть все комнаты</button>
       </div>
       <div id="roomsList" class="users-list"></div>
-    </div>
-  </div>
+    </section>
+  </main>
 
   <!-- Password Reset / Edit Modal -->
-  <div id="editModal" class="modal-backdrop hidden">
+  <div id="editModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
     <div class="modal-box">
-      <h3 id="editModalTitle">Управление пользователем</h3>
+      <h2 id="editModalTitle" style="font-size:1.1rem;">Управление пользователем</h2>
       <input type="hidden" id="editUserId" />
-      <div>
-        <label style="font-size:0.76rem;color:var(--text-muted);">Логин</label>
-        <input type="text" id="editUsername" />
+      <div class="field-group">
+        <label class="field-label" for="editUsername">Логин</label>
+        <input type="text" id="editUsername" autocomplete="off" />
       </div>
-      <div>
-        <label style="font-size:0.76rem;color:var(--text-muted);">Отображаемое имя</label>
-        <input type="text" id="editDisplayName" />
+      <div class="field-group">
+        <label class="field-label" for="editDisplayName">Отображаемое имя</label>
+        <input type="text" id="editDisplayName" autocomplete="off" />
       </div>
-      <div>
-        <label style="font-size:0.76rem;color:var(--text-muted);">О себе (био)</label>
-        <input type="text" id="editBio" />
+      <div class="field-group">
+        <label class="field-label" for="editBio">О себе (био)</label>
+        <input type="text" id="editBio" autocomplete="off" />
       </div>
-      <div>
-        <label style="font-size:0.76rem;color:var(--accent-cyan);font-weight:700;">Новый пароль (оставьте пустым, если не меняете)</label>
-        <input type="text" id="editNewPassword" placeholder="Введите новый пароль (мин. 4 симв.)" />
+      <div class="field-group">
+        <label class="field-label" for="editNewPassword" style="color:#4ADE80;">Новый пароль (оставьте пустым, если не меняете)</label>
+        <input type="password" id="editNewPassword" placeholder="Минимум 4 символа" autocomplete="new-password" />
       </div>
-      <label style="display:flex;align-items:center;gap:8px;font-size:0.85rem;cursor:pointer;">
+      <label style="display:flex;align-items:center;gap:8px;font-size:0.86rem;cursor:pointer;">
         <input type="checkbox" id="editIsAdmin" /> Права администратора
       </label>
       <div style="display:flex;gap:8px;margin-top:6px;">
@@ -358,11 +405,20 @@
 
   <script>
     (() => {
-      let adminKey = localStorage.getItem('ravelampa_admin_key') || '';
+      // Remove any legacy stored admin key from localStorage (auth uses HttpOnly cookie only)
+      try { localStorage.removeItem('ravelampa_admin_key'); } catch {}
+
       let allUsers = [];
 
       const $ = (id) => document.getElementById(id);
-      const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const esc = (s) => String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+      const normYo = (s) => String(s == null ? '' : s).toLowerCase().replace(/ё/g, 'е').trim();
+      const safeHex = (c) => /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(String(c || '').trim()) ? String(c).trim() : '#22c55e';
 
       function toast(msg) {
         const el = document.createElement('div');
@@ -374,7 +430,6 @@
 
       async function adminApi(path, options = {}) {
         const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-        if (adminKey) headers['x-admin-key'] = adminKey;
         const res = await fetch(path, { credentials: 'same-origin', ...options, headers });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -383,9 +438,17 @@
 
       async function loadOverview() {
         try {
+          const sess = await adminApi('/api/admin/session');
+          if (!sess.authenticated) {
+            $('dashboard').classList.add('hidden');
+            $('adminLogoutBtn').classList.add('hidden');
+            $('loginGate').classList.remove('hidden');
+            return;
+          }
           const data = await adminApi('/api/admin/overview');
           $('loginGate').classList.add('hidden');
           $('dashboard').classList.remove('hidden');
+          $('adminLogoutBtn').classList.remove('hidden');
 
           $('stTotalUsers').textContent = data.stats?.totalUsers || 0;
           $('stOnlineUsers').textContent = data.stats?.onlineUsers || 0;
@@ -394,21 +457,22 @@
           allUsers = data.users || [];
           renderUsers();
           renderRooms(data.rooms || []);
-        } catch (e) {
+        } catch {
           $('dashboard').classList.add('hidden');
+          $('adminLogoutBtn').classList.add('hidden');
           $('loginGate').classList.remove('hidden');
         }
       }
 
       function renderUsers() {
-        const q = $('userFilterInput').value.trim().toLowerCase();
-        const filtered = allUsers.filter(u => !q || u.username.toLowerCase().includes(q) || (u.displayName || '').toLowerCase().includes(q));
+        const q = normYo($('userFilterInput').value);
+        const filtered = allUsers.filter(u => !q || normYo(u.username).includes(q) || normYo(u.displayName).includes(q));
         $('uCount').textContent = filtered.length;
         const list = $('usersList');
         list.innerHTML = '';
 
         if (!filtered.length) {
-          list.innerHTML = '<div style="color:var(--text-muted);padding:16px 0;">Пользователи не найдены</div>';
+          list.innerHTML = '<div style="color:var(--text-secondary);padding:16px 0;">Пользователи не найдены</div>';
           return;
         }
 
@@ -417,34 +481,34 @@
           card.className = 'user-card';
           const avHtml = u.avatarUrl ? `<img src="${esc(u.avatarUrl)}" alt="" />` : esc(u.avatar || '🦊');
           const watchMins = Math.floor((u.stats?.watchSeconds || 0) / 60);
-          const roomTxt = u.currentRoom ? ` · 🍿 Комната #${u.currentRoom.code}` : '';
+          const roomTxt = u.currentRoom ? ` · Комната #${u.currentRoom.code}` : '';
           card.innerHTML = `
             <div class="u-left">
-              <div class="u-av" style="background:${esc(u.color || '#00e676')}">${avHtml}</div>
+              <div class="u-av" style="background:${safeHex(u.color)}">${avHtml}</div>
               <div>
                 <div class="u-name">
-                  <span class="dot ${u.online ? 'online' : ''}"></span>
+                  <span class="dot ${u.online ? 'online' : ''}" aria-hidden="true"></span>
                   <span>${esc(u.displayName)}</span>
-                  <span style="color:var(--text-muted);font-weight:500;">@${esc(u.username)}</span>
+                  <span style="color:var(--text-secondary);font-weight:500;">@${esc(u.username)}</span>
                   ${u.isAdmin ? '<span class="brand-badge">ADMIN</span>' : ''}
                 </div>
                 <div class="u-sub">
-                  ⏱️ ${watchMins} мин · 🎬 ${(u.stats?.moviesWatched || 0) + (u.stats?.episodesWatched || 0)} просм. · 💬 ${u.stats?.messagesSent || 0} сообщ.${esc(roomTxt)}
+                  ${watchMins} мин · ${(u.stats?.moviesWatched || 0) + (u.stats?.episodesWatched || 0)} просм. · ${u.stats?.messagesSent || 0} сообщ.${esc(roomTxt)}
                 </div>
               </div>
             </div>
             <div class="u-actions">
-              <button class="btn success" data-impersonate="${esc(u.id)}" title="Мгновенно войти в этот аккаунт без пароля">🚀 Войти под юзером</button>
-              <button class="btn primary" data-reset="${esc(u.id)}">🔑 Сменить пароль / Изм.</button>
-              <button class="btn danger" data-del="${esc(u.id)}">🗑️</button>
+              <button type="button" class="btn success" data-impersonate="${esc(u.id)}">Войти под юзером</button>
+              <button type="button" class="btn primary" data-reset="${esc(u.id)}">Изменить</button>
+              <button type="button" class="btn danger" data-del="${esc(u.id)}" aria-label="Удалить пользователя">Удалить</button>
             </div>
           `;
 
           card.querySelector('[data-impersonate]').onclick = async () => {
             try {
               await adminApi(`/api/admin/users/${encodeURIComponent(u.id)}/impersonate`, { method: 'POST' });
-              toast(`Вы вошли как ${u.displayName}! Перенаправляем...`);
-              setTimeout(() => { window.location.href = '/'; }, 500);
+              toast(`Вы вошли как ${u.displayName}. Перенаправляем...`);
+              setTimeout(() => { window.location.href = '/'; }, 400);
             } catch (err) {
               toast(err.message);
             }
@@ -471,7 +535,7 @@
         const list = $('roomsList');
         list.innerHTML = '';
         if (!rooms.length) {
-          list.innerHTML = '<div style="color:var(--text-muted);padding:8px 0;">Нет активных комнат</div>';
+          list.innerHTML = '<div style="color:var(--text-secondary);padding:8px 0;">Нет активных комнат</div>';
           return;
         }
         rooms.forEach(r => {
@@ -484,7 +548,7 @@
             </div>
             <div class="u-actions">
               <a href="/?room=${esc(r.code)}" class="btn">Войти</a>
-              <button class="btn danger" data-close-room="${esc(r.code)}">Закрыть комнату</button>
+              <button type="button" class="btn danger" data-close-room="${esc(r.code)}">Закрыть комнату</button>
             </div>
           `;
           row.querySelector('[data-close-room]').onclick = async () => {
@@ -493,7 +557,7 @@
             btn.textContent = 'Закрываем...';
             try {
               await adminApi(`/api/admin/rooms/${encodeURIComponent(r.code)}`, { method: 'DELETE' });
-              toast(`Комната #${r.code} успешно закрыта`);
+              toast(`Комната #${r.code} закрыта`);
               loadOverview();
             } catch (err) {
               toast(`Ошибка: ${err.message}`);
@@ -506,7 +570,7 @@
       }
 
       $('closeAllRoomsBtn').onclick = async () => {
-        if (!confirm('Вы точно хотите принудительно закрыть ВСЕ активные комнаты?')) return;
+        if (!confirm('Принудительно закрыть ВСЕ активные комнаты?')) return;
         try {
           await adminApi('/api/admin/rooms', { method: 'DELETE' });
           toast('Все комнаты закрыты');
@@ -525,12 +589,20 @@
         $('editNewPassword').value = '';
         $('editIsAdmin').checked = !!u.isAdmin;
         $('editModal').classList.remove('hidden');
-        $('editNewPassword').focus();
+        $('editDisplayName').focus();
       }
 
       $('closeEditBtn').onclick = () => $('editModal').classList.add('hidden');
+      $('editModal').addEventListener('click', (e) => {
+        if (e.target === $('editModal')) $('editModal').classList.add('hidden');
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') $('editModal').classList.add('hidden');
+      });
 
       $('saveEditBtn').onclick = async () => {
+        const btn = $('saveEditBtn');
+        btn.disabled = true;
         const id = $('editUserId').value;
         const username = $('editUsername').value.trim();
         const displayName = $('editDisplayName').value.trim();
@@ -550,33 +622,46 @@
             });
           }
           $('editModal').classList.add('hidden');
-          toast('Данные пользователя и пароль сохранены!');
+          toast('Данные пользователя сохранены');
           loadOverview();
         } catch (err) {
           toast(err.message);
+        } finally {
+          btn.disabled = false;
         }
       };
 
       $('loginForm').onsubmit = async (e) => {
         e.preventDefault();
         $('loginErr').classList.add('hidden');
+        const btn = $('loginSubmitBtn');
+        btn.disabled = true;
         const key = $('adminKeyInput').value.trim();
         try {
           await adminApi('/api/admin/login', {
             method: 'POST',
             body: JSON.stringify({ key })
           });
-          adminKey = key;
-          localStorage.setItem('ravelampa_admin_key', key);
+          $('adminKeyInput').value = '';
           loadOverview();
         } catch (err) {
           $('loginErr').textContent = err.message;
           $('loginErr').classList.remove('hidden');
+        } finally {
+          btn.disabled = false;
         }
+      };
+
+      $('adminLogoutBtn').onclick = async () => {
+        try { await adminApi('/api/admin/logout', { method: 'POST' }); } catch {}
+        toast('Вы вышли из админ-панели');
+        loadOverview();
       };
 
       $('createUserForm').onsubmit = async (e) => {
         e.preventDefault();
+        const btn = $('createUserBtn');
+        btn.disabled = true;
         const username = $('newUsername').value.trim();
         const displayName = $('newDisplayName').value.trim();
         const password = $('newPassword').value;
@@ -588,10 +673,12 @@
           $('newUsername').value = '';
           $('newDisplayName').value = '';
           $('newPassword').value = '';
-          toast(`Пользователь @${username} создан!`);
+          toast(`Пользователь @${username} создан`);
           loadOverview();
         } catch (err) {
           toast(err.message);
+        } finally {
+          btn.disabled = false;
         }
       };
 

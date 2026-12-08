@@ -2,12 +2,24 @@ const express = require('express');
 const http = require('http');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
+const { Readable, pipeline } = require('stream');
 const { Server } = require('socket.io');
 
 const db = require('./src/db');
 const z01 = require('./src/z01');
 const rezka = require('./src/rezka');
 const webPush = require('./src/push');
+const {
+  getOrCreateLocalSecret,
+  timingSafeStringEqual,
+  isSafeImageUrl,
+  assertSafePublicUrl,
+  safeFetchPublic,
+  signStreamProxy,
+  verifyStreamProxySignature,
+  createRateLimiter
+} = require('./src/netsec');
 
 async function sendPushToUser(userId, payload) {
   if (!userId || !payload) return;
@@ -34,9 +46,94 @@ async function sendPushToUser(userId, payload) {
 }
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: { origin: '*' }
+});
+
+// Built-in lightweight Brotli / Gzip response compression for text/JSON/JS/CSS (0 extra npm deps)
+const COMPRESSIBLE_RE = /^(?:text\/|application\/(?:javascript|json|manifest\+json|vnd\.apple\.mpegurl)|image\/svg\+xml)/i;
+app.use((req, res, next) => {
+  if (req.path === '/api/stream-proxy') return next();
+  const ae = String(req.headers['accept-encoding'] || '');
+  const useBr = /\bbr\b/i.test(ae);
+  const useGzip = !useBr && /\bgzip\b/i.test(ae);
+  if (!useBr && !useGzip) return next();
+
+  const origWrite = res.write.bind(res);
+  const origEnd = res.end.bind(res);
+  const origWriteHead = res.writeHead.bind(res);
+  let encoder = null;
+  let decided = false;
+
+  function initEncoder() {
+    if (decided) return;
+    decided = true;
+    const ct = String(res.getHeader('Content-Type') || '');
+    const ce = res.getHeader('Content-Encoding');
+    if (ce || !COMPRESSIBLE_RE.test(ct) || res.statusCode === 204 || res.statusCode === 304 || req.method === 'HEAD') {
+      return;
+    }
+    res.removeHeader('Content-Length');
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('Content-Encoding', useBr ? 'br' : 'gzip');
+    encoder = useBr
+      ? zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } })
+      : zlib.createGzip({ level: 6 });
+    encoder.on('data', chunk => origWrite(chunk));
+    encoder.on('drain', () => res.emit('drain'));
+    encoder.on('end', () => {
+      if (!res.writableEnded) origEnd();
+    });
+    encoder.on('error', () => {
+      if (!res.writableEnded) try { origEnd(); } catch {}
+    });
+    res.on('close', () => {
+      if (encoder && !encoder.destroyed) encoder.destroy();
+    });
+  }
+
+  res.writeHead = (statusCode, statusMessage, headers) => {
+    if (typeof statusMessage === 'object' && statusMessage !== null) {
+      headers = statusMessage;
+      statusMessage = undefined;
+    }
+    if (headers && typeof headers === 'object') {
+      for (const [k, v] of Object.entries(headers)) {
+        res.setHeader(k, v);
+      }
+    }
+    res.statusCode = statusCode;
+    initEncoder();
+    return statusMessage !== undefined ? origWriteHead(statusCode, statusMessage) : origWriteHead(statusCode);
+  };
+
+  res.write = (chunk, encoding, cb) => {
+    initEncoder();
+    if (encoder) {
+      if (typeof encoding === 'function') return encoder.write(chunk, encoding);
+      return encoder.write(chunk, encoding, cb);
+    }
+    return origWrite(chunk, encoding, cb);
+  };
+  res.end = (chunk, encoding, cb) => {
+    initEncoder();
+    if (encoder) {
+      if (typeof chunk === 'function') {
+        encoder.end(chunk);
+      } else if (typeof encoding === 'function') {
+        if (chunk !== undefined) encoder.write(chunk);
+        encoder.end(encoding);
+      } else {
+        if (chunk !== undefined) encoder.write(chunk, encoding);
+        encoder.end(cb);
+      }
+      return res;
+    }
+    return origEnd(chunk, encoding, cb);
+  };
+  next();
 });
 
 app.use(express.json({ limit: '5mb' }));
@@ -47,23 +144,35 @@ app.use((err, req, res, next) => {
   next(err);
 });
 
-// Canonical Domain Redirect (redirect raw IP to https://oulo.duckdns.org)
-const CANONICAL_DOMAIN = process.env.CANONICAL_DOMAIN || 'oulo.duckdns.org';
-app.use((req, res, next) => {
-  const rawHost = String(req.headers.host || '').trim().toLowerCase();
-  const hostname = rawHost.split(':')[0];
-  const isIp = /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname) || hostname === '130.61.47.155';
-  if (isIp && hostname !== '127.0.0.1' && hostname !== 'localhost') {
-    return res.redirect(301, `https://${CANONICAL_DOMAIN}${req.originalUrl}`);
+// Optional Canonical Origin Redirect (enabled ONLY when PUBLIC_ORIGIN env var is explicitly set)
+const PUBLIC_ORIGIN = (process.env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
+if (PUBLIC_ORIGIN) {
+  let pubHost = '';
+  try { pubHost = new URL(PUBLIC_ORIGIN).host.toLowerCase(); } catch {}
+  if (pubHost) {
+    app.use((req, res, next) => {
+      const rawHost = String(req.headers.host || '').trim().toLowerCase();
+      const hostname = rawHost.split(':')[0];
+      const isLocal = hostname === '127.0.0.1' || hostname === 'localhost';
+      if (!isLocal && rawHost && rawHost !== pubHost) {
+        return res.redirect(301, `${PUBLIC_ORIGIN}${req.originalUrl}`);
+      }
+      next();
+    });
   }
+}
+
+// Защита от индексации поисковиками и DMCA-ботами + базовые security-заголовки
+app.use((req, res, next) => {
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
 });
 
-// Защита от индексации поисковиками и DMCA-ботами
-app.use((req, res, next) => {
-  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-  next();
-});
+const authLimiter = createRateLimiter({ windowMs: 60000, max: 25, message: 'Слишком много попыток входа. Попробуйте через минуту.' });
+const adminLoginLimiter = createRateLimiter({ windowMs: 60000, max: 10, message: 'Слишком много попыток входа в админ-панель.' });
+const proxyLimiter = createRateLimiter({ windowMs: 60000, max: 400, message: 'Превышен лимит запросов к видеопрокси.' });
 
 // Dynamic OpenGraph social preview for shared room links (Telegram / Discord / VK)
 const fs = require('fs');
@@ -96,12 +205,13 @@ app.get('/', (req, res, next) => {
   const tpl = getIndexHtmlTemplate();
   if (!tpl) return next();
 
-  const mediaTitle = room.media?.title || room.name || 'Совместный просмотр';
-  const epTag = room.media?.season && room.media?.episode ? ` (S${room.media.season}E${room.media.episode})` : '';
-  const viewers = Math.max(1, room.participants?.size || 1);
-  const ogTitle = `🍿 ${mediaTitle}${epTag} — Комната #${room.code} в oulo`;
-  const ogDesc = `Сейчас смотрят: ${viewers} чел. Присоединяйтесь к синхронному просмотру в 1 клик!`;
-  const ogImage = room.media?.backdrop || room.media?.poster || '';
+  const isPriv = room.isPublic === false;
+  const mediaTitle = isPriv ? 'Приватная комната' : (room.media?.title || room.name || 'Совместный просмотр');
+  const epTag = !isPriv && room.media?.season && room.media?.episode ? ` (S${room.media.season}E${room.media.episode})` : '';
+  const viewers = Math.max(1, getUniqueParticipants(room).length || 1);
+  const ogTitle = isPriv ? `🔒 Приватная комната #${room.code} в oulo` : `🍿 ${mediaTitle}${epTag} — Комната #${room.code} в oulo`;
+  const ogDesc = isPriv ? 'Присоединяйтесь к совместному просмотру по приглашению.' : `Сейчас смотрят: ${viewers} чел. Присоединяйтесь к синхронному просмотру в 1 клик!`;
+  const ogImage = isPriv ? '' : (room.media?.backdrop || room.media?.poster || '');
 
   const ogTags = [
     `<meta property="og:type" content="website" />`,
@@ -123,9 +233,11 @@ app.get('/', (req, res, next) => {
 
 // ================= MEDIA STATION X (MSX) SMART TV PORTAL (LIKE LAMPA.MX) =================
 function buildMsxStartJson(req) {
-  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0].toLowerCase();
-  const isLocal = rawHost === 'localhost' || rawHost === '127.0.0.1';
-  const origin = isLocal ? `http://${req.headers.host}` : `https://${CANONICAL_DOMAIN}`;
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').trim();
+  const hostname = rawHost.split(':')[0].toLowerCase();
+  const isLocal = hostname === 'localhost' || hostname === '127.0.0.1';
+  const proto = req.secure || req.headers['x-forwarded-proto'] === 'https' ? 'https' : (isLocal ? 'http' : 'https');
+  const origin = PUBLIC_ORIGIN || (rawHost ? `${proto}://${rawHost}` : 'https://oulo.duckdns.org');
   return {
     name: 'oulo',
     version: '1.0.0',
@@ -153,23 +265,26 @@ app.get(['/msx/plugin.html', '/msx/index.html'], (req, res) => {
 });
 
 app.use(express.static(path.join(__dirname, 'public'), {
+  etag: true,
   setHeaders(res, filePath) {
-    // Always revalidate HTML/JS/CSS so phones & TVs never run a stale app version
-    if (/\.(html|js|css)$/i.test(filePath)) {
+    if (/\.(html)$/i.test(filePath)) {
       res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    } else if (/\.(js|css)$/i.test(filePath)) {
+      // Versioned via ?v=... in index.html; revalidate quickly on bare paths
+      res.setHeader('Cache-Control', 'public, max-age=3600, must-revalidate');
+    } else if (/\.(png|jpg|jpeg|webp|svg|ico|woff2)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
     }
   }
 }));
 
-// Active rooms in memory (also persisted to DB for Vercel Serverless compatibility)
+// Active rooms in memory (persisted to local DB for restart resilience)
 // roomCode -> roomObject
 const rooms = new Map();
 // userId -> Set of socketIds
 const userSockets = new Map();
-// socketId -> { userId, roomCode }
+// socketId -> { userId, roomCode, visible, isTv }
 const socketMeta = new Map();
-// HTTP presence map for serverless / polling clients: userId -> { lastSeen, roomCode }
-const httpPresence = new Map();
 
 function persistRoomsToDb(immediate = true) {
   const out = {};
@@ -209,8 +324,8 @@ function persistRoomsToDb(immediate = true) {
         imageUrl: (m.imageUrl && !m.imageUrl.startsWith('data:')) ? m.imageUrl : '',
         createdAt: m.createdAt,
         reactions: m.reactions || {}
-      })),
-      viewOnceStore: r.viewOnceStore || {}
+      }))
+      // Intentionally omit viewOnceStore from DB persistence (ephemeral in-memory only)
     };
   }
   db.saveRoomsSnapshot(out, immediate);
@@ -272,7 +387,7 @@ function hydrateRoomsFromDb() {
   }
 }
 
-// Middleware to ensure Cloud DB is loaded before DB-backed API requests (crucial on Vercel Serverless cold starts)
+// Middleware to ensure optional Cloud DB is hydrated before DB-backed API requests
 app.use(async (req, res, next) => {
   const p = req.path || '';
   const isStatelessMediaRoute = p.startsWith('/api/catalog') || p.startsWith('/api/z01') || p.startsWith('/api/rezka') || p.startsWith('/api/stream');
@@ -299,9 +414,18 @@ function getEffectiveTime(playback) {
   return (playback.currentTime || 0) + elapsed * (playback.rate || 1);
 }
 
+function getUniqueParticipants(room) {
+  if (!room || !room.participants) return [];
+  const uniqueMap = new Map();
+  for (const p of room.participants.values()) {
+    if (p && p.id) uniqueMap.set(p.id, p);
+  }
+  return Array.from(uniqueMap.values());
+}
+
 function serializeRoom(room, brief = false) {
   if (!room) return null;
-  const participants = Array.from(room.participants.values());
+  const participants = getUniqueParticipants(room);
   const effectiveTime = getEffectiveTime(room.playback);
   const base = {
     code: room.code,
@@ -409,17 +533,23 @@ function parseCookies(cookieHeader) {
   return out;
 }
 
-function setAuthCookie(res, token) {
+function isHttpsRequest(req) {
+  return !!(req && (req.secure || req.headers?.['x-forwarded-proto'] === 'https'));
+}
+
+function setAuthCookie(res, token, req) {
+  const secureFlag = isHttpsRequest(req) ? '; Secure' : '';
   res.setHeader(
     'Set-Cookie',
-    `ravelampa_token=${encodeURIComponent(token)}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly`
+    `ravelampa_token=${encodeURIComponent(token)}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly${secureFlag}`
   );
 }
 
-function clearAuthCookie(res) {
+function clearAuthCookie(res, req) {
+  const secureFlag = isHttpsRequest(req) ? '; Secure' : '';
   res.setHeader(
     'Set-Cookie',
-    'ravelampa_token=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly'
+    `ravelampa_token=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly${secureFlag}`
   );
 }
 
@@ -429,14 +559,14 @@ function authMiddleware(req, res, next) {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ')
     ? authHeader.slice(7)
-    : (cookies.ravelampa_token || req.query.token || '');
+    : (cookies.ravelampa_token || '');
   const payload = db.verifyToken(token);
   if (!payload || !payload.id) {
     return res.status(401).json({ error: 'Требуется авторизация' });
   }
   const user = db.getUserById(payload.id);
   if (!user || (user.username && user.username.startsWith('guest_'))) {
-    clearAuthCookie(res);
+    clearAuthCookie(res, req);
     return res.status(401).json({ error: 'Требуется авторизация' });
   }
   db.touchUserOnline(user.id);
@@ -447,10 +577,10 @@ function authMiddleware(req, res, next) {
 
 // ================= AUTH & PROFILE ROUTES =================
 
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', authLimiter, (req, res) => {
   try {
     const result = db.registerUser(req.body || {});
-    setAuthCookie(res, result.token);
+    setAuthCookie(res, result.token, req);
     res.json({
       ...result,
       bookmarks: db.getBookmarks(result.user.id),
@@ -462,10 +592,10 @@ app.post('/api/auth/register', (req, res) => {
   }
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', authLimiter, (req, res) => {
   try {
     const result = db.loginUser(req.body || {});
-    setAuthCookie(res, result.token);
+    setAuthCookie(res, result.token, req);
     res.json({
       ...result,
       bookmarks: db.getBookmarks(result.user.id),
@@ -483,24 +613,40 @@ app.post('/api/auth/guest', (req, res) => {
 });
 
 app.post('/api/auth/logout', (req, res) => {
-  clearAuthCookie(res);
+  clearAuthCookie(res, req);
   res.json({ ok: true });
 });
 
-app.get('/api/auth/me', authMiddleware, (req, res) => {
+app.get('/api/auth/me', (req, res) => {
+  const cookies = parseCookies(req.headers.cookie);
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ')
+    ? authHeader.slice(7)
+    : (cookies.ravelampa_token || '');
+  const payload = db.verifyToken(token);
+  if (!payload || !payload.id) {
+    return res.json({ authenticated: false, user: null });
+  }
+  const user = db.getUserById(payload.id);
+  if (!user || (user.username && user.username.startsWith('guest_'))) {
+    clearAuthCookie(res, req);
+    return res.json({ authenticated: false, user: null });
+  }
+  db.touchUserOnline(user.id);
   res.json({
-    user: req.user,
-    token: req.token,
-    bookmarks: db.getBookmarks(req.user.id),
-    history: db.getWatchHistory(req.user.id),
-    progress: db.getUserProgress(req.user.id)
+    authenticated: true,
+    user,
+    token,
+    bookmarks: db.getBookmarks(user.id),
+    history: db.getWatchHistory(user.id),
+    progress: db.getUserProgress(user.id)
   });
 });
 
 app.put('/api/auth/profile', authMiddleware, (req, res) => {
   try {
     const { user: updated, token } = db.updateUserProfile(req.user.id, req.body || {});
-    setAuthCookie(res, token);
+    setAuthCookie(res, token, req);
     // Also update user info in any active room
     for (const r of rooms.values()) {
       for (const [sid, p] of r.participants.entries()) {
@@ -513,7 +659,7 @@ app.put('/api/auth/profile', authMiddleware, (req, res) => {
             bio: updated.bio || '',
             color: updated.color
           });
-          io.to(r.code).emit('room:participants', Array.from(r.participants.values()));
+          io.to(r.code).emit('room:participants', getUniqueParticipants(r));
         }
       }
     }
@@ -580,10 +726,17 @@ app.get('/api/push/vapid-public-key', (req, res) => {
 });
 
 app.post('/api/push/subscribe', authMiddleware, async (req, res) => {
-  const { subscription } = req.body || {};
-  const ok = db.saveUserPushSubscription(req.user.id, subscription);
-  if (ok && process.env.VERCEL) await db.flushCloudDb();
-  res.json({ ok });
+  try {
+    const { subscription } = req.body || {};
+    if (!subscription || !subscription.endpoint) {
+      return res.status(400).json({ error: 'Некорректная push-подписка' });
+    }
+    await assertSafePublicUrl(subscription.endpoint, { allowHttp: false });
+    const ok = db.saveUserPushSubscription(req.user.id, subscription);
+    res.json({ ok });
+  } catch (e) {
+    res.status(400).json({ error: e.message || 'Недопустимый endpoint подписки' });
+  }
 });
 
 // ================= FRIENDS & INVITES ROUTES =================
@@ -622,15 +775,12 @@ app.post('/api/friends/request', authMiddleware, async (req, res) => {
         body: `${req.user.avatar} ${req.user.displayName} хочет добавить вас в друзья`
       });
     }
-    await Promise.all([
-      sendPushToUser(result.friend.id, {
-        title: 'Новая заявка в друзья 👋',
-        body: `${req.user.avatar} ${req.user.displayName} (@${req.user.username}) хочет добавить вас в друзья`,
-        tag: 'freq-' + (result.request?.id || Date.now()),
-        data: { view: 'friends' }
-      }),
-      process.env.VERCEL ? db.flushCloudDb() : Promise.resolve()
-    ]);
+    await sendPushToUser(result.friend.id, {
+      title: 'Новая заявка в друзья 👋',
+      body: `${req.user.avatar} ${req.user.displayName} (@${req.user.username}) хочет добавить вас в друзья`,
+      tag: 'freq-' + (result.request?.id || Date.now()),
+      data: { view: 'friends' }
+    });
     res.json(result);
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -659,15 +809,14 @@ app.post('/api/friends/respond', authMiddleware, async (req, res) => {
         body: `${req.user.avatar} ${req.user.displayName} принял(а) вашу заявку в друзья`
       });
     }
-    await Promise.all([
-      accept ? sendPushToUser(rel.fromId, {
+    if (accept) {
+      await sendPushToUser(rel.fromId, {
         title: 'Новый друг! 🎉',
         body: `${req.user.avatar} ${req.user.displayName} принял(а) вашу заявку в друзья`,
         tag: 'facc-' + Date.now(),
         data: { view: 'friends' }
-      }) : Promise.resolve(),
-      process.env.VERCEL ? db.flushCloudDb() : Promise.resolve()
-    ]);
+      });
+    }
     res.json({ ok: true });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -682,13 +831,15 @@ app.delete('/api/friends/:friendId', authMiddleware, async (req, res) => {
       io.to(sid).emit('friends:update');
     }
   }
-  if (process.env.VERCEL) await db.flushCloudDb();
   res.json({ ok: true });
 });
 
 app.get('/api/dms/:friendId', authMiddleware, (req, res) => {
   const friend = db.getUserById(req.params.friendId);
   if (!friend) return res.status(404).json({ error: 'Друг не найден' });
+  if (!db.areFriends(req.user.id, friend.id)) {
+    return res.status(403).json({ error: 'Переписка доступна только с друзьями' });
+  }
   const messages = db.getDirectMessages(req.user.id, friend.id);
   const friendSids = userSockets.get(friend.id);
   if (friendSids) {
@@ -729,28 +880,24 @@ app.post('/api/dms/:friendId', authMiddleware, async (req, res) => {
         body: preview
       });
     }
-    // Fire real-time Web Push (<200ms) + Cloud DB flush in parallel
-    await Promise.all([
-      sendPushToUser(req.params.friendId, {
-        type: 'dm_message',
-        title: msg.sender?.displayName || req.user.displayName,
-        body: preview,
-        tag: 'dm-msg-' + msg.id,
-        data: { friendId: req.user.id },
-        msg: {
-          ...msg,
-          imageUrl: '', // keep push payload under 4KB limit
-          sender: {
-            id: req.user.id,
-            username: req.user.username,
-            displayName: req.user.displayName,
-            avatar: req.user.avatar,
-            color: req.user.color
-          }
+    await sendPushToUser(req.params.friendId, {
+      type: 'dm_message',
+      title: msg.sender?.displayName || req.user.displayName,
+      body: preview,
+      tag: 'dm-msg-' + msg.id,
+      data: { friendId: req.user.id },
+      msg: {
+        ...msg,
+        imageUrl: '', // keep push payload under 4KB limit
+        sender: {
+          id: req.user.id,
+          username: req.user.username,
+          displayName: req.user.displayName,
+          avatar: req.user.avatar,
+          color: req.user.color
         }
-      }),
-      process.env.VERCEL ? db.flushCloudDb() : Promise.resolve()
-    ]);
+      }
+    });
     res.json({ message: msg });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -769,7 +916,6 @@ app.post('/api/dms/:friendId/react', authMiddleware, async (req, res) => {
         }
       }
     }
-    if (process.env.VERCEL) await db.flushCloudDb();
     res.json({ message: msg });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -788,7 +934,6 @@ app.post('/api/dms/:friendId/view-once', authMiddleware, async (req, res) => {
         }
       }
     }
-    if (process.env.VERCEL) await db.flushCloudDb();
     res.json(result);
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -806,7 +951,6 @@ app.put('/api/dms/:friendId/:messageId', authMiddleware, async (req, res) => {
         }
       }
     }
-    if (process.env.VERCEL) await db.flushCloudDb();
     res.json({ message: msg });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -824,7 +968,6 @@ app.delete('/api/dms/:friendId/:messageId', authMiddleware, async (req, res) => 
         }
       }
     }
-    if (process.env.VERCEL) await db.flushCloudDb();
     res.json(result);
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -863,19 +1006,28 @@ app.post('/api/user/progress', authMiddleware, (req, res) => {
 
 // ================= ADMIN PANEL & USER MANAGEMENT ROUTES =================
 
-const ADMIN_KEY = process.env.ADMIN_KEY || 'oulo#Admin9482!';
+const ADMIN_KEY = getOrCreateLocalSecret('ADMIN_KEY', '.admin_key', 18);
 
-function setAdminCookie(res, key) {
+function setAdminCookie(res, key, req) {
+  const secureFlag = isHttpsRequest(req) ? '; Secure' : '';
   res.setHeader(
     'Set-Cookie',
-    `ravelampa_admin_key=${encodeURIComponent(key)}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly`
+    `ravelampa_admin_key=${encodeURIComponent(key)}; Path=/; Max-Age=2592000; SameSite=Strict; HttpOnly${secureFlag}`
+  );
+}
+
+function clearAdminCookie(res, req) {
+  const secureFlag = isHttpsRequest(req) ? '; Secure' : '';
+  res.setHeader(
+    'Set-Cookie',
+    `ravelampa_admin_key=; Path=/; Max-Age=0; SameSite=Strict; HttpOnly${secureFlag}`
   );
 }
 
 function adminMiddleware(req, res, next) {
   const cookies = parseCookies(req.headers.cookie);
-  const providedKey = req.headers['x-admin-key'] || cookies.ravelampa_admin_key || req.query.key || '';
-  if (providedKey === ADMIN_KEY) {
+  const providedKey = String(req.headers['x-admin-key'] || cookies.ravelampa_admin_key || '');
+  if (providedKey && timingSafeStringEqual(providedKey, ADMIN_KEY)) {
     return next();
   }
   // Also allow logged-in users with isAdmin === true
@@ -891,19 +1043,37 @@ function adminMiddleware(req, res, next) {
 }
 
 app.get('/admin', (req, res) => {
-  if (req.query.key === ADMIN_KEY) {
-    setAdminCookie(res, ADMIN_KEY);
-  }
   res.sendFile(path.join(__dirname, 'public', 'admin.html'));
 });
 
-app.post('/api/admin/login', (req, res) => {
+app.post('/api/admin/login', adminLoginLimiter, (req, res) => {
   const { key } = req.body || {};
-  if (String(key || '').trim() !== ADMIN_KEY) {
+  if (!timingSafeStringEqual(String(key || '').trim(), ADMIN_KEY)) {
     return res.status(403).json({ error: 'Неверный мастер-ключ администратора' });
   }
-  setAdminCookie(res, ADMIN_KEY);
+  setAdminCookie(res, ADMIN_KEY, req);
   res.json({ ok: true });
+});
+
+app.post('/api/admin/logout', (req, res) => {
+  clearAdminCookie(res, req);
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/session', (req, res) => {
+  const cookies = parseCookies(req.headers.cookie);
+  const providedKey = String(req.headers['x-admin-key'] || cookies.ravelampa_admin_key || '');
+  if (providedKey && timingSafeStringEqual(providedKey, ADMIN_KEY)) {
+    return res.json({ authenticated: true });
+  }
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : (cookies.ravelampa_token || '');
+  const payload = db.verifyToken(token);
+  if (payload && payload.id) {
+    const u = db.adminListUsers().find(x => x.id === payload.id);
+    if (u && u.isAdmin) return res.json({ authenticated: true });
+  }
+  return res.json({ authenticated: false });
 });
 
 app.get('/api/admin/overview', adminMiddleware, (req, res) => {
@@ -956,7 +1126,7 @@ app.put('/api/admin/users/:id', adminMiddleware, (req, res) => {
 app.post('/api/admin/users/:id/impersonate', adminMiddleware, (req, res) => {
   try {
     const { user, token } = db.adminImpersonateUser(req.params.id);
-    setAuthCookie(res, token);
+    setAuthCookie(res, token, req);
     res.json({ ok: true, user, token });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -1116,9 +1286,12 @@ function buildProxyStreamUrl(rawUrl, headers) {
   if (!rawUrl) return '';
   const q = new URLSearchParams();
   q.set('url', rawUrl);
+  let headersJson = '';
   if (headers && Object.keys(headers).length > 0) {
-    q.set('headers', JSON.stringify(headers));
+    headersJson = JSON.stringify(headers);
+    q.set('headers', headersJson);
   }
+  q.set('sig', signStreamProxy(rawUrl, headersJson));
   return `/api/stream-proxy?${q.toString()}`;
 }
 
@@ -1281,43 +1454,50 @@ app.post('/api/rezka/stream', async (req, res) => {
   }
 });
 
-// Smart HLS (.m3u8) & MP4 Range Stream Proxy for balancers that need custom Origin/Referer/CORS
-app.get('/api/stream-proxy', async (req, res) => {
+// Smart HLS (.m3u8) & MP4 Range Stream Proxy with HMAC signature, SSRF validation & backpressure
+const PROXY_ALLOWED_REQ_HEADERS = new Set(['user-agent', 'referer', 'origin', 'accept', 'accept-language']);
+app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
   try {
-    const targetUrl = req.query.url;
+    const targetUrl = String(req.query.url || '');
+    const rawHeadersParam = typeof req.query.headers === 'string' ? req.query.headers : '';
+    const sig = String(req.query.sig || '');
+
     if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
       return res.status(400).send('Invalid stream URL');
     }
+    if (!verifyStreamProxySignature(targetUrl, rawHeadersParam, sig)) {
+      return res.status(403).send('Invalid or missing stream proxy signature');
+    }
 
     let customHeaders = {};
-    if (req.query.headers) {
+    if (rawHeadersParam) {
       try {
-        customHeaders = JSON.parse(req.query.headers);
+        customHeaders = JSON.parse(rawHeadersParam);
       } catch {}
     }
 
     const fetchHeaders = {
-      'User-Agent': customHeaders['User-Agent'] || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       'Accept': '*/*'
     };
 
-    for (const [k, v] of Object.entries(customHeaders)) {
-      if (v && typeof v === 'string') fetchHeaders[k] = v;
+    for (const [k, v] of Object.entries(customHeaders || {})) {
+      if (v && typeof v === 'string' && PROXY_ALLOWED_REQ_HEADERS.has(k.toLowerCase())) {
+        fetchHeaders[k] = v;
+      }
     }
 
     if (req.headers.range) {
       fetchHeaders['Range'] = req.headers.range;
     }
 
-    const upstream = await fetch(targetUrl, {
+    const { response: upstream, finalUrl: finalTargetUrl } = await safeFetchPublic(targetUrl, {
       headers: fetchHeaders,
-      redirect: 'follow',
       signal: AbortSignal.timeout(25000)
-    });
+    }, { allowHttp: true, maxRedirects: 5 });
 
     res.setHeader('Access-Control-Allow-Origin', '*');
     const contentType = upstream.headers.get('content-type') || '';
-    const finalTargetUrl = upstream.url || targetUrl;
 
     // Check if this is an HLS M3U8 playlist
     const isM3u8 =
@@ -1325,15 +1505,19 @@ app.get('/api/stream-proxy', async (req, res) => {
       /\.m3u8(\?|$)/i.test(finalTargetUrl);
 
     if (isM3u8) {
-      const text = await upstream.text();
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      const text = buf.toString('utf8');
       if (text.trim().startsWith('#EXTM3U')) {
         const baseUrl = new URL(finalTargetUrl);
-        const headersParam = req.query.headers ? `&headers=${encodeURIComponent(req.query.headers)}` : '';
 
         const resolveAndWrap = (uri) => {
           try {
             const abs = new URL(uri.trim(), baseUrl).toString();
-            return `/api/stream-proxy?url=${encodeURIComponent(abs)}${headersParam}`;
+            const q = new URLSearchParams();
+            q.set('url', abs);
+            if (rawHeadersParam) q.set('headers', rawHeadersParam);
+            q.set('sig', signStreamProxy(abs, rawHeadersParam));
+            return `/api/stream-proxy?${q.toString()}`;
           } catch {
             return uri;
           }
@@ -1345,7 +1529,6 @@ app.get('/api/stream-proxy', async (req, res) => {
             const trimmed = line.trim();
             if (!trimmed) return line;
             if (trimmed.startsWith('#')) {
-              // Rewrite URI="..." inside #EXT-X-KEY, #EXT-X-MAP, #EXT-X-MEDIA
               return line.replace(/URI="([^"]+)"/g, (_, u) => `URI="${resolveAndWrap(u)}"`);
             }
             return resolveAndWrap(trimmed);
@@ -1355,9 +1538,15 @@ app.get('/api/stream-proxy', async (req, res) => {
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
         return res.status(200).send(rewritten);
       }
+
+      // Not an #EXTM3U playlist: send the already-buffered bytes instead of re-reading consumed upstream.body!
+      res.status(upstream.status);
+      if (contentType) res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(buf.length));
+      return res.end(buf);
     }
 
-    // Binary stream (MP4, TS segment, AAC, WebVTT, etc.)
+    // Binary stream (MP4, TS segment, AAC, WebVTT, etc.) with proper backpressure via stream.pipeline
     res.status(upstream.status);
     const forwardHeaders = ['content-type', 'content-length', 'content-range', 'accept-ranges'];
     for (const h of forwardHeaders) {
@@ -1369,35 +1558,33 @@ app.get('/api/stream-proxy', async (req, res) => {
     }
 
     if (!upstream.body) return res.end();
-    const reader = upstream.body.getReader();
-    const pump = async () => {
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!res.writableEnded) {
-            res.write(Buffer.from(value));
-          } else {
-            break;
-          }
-        }
-        if (!res.writableEnded) res.end();
-      } catch {
-        if (!res.writableEnded) res.end();
-      }
-    };
+    const nodeStream = Readable.fromWeb(upstream.body);
     req.on('close', () => {
-      try { reader.cancel(); } catch {}
+      nodeStream.destroy();
     });
-    pump();
+    pipeline(nodeStream, res, () => {
+      if (!res.writableEnded) {
+        try { res.end(); } catch {}
+      }
+    });
   } catch (e) {
     if (!res.headersSent) {
-      res.status(502).send('Stream proxy error: ' + e.message);
+      const status = /запрещ|подпис|некоррект/i.test(e.message || '') ? 403 : 502;
+      res.status(status).send('Stream proxy error: ' + e.message);
     }
   }
 });
 
 // ================= ROOMS REST API & SERVERLESS SYNC =================
+
+function isRoomParticipant(room, userId) {
+  if (!room || !userId) return false;
+  if (room.hostId === userId || room.creatorId === userId) return true;
+  for (const p of room.participants.values()) {
+    if (p && p.id === userId) return true;
+  }
+  return false;
+}
 
 function createRoomChatMessage(room, user, payload = {}) {
   const raw = typeof payload === 'string' ? { text: payload } : (payload || {});
@@ -1408,8 +1595,8 @@ function createRoomChatMessage(room, user, payload = {}) {
   if (!text && !imageUrl) {
     throw new Error('Сообщение не может быть пустым');
   }
-  if (imageUrl && imageUrl.length > 2500000) {
-    throw new Error('Фото слишком большое');
+  if (imageUrl && !isSafeImageUrl(imageUrl, 2500000)) {
+    throw new Error('Недопустимый формат или размер фото');
   }
 
   let replyTo = null;
@@ -1505,17 +1692,25 @@ app.get('/api/rooms', (req, res) => {
   res.json({ rooms: list });
 });
 
-app.get('/api/rooms/:code', (req, res) => {
+app.get('/api/rooms/:code', authMiddleware, (req, res) => {
   hydrateRoomsFromDb();
   const code = String(req.params.code || '').trim().toUpperCase();
   const room = rooms.get(code);
   if (!room) return res.status(404).json({ error: 'Комната не найдена' });
-  res.json({ room: serializeRoom(room, false) });
+  const member = isRoomParticipant(room, req.user.id);
+  if (!room.isPublic && !member) {
+    return res.status(403).json({ error: 'Доступ к приватной комнате только для участников' });
+  }
+  res.json({ room: serializeRoom(room, !member) });
 });
 
 app.post('/api/rooms', authMiddleware, (req, res) => {
   hydrateRoomsFromDb();
-  const { name, isPublic = true, hostOnlyControl = false, media = null } = req.body || {};
+  const { name, isPublic = true, hostOnlyControl = false, media = null, playback = null } = req.body || {};
+  const initTime = playback && typeof playback.currentTime === 'number' && !isNaN(playback.currentTime)
+    ? Math.max(0, playback.currentTime)
+    : 0;
+  const initPlaying = playback && typeof playback.playing === 'boolean' ? playback.playing : false;
   const code = generateRoomCode();
   const room = {
     code,
@@ -1528,8 +1723,8 @@ app.post('/api/rooms', authMiddleware, (req, res) => {
     participants: new Map(), // socketId -> userObj
     media: media || null,
     playback: {
-      playing: false,
-      currentTime: 0,
+      playing: initPlaying,
+      currentTime: initTime,
       rate: 1,
       updatedAt: Date.now()
     },
@@ -1537,7 +1732,6 @@ app.post('/api/rooms', authMiddleware, (req, res) => {
     messages: [],
     viewOnceStore: {}
   };
-  // Pre-populate creator as participant so room stays alive on serverless Vercel
   room.participants.set('http_' + req.user.id, {
     socketId: 'http_' + req.user.id,
     id: req.user.id,
@@ -1552,16 +1746,22 @@ app.post('/api/rooms', authMiddleware, (req, res) => {
   });
   rooms.set(code, room);
   persistRoomsToDb();
+  broadcastPublicRooms();
   db.incrementUserStat(req.user.id, 'roomsCreated', 1);
   res.json({ room: serializeRoom(room, false) });
 });
 
-// HTTP Room Join / Poll / Sync (enables full Watch Party on Vercel Serverless)
+// HTTP Room Join / Poll / Sync
 app.post('/api/rooms/:code/join', authMiddleware, (req, res) => {
   hydrateRoomsFromDb();
   const code = String(req.params.code || '').trim().toUpperCase();
   const room = rooms.get(code);
   if (!room) return res.status(404).json({ error: 'Комната не найдена или уже закрыта' });
+
+  if (room._cleanupTimer) {
+    clearTimeout(room._cleanupTimer);
+    room._cleanupTimer = null;
+  }
 
   const existingEntry = Array.from(room.participants.entries()).find(([, p]) => p.id === req.user.id);
   const key = existingEntry ? existingEntry[0] : ('http_' + req.user.id);
@@ -1578,7 +1778,8 @@ app.post('/api/rooms/:code/join', authMiddleware, (req, res) => {
     muted: existingEntry ? existingEntry[1].muted : false
   });
   persistRoomsToDb();
-  io.to(code).emit('room:participants', Array.from(room.participants.values()));
+  io.to(code).emit('room:participants', getUniqueParticipants(room));
+  broadcastPublicRooms();
   res.json({ room: serializeRoom(room, false) });
 });
 
@@ -1592,15 +1793,24 @@ app.post('/api/rooms/:code/leave', authMiddleware, (req, res) => {
         room.participants.delete(k);
       }
     }
-    const isCreatorOrHost = room.creatorId === req.user.id || room.hostId === req.user.id;
-    if (room.participants.size === 0 || isCreatorOrHost) {
+    if (room.participants.size === 0) {
       if (room._cleanupTimer) clearTimeout(room._cleanupTimer);
       if (room._hostTransferTimer) clearTimeout(room._hostTransferTimer);
       rooms.delete(code);
+      db.deleteSavedRoom(code);
       persistRoomsToDb();
       broadcastPublicRooms();
-      io.to(code).emit('room:closed', { message: 'Комната закрыта' });
       return res.json({ ok: true, deleted: true });
+    }
+    // Transfer host to next active viewer instead of kicking everyone out
+    if (room.hostId === req.user.id) {
+      const remaining = Array.from(room.participants.values());
+      if (remaining.length > 0) {
+        room.hostId = remaining[0].id;
+        io.to(code).emit('room:state', serializeRoom(room, false));
+      }
+    } else {
+      io.to(code).emit('room:participants', getUniqueParticipants(room));
     }
     persistRoomsToDb();
     broadcastPublicRooms();
@@ -1613,25 +1823,11 @@ app.post('/api/rooms/:code/sync', authMiddleware, (req, res) => {
   const code = String(req.params.code || '').trim().toUpperCase();
   const room = rooms.get(code);
   if (!room) return res.status(404).json({ error: 'Комната не найдена' });
-
-  const { action, currentTime, playing, rate, media, settings, clientId, volume, muted, remoteCmd } = req.body || {};
-
-  // Ensure user is listed in participants
-  const hasUser = Array.from(room.participants.values()).some(p => p.id === req.user.id);
-  if (!hasUser) {
-    room.participants.set('http_' + req.user.id, {
-      socketId: 'http_' + req.user.id,
-      id: req.user.id,
-      username: req.user.username,
-      displayName: req.user.displayName,
-      avatar: req.user.avatar,
-      avatarUrl: req.user.avatarUrl || '',
-      bio: req.user.bio || '',
-      color: req.user.color,
-      inVoice: false,
-      muted: false
-    });
+  if (!isRoomParticipant(room, req.user.id)) {
+    return res.status(403).json({ error: 'Сначала войдите в комнату' });
   }
+
+  const { action, currentTime, playing, rate, media, initialTime, settings, clientId, remoteCmd } = req.body || {};
 
   const canControl = !room.hostOnlyControl || room.hostId === req.user.id;
   let stateChangedImmediate = false;
@@ -1639,10 +1835,11 @@ app.post('/api/rooms/:code/sync', authMiddleware, (req, res) => {
 
   if (canControl) {
     if (media) {
+      const startSec = typeof initialTime === 'number' && !isNaN(initialTime) ? Math.max(0, initialTime) : 0;
       room.media = media;
       room.playback = {
-        playing: true,
-        currentTime: 0,
+        playing: typeof playing === 'boolean' ? playing : true,
+        currentTime: startSec,
         rate: 1,
         updatedAt: Date.now(),
         lastAction: 'media_changed',
@@ -1659,7 +1856,6 @@ app.post('/api/rooms/:code/sync', authMiddleware, (req, res) => {
     } else if (action === 'play' || action === 'pause' || action === 'seek' || action === 'rate' || action === 'remote' || action === 'heartbeat') {
       const effectiveNow = getEffectiveTime(room.playback);
       const isRecentExplicitCmd = room.playback && room.playback.lastActionAt && (Date.now() - room.playback.lastActionAt < 4000);
-      // Do not let a passive heartbeat from another tab overwrite an explicit command issued within the last 4 seconds
       if (action === 'heartbeat' && isRecentExplicitCmd && clientId && room.playback.actorClientId && room.playback.actorClientId !== clientId) {
         // Ignore stale heartbeat so remote command wins
       } else {
@@ -1670,8 +1866,6 @@ app.post('/api/rooms/:code/sync', authMiddleware, (req, res) => {
           rate: typeof rate === 'number' ? rate : (room.playback.rate || 1),
           updatedAt: Date.now()
         };
-        if (typeof volume === 'number') nextPlayback.volume = Math.max(0, Math.min(1, volume));
-        if (typeof muted === 'boolean') nextPlayback.muted = muted;
         if (action !== 'heartbeat') {
           nextPlayback.lastAction = remoteCmd || action;
           nextPlayback.lastActionId = 'act_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
@@ -1717,6 +1911,7 @@ app.post('/api/rooms/:code/chat', authMiddleware, async (req, res) => {
     const code = String(req.params.code || '').trim().toUpperCase();
     const room = rooms.get(code);
     if (!room) return res.status(404).json({ error: 'Комната не найдена' });
+    if (!isRoomParticipant(room, req.user.id)) return res.status(403).json({ error: 'Сначала войдите в комнату' });
     const msg = createRoomChatMessage(room, req.user, req.body || {});
     io.to(code).emit('chat:message', msg);
 
@@ -1725,17 +1920,16 @@ app.post('/api/rooms/:code/chat', authMiddleware, async (req, res) => {
     for (const p of room.participants.values()) {
       if (p && p.id && p.id !== req.user.id) otherUserIds.add(p.id);
     }
-    await Promise.all([
-      ...Array.from(otherUserIds).map(uid => sendPushToUser(uid, {
+    await Promise.all(
+      Array.from(otherUserIds).map(uid => sendPushToUser(uid, {
         type: 'room_chat',
         title: `${req.user.displayName} (в комнате)`,
         body: preview,
         tag: 'roomchat-' + msg.id,
         data: { roomCode: code, openChat: true },
         msg: { ...msg, imageUrl: '' }
-      })),
-      process.env.VERCEL ? db.flushCloudDb() : Promise.resolve()
-    ]);
+      }))
+    );
     res.json({ message: msg });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -1748,9 +1942,9 @@ app.post('/api/rooms/:code/chat/react', authMiddleware, async (req, res) => {
     const code = String(req.params.code || '').trim().toUpperCase();
     const room = rooms.get(code);
     if (!room) return res.status(404).json({ error: 'Комната не найдена' });
+    if (!isRoomParticipant(room, req.user.id)) return res.status(403).json({ error: 'Сначала войдите в комнату' });
     const msg = toggleRoomChatReaction(room, req.user.id, req.body?.messageId, req.body?.emoji);
     io.to(code).emit('chat:updated', msg);
-    if (process.env.VERCEL) await db.flushCloudDb();
     res.json({ message: msg });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -1763,9 +1957,9 @@ app.post('/api/rooms/:code/chat/view-once', authMiddleware, async (req, res) => 
     const code = String(req.params.code || '').trim().toUpperCase();
     const room = rooms.get(code);
     if (!room) return res.status(404).json({ error: 'Комната не найдена' });
+    if (!isRoomParticipant(room, req.user.id)) return res.status(403).json({ error: 'Сначала войдите в комнату' });
     const result = consumeRoomChatViewOnce(room, req.user.id, req.body?.messageId);
     io.to(code).emit('chat:updated', result.message);
-    if (process.env.VERCEL) await db.flushCloudDb();
     res.json(result);
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -1778,6 +1972,7 @@ app.put('/api/rooms/:code/chat/:messageId', authMiddleware, async (req, res) => 
     const code = String(req.params.code || '').trim().toUpperCase();
     const room = rooms.get(code);
     if (!room) return res.status(404).json({ error: 'Комната не найдена' });
+    if (!isRoomParticipant(room, req.user.id)) return res.status(403).json({ error: 'Сначала войдите в комнату' });
     const msg = (room.messages || []).find(m => m.id === req.params.messageId && !m.system);
     if (!msg) return res.status(404).json({ error: 'Сообщение не найдено' });
     if (msg.user?.id !== req.user.id) return res.status(403).json({ error: 'Можно редактировать только свои сообщения' });
@@ -1787,7 +1982,6 @@ app.put('/api/rooms/:code/chat/:messageId', authMiddleware, async (req, res) => 
     msg.editedAt = Date.now();
     persistRoomsToDb();
     io.to(code).emit('chat:updated', msg);
-    if (process.env.VERCEL) await db.flushCloudDb();
     res.json({ message: msg });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -1800,6 +1994,7 @@ app.delete('/api/rooms/:code/chat/:messageId', authMiddleware, async (req, res) 
     const code = String(req.params.code || '').trim().toUpperCase();
     const room = rooms.get(code);
     if (!room) return res.status(404).json({ error: 'Комната не найдена' });
+    if (!isRoomParticipant(room, req.user.id)) return res.status(403).json({ error: 'Сначала войдите в комнату' });
     const idx = (room.messages || []).findIndex(m => m.id === req.params.messageId && !m.system);
     if (idx === -1) return res.status(404).json({ error: 'Сообщение не найдено' });
     if (room.messages[idx].user?.id !== req.user.id && room.hostId !== req.user.id) {
@@ -1808,7 +2003,6 @@ app.delete('/api/rooms/:code/chat/:messageId', authMiddleware, async (req, res) 
     const removed = room.messages.splice(idx, 1)[0];
     persistRoomsToDb();
     io.to(code).emit('chat:deleted', { id: removed.id });
-    if (process.env.VERCEL) await db.flushCloudDb();
     res.json({ id: removed.id, deleted: true });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -1821,8 +2015,12 @@ app.post('/api/rooms/:code/invite', authMiddleware, async (req, res) => {
     const code = String(req.params.code || '').trim().toUpperCase();
     const room = rooms.get(code);
     if (!room) return res.status(404).json({ error: 'Комната не найдена' });
+    if (!isRoomParticipant(room, req.user.id)) return res.status(403).json({ error: 'Сначала войдите в комнату' });
     const { friendId } = req.body || {};
     if (!friendId) return res.status(400).json({ error: 'Не указан друг' });
+    if (!db.areFriends(req.user.id, friendId)) {
+      return res.status(403).json({ error: 'Приглашать можно только друзей' });
+    }
 
     const invitePayload = {
       from: {
@@ -1852,17 +2050,14 @@ app.post('/api/rooms/:code/invite', authMiddleware, async (req, res) => {
         invitePayload
       });
     }
-    await Promise.all([
-      sendPushToUser(friendId, {
-        type: 'room_invite',
-        title: `${req.user.displayName} зовёт в комнату! 🍿`,
-        body: `Смотреть вместе: «${invitePayload.room.mediaTitle}»`,
-        tag: 'invite-' + room.code,
-        data: { roomCode: room.code },
-        invitePayload
-      }),
-      process.env.VERCEL ? db.flushCloudDb() : Promise.resolve()
-    ]);
+    await sendPushToUser(friendId, {
+      type: 'room_invite',
+      title: `${req.user.displayName} зовёт в комнату! 🍿`,
+      body: `Смотреть вместе: «${invitePayload.room.mediaTitle}»`,
+      tag: 'invite-' + room.code,
+      data: { roomCode: room.code },
+      invitePayload
+    });
     res.json({ ok: true });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -1874,7 +2069,7 @@ app.post('/api/rooms/:code/invite', authMiddleware, async (req, res) => {
 io.on('connection', (socket) => {
   let currentUser = null;
 
-  socket.on('auth:identify', ({ token, visible }) => {
+  socket.on('auth:identify', ({ token, visible, isTv }) => {
     const payload = db.verifyToken(token);
     if (!payload || !payload.id) return;
     const user = db.getUserById(payload.id);
@@ -1884,7 +2079,8 @@ io.on('connection', (socket) => {
     socketMeta.set(socket.id, {
       userId: user.id,
       roomCode: prevMeta?.roomCode || null,
-      visible: typeof visible === 'boolean' ? visible : true
+      visible: typeof visible === 'boolean' ? visible : true,
+      isTv: typeof isTv === 'boolean' ? isTv : !!prevMeta?.isTv
     });
 
     if (!userSockets.has(user.id)) userSockets.set(user.id, new Set());
@@ -1917,41 +2113,30 @@ io.on('connection', (socket) => {
       socket.to(code).emit('voice:peer_left', { socketId: socket.id });
     }
 
-    // 1. If creator/host explicitly left -> delete room immediately
-    const isCreatorOrHost = currentUser && (room.creatorId === currentUser.id || room.hostId === currentUser.id);
-    if (isExplicitLeave && isCreatorOrHost) {
-      if (room._cleanupTimer) clearTimeout(room._cleanupTimer);
-      if (room._hostTransferTimer) clearTimeout(room._hostTransferTimer);
-      rooms.delete(code);
-      persistRoomsToDb();
-      broadcastPublicRooms();
-      io.to(code).emit('room:closed', { message: 'Создатель закрыл комнату' });
-      if (currentUser) notifyFriendsPresence(currentUser.id);
-      return;
-    }
-
-    // 2. If room is now empty
+    // 1. If room is now empty
     if (room.participants.size === 0) {
       if (room._cleanupTimer) clearTimeout(room._cleanupTimer);
       if (isExplicitLeave) {
-        // Last person clicked exit -> delete room immediately
+        // Last person clicked explicit exit -> delete room immediately
         rooms.delete(code);
+        db.deleteSavedRoom(code);
         persistRoomsToDb();
         broadcastPublicRooms();
         if (currentUser) notifyFriendsPresence(currentUser.id);
         return;
       }
-      // Unexpected disconnect (refresh/network drop) -> wait 60s
+      // Unexpected disconnect (mobile screen lock / refresh / network drop) -> keep room alive for 10 minutes!
       room._cleanupTimer = setTimeout(() => {
         const r = rooms.get(code);
         if (r && r.participants.size === 0) {
           rooms.delete(code);
+          db.deleteSavedRoom(code);
           persistRoomsToDb();
           broadcastPublicRooms();
         }
-      }, 60000);
+      }, 600000);
     } else {
-      // Room still has other viewers
+      // Room still has other viewers — transfer host cleanly instead of kicking active viewers!
       if (room.hostId === currentUser?.id) {
         if (isExplicitLeave) {
           const remaining = Array.from(room.participants.values());
@@ -2010,6 +2195,11 @@ io.on('connection', (socket) => {
       return socket.emit('room:error', { error: 'Комната не найдена или уже закрыта' });
     }
 
+    const prevMetaBefore = socketMeta.get(socket.id);
+    if (prevMetaBefore && prevMetaBefore.roomCode && prevMetaBefore.roomCode !== cleanCode) {
+      leaveCurrentRoom();
+    }
+
     // Cancel pending cleanup timer if any
     if (room._cleanupTimer) {
       clearTimeout(room._cleanupTimer);
@@ -2027,8 +2217,6 @@ io.on('connection', (socket) => {
 
     const wasAlreadyInRoom = Array.from(room.participants.values()).some(p => p.id === currentUser.id);
 
-    leaveCurrentRoom();
-
     // Remove stale http_ placeholder for this user if upgrading to Socket.io
     room.participants.delete('http_' + currentUser.id);
 
@@ -2037,7 +2225,8 @@ io.on('connection', (socket) => {
     socketMeta.set(socket.id, {
       userId: currentUser.id,
       roomCode: cleanCode,
-      visible: prevMeta ? prevMeta.visible !== false : true
+      visible: prevMeta ? prevMeta.visible !== false : true,
+      isTv: !!prevMeta?.isTv
     });
 
     room.participants.set(socket.id, {
@@ -2055,7 +2244,7 @@ io.on('connection', (socket) => {
 
     persistRoomsToDb();
     socket.emit('room:joined', serializeRoom(room, false));
-    io.to(cleanCode).emit('room:participants', Array.from(room.participants.values()));
+    io.to(cleanCode).emit('room:participants', getUniqueParticipants(room));
     if (!wasAlreadyInRoom) {
       addSystemMessage(room, `${currentUser.avatar} ${currentUser.displayName} в комнате`);
     }
@@ -2068,15 +2257,14 @@ io.on('connection', (socket) => {
     leaveCurrentRoom(true);
   });
 
-  // Synchronized playback (Play, Pause, Seek, Rate, Volume, Remote Commands)
-  socket.on('player:sync', ({ action, currentTime, playing, rate, clientId, volume, muted, remoteCmd }) => {
+  // Synchronized playback (Play, Pause, Seek, Rate — volume/mute are strictly local!)
+  socket.on('player:sync', ({ action, currentTime, playing, rate, clientId, remoteCmd }) => {
     const meta = socketMeta.get(socket.id);
     if (!meta || !meta.roomCode || !currentUser) return;
     const room = rooms.get(meta.roomCode);
     if (!room) return;
 
     if (room.hostOnlyControl && room.hostId !== currentUser.id) {
-      // Send current room playback back to non-host to resync them
       return socket.emit('player:sync', {
         ...room.playback,
         currentTime: getEffectiveTime(room.playback),
@@ -2087,7 +2275,6 @@ io.on('connection', (socket) => {
 
     const effectiveNow = getEffectiveTime(room.playback);
 
-    // Prevent a newly joined or unmuting device at 0:00 from resetting a room that is already playing past 5s
     if (action === 'play' && typeof currentTime === 'number' && currentTime < 2 && effectiveNow > 5 && room.playback.playing) {
       return socket.emit('player:sync', {
         ...room.playback,
@@ -2113,8 +2300,6 @@ io.on('connection', (socket) => {
         avatar: currentUser.avatar
       }
     };
-    if (typeof volume === 'number') nextPlayback.volume = Math.max(0, Math.min(1, volume));
-    if (typeof muted === 'boolean') nextPlayback.muted = muted;
     room.playback = nextPlayback;
     persistRoomsToDb();
 
@@ -2124,6 +2309,24 @@ io.on('connection', (socket) => {
       serverTime: Date.now(),
       actor: nextPlayback.actor
     });
+  });
+
+  // Addressable TV Remote Audio Control (routes ONLY to the same user's own TV session, never other viewers)
+  socket.on('tv:remote_audio', ({ volume, muted }) => {
+    const meta = socketMeta.get(socket.id);
+    if (!meta || !meta.roomCode || !currentUser) return;
+    const mySockets = userSockets.get(currentUser.id);
+    if (!mySockets) return;
+    for (const sid of mySockets) {
+      if (sid === socket.id) continue;
+      const otherMeta = socketMeta.get(sid);
+      if (otherMeta && otherMeta.roomCode === meta.roomCode && otherMeta.isTv) {
+        io.to(sid).emit('tv:remote_audio', {
+          volume: typeof volume === 'number' ? Math.max(0, Math.min(2.5, volume)) : undefined,
+          muted: typeof muted === 'boolean' ? muted : undefined
+        });
+      }
+    }
   });
 
   // Continuous heartbeat from host / active player to keep all devices tightly in sync
@@ -2167,7 +2370,7 @@ io.on('connection', (socket) => {
   });
 
   // Change media / Z01 balancer / voice / episode / custom link in room
-  socket.on('room:set_media', ({ media }) => {
+  socket.on('room:set_media', ({ media, initialTime, playing } = {}) => {
     const meta = socketMeta.get(socket.id);
     if (!meta || !meta.roomCode || !currentUser) return;
     const room = rooms.get(meta.roomCode);
@@ -2177,13 +2380,14 @@ io.on('connection', (socket) => {
       return socket.emit('toast', { type: 'warn', text: 'Только хост может менять видео в этой комнате' });
     }
 
+    const startSec = typeof initialTime === 'number' && !isNaN(initialTime) ? Math.max(0, initialTime) : 0;
     room.media = media;
     if (media && media.title && room.name.startsWith('Комната ')) {
       room.name = media.title;
     }
     room.playback = {
-      playing: true,
-      currentTime: 0,
+      playing: typeof playing === 'boolean' ? playing : true,
+      currentTime: startSec,
       rate: 1,
       updatedAt: Date.now()
     };
@@ -2298,7 +2502,10 @@ io.on('connection', (socket) => {
   // Invite friend to room
   socket.on('room:invite', ({ friendId }) => {
     const meta = socketMeta.get(socket.id);
-    if (!meta || !meta.roomCode || !currentUser) return;
+    if (!meta || !meta.roomCode || !currentUser || !friendId) return;
+    if (!db.areFriends(currentUser.id, friendId)) {
+      return socket.emit('toast', { type: 'error', text: 'Приглашать можно только друзей' });
+    }
     const room = rooms.get(meta.roomCode);
     if (!room) return;
 
@@ -2407,6 +2614,7 @@ io.on('connection', (socket) => {
 
   socket.on('dm:typing', ({ toId, typing }) => {
     if (!currentUser || !toId) return;
+    if (!db.areFriends(currentUser.id, toId)) return;
     const friendSids = userSockets.get(toId);
     if (friendSids) {
       for (const sid of friendSids) {
@@ -2449,7 +2657,7 @@ io.on('connection', (socket) => {
     p.muted = !!muted;
     room.participants.set(socket.id, p);
 
-    io.to(room.code).emit('room:participants', Array.from(room.participants.values()));
+    io.to(room.code).emit('room:participants', getUniqueParticipants(room));
 
     if (!wasInVoice && p.inVoice) {
       socket.to(room.code).emit('voice:peer_joined', { socketId: socket.id, user: p });
@@ -2459,6 +2667,10 @@ io.on('connection', (socket) => {
   });
 
   socket.on('voice:signal', ({ toSocketId, data }) => {
+    const meta = socketMeta.get(socket.id);
+    if (!meta || !meta.roomCode || !currentUser || !toSocketId) return;
+    const targetMeta = socketMeta.get(toSocketId);
+    if (!targetMeta || targetMeta.roomCode !== meta.roomCode) return;
     io.to(toSocketId).emit('voice:signal', {
       fromSocketId: socket.id,
       data
@@ -2468,13 +2680,21 @@ io.on('connection', (socket) => {
   socket.on('voice:speaking', ({ speaking }) => {
     const meta = socketMeta.get(socket.id);
     if (!meta || !meta.roomCode || !currentUser) return;
-    io.to(meta.roomCode).emit('voice:speaking', {
-      socketId: socket.id,
-      userId: currentUser.id,
+    const userSummary = {
+      id: currentUser.id,
       displayName: currentUser.displayName,
       avatar: currentUser.avatar,
       avatarUrl: currentUser.avatarUrl || '',
-      color: currentUser.color || '#00e676',
+      color: currentUser.color || '#22c55e'
+    };
+    io.to(meta.roomCode).emit('voice:speaking', {
+      socketId: socket.id,
+      userId: currentUser.id,
+      user: userSummary,
+      displayName: userSummary.displayName,
+      avatar: userSummary.avatar,
+      avatarUrl: userSummary.avatarUrl,
+      color: userSummary.color,
       speaking: !!speaking
     });
   });
@@ -2486,6 +2706,7 @@ io.on('connection', (socket) => {
     const room = rooms.get(meta.roomCode);
     if (!room) return;
     socket.to(room.code).emit('player:buffering_state', {
+      userId: currentUser.id,
       buffering: !!buffering,
       currentTime: typeof currentTime === 'number' ? currentTime : 0,
       user: {
@@ -2503,19 +2724,22 @@ io.on('connection', (socket) => {
     const room = rooms.get(meta.roomCode);
     if (!room) return;
     if (!Array.isArray(room.queue)) room.queue = [];
-    if (room.queue.some(q => String(q.movie?.id) === String(movie.id))) {
+    const mType = movie.type === 'tv' || movie.serial === 1 ? 'tv' : 'movie';
+    const mKey = `${mType}:${String(movie.id)}`;
+    if (room.queue.some(q => `${(q.movie?.type === 'tv' || q.movie?.serial === 1) ? 'tv' : 'movie'}:${String(q.movie?.id)}` === mKey)) {
       return socket.emit('toast', { type: 'info', text: 'Этот фильм уже в очереди комнаты' });
     }
     const item = {
       id: 'q_' + crypto.randomBytes(4).toString('hex'),
       movie: {
         id: movie.id,
-        title: movie.title,
-        original_title: movie.original_title || '',
-        year: movie.year || '',
-        poster: movie.poster || '',
-        backdrop: movie.backdrop || '',
-        type: movie.type || 'movie',
+        title: String(movie.title || 'Фильм').slice(0, 140),
+        original_title: String(movie.original_title || '').slice(0, 140),
+        year: String(movie.year || '').slice(0, 10),
+        poster: String(movie.poster || '').slice(0, 400),
+        backdrop: String(movie.backdrop || '').slice(0, 400),
+        type: mType,
+        serial: mType === 'tv' ? 1 : 0,
         vote_average: movie.vote_average || ''
       },
       addedBy: {
@@ -2528,16 +2752,17 @@ io.on('connection', (socket) => {
     };
     room.queue.push(item);
     persistRoomsToDb();
-    addSystemMessage(room, `📋 ${currentUser.displayName} добавил(а) в очередь: «${movie.title}»`);
+    addSystemMessage(room, `📋 ${currentUser.displayName} добавил(а) в очередь: «${item.movie.title}»`);
     io.to(room.code).emit('room:queue_updated', room.queue);
   });
 
-  socket.on('room:queue_vote', ({ queueId }) => {
+  socket.on('room:queue_vote', ({ queueId, itemId }) => {
+    const targetId = queueId || itemId;
     const meta = socketMeta.get(socket.id);
-    if (!meta || !meta.roomCode || !currentUser || !queueId) return;
+    if (!meta || !meta.roomCode || !currentUser || !targetId) return;
     const room = rooms.get(meta.roomCode);
     if (!room || !Array.isArray(room.queue)) return;
-    const item = room.queue.find(q => q.id === queueId);
+    const item = room.queue.find(q => q.id === targetId);
     if (!item) return;
     if (!Array.isArray(item.votes)) item.votes = [];
     const idx = item.votes.indexOf(currentUser.id);
@@ -2548,13 +2773,18 @@ io.on('connection', (socket) => {
     io.to(room.code).emit('room:queue_updated', room.queue);
   });
 
-  socket.on('room:queue_remove', ({ queueId }) => {
+  socket.on('room:queue_remove', ({ queueId, itemId }) => {
+    const targetId = queueId || itemId;
     const meta = socketMeta.get(socket.id);
-    if (!meta || !meta.roomCode || !currentUser || !queueId) return;
+    if (!meta || !meta.roomCode || !currentUser || !targetId) return;
     const room = rooms.get(meta.roomCode);
     if (!room || !Array.isArray(room.queue)) return;
-    const idx = room.queue.findIndex(q => q.id === queueId);
+    const idx = room.queue.findIndex(q => q.id === targetId);
     if (idx === -1) return;
+    const item = room.queue[idx];
+    if (room.hostOnlyControl && room.hostId !== currentUser.id && item.addedBy?.id !== currentUser.id) {
+      return socket.emit('toast', { type: 'warn', text: 'Удалить из очереди может только хост или автор' });
+    }
     room.queue.splice(idx, 1);
     persistRoomsToDb();
     io.to(room.code).emit('room:queue_updated', room.queue);
@@ -2572,9 +2802,14 @@ io.on('connection', (socket) => {
   });
 });
 
-// Healthcheck endpoint for Render.com & Vercel
+// Healthcheck endpoint
 app.get('/healthz', (req, res) => {
-  res.status(200).json({ status: 'ok', uptime: process.uptime(), vercel: !!process.env.VERCEL });
+  res.status(200).json({ status: 'ok', uptime: process.uptime() });
+});
+
+// Explicit 404 JSON for unknown /api/* routes (never return HTML 200 for bad API calls)
+app.all('/api/*', (req, res) => {
+  res.status(404).json({ error: 'API маршрут не найден' });
 });
 
 // SPA fallback
@@ -2582,34 +2817,26 @@ app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-if (!process.env.VERCEL) {
-  // Keep-alive on Render while there are active rooms so the instance doesn't sleep mid-movie
-  setInterval(() => {
-    let activeUsers = 0;
-    for (const r of rooms.values()) activeUsers += r.participants.size;
-    if (activeUsers > 0 && process.env.RENDER_EXTERNAL_URL) {
-      fetch(`${process.env.RENDER_EXTERNAL_URL}/healthz`).catch(() => {});
-    }
-  }, 10 * 60 * 1000);
-
-  const PORT = process.env.PORT || 3000;
-  db.initCloudDb().finally(() => {
-    hydrateRoomsFromDb();
-    server.listen(PORT, () => {
-      console.log(`Rave x Lampa (Z01) server running at http://localhost:${PORT}`);
-      // Pre-warm catalog feeds in background for instant <50ms homepage loads
-      setTimeout(() => {
-        Promise.allSettled([
-          z01.getCatalogFeed('trending', 1),
-          z01.getCatalogFeed('popular_movies', 1),
-          z01.getCatalogFeed('popular_tv', 1)
-        ]).catch(() => {});
-      }, 1500);
-    });
+const PORT = process.env.PORT || 3000;
+db.initCloudDb().finally(() => {
+  hydrateRoomsFromDb();
+  server.listen(PORT, () => {
+    console.log(`oulo server running at http://localhost:${PORT}`);
+    // Pre-warm catalog feeds in background for instant homepage loads
+    setTimeout(() => {
+      Promise.allSettled([
+        z01.getCatalogFeed('trending', 1),
+        z01.getCatalogFeed('popular_movies', 1),
+        z01.getCatalogFeed('popular_tv', 1)
+      ]).catch(() => {});
+    }, 1500);
   });
-}
+});
 
+let shuttingDown = false;
 function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.log(`[Server] Received ${signal}, preserving active rooms to database...`);
   try {
     persistRoomsToDb(true);
@@ -2617,6 +2844,10 @@ function gracefulShutdown(signal) {
   } catch (err) {
     console.error('[Server] Error during graceful shutdown:', err);
   }
+  server.close(() => {
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(0), 4000).unref();
 }
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));

@@ -4,4 +4,6 @@ node_modules/
 .env
 data/database.json
 data/*.bak
+data/.app_secret
+data/.admin_key
 scratch/

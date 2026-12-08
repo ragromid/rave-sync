@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const rezka = require('./rezka');
+const { assertSafePublicUrl, safeFetchPublic } = require('./netsec');
 
 const TMDB_KEY = '4ef0d7355d9ffb5151e987764708ce96';
 const TMDB_MIRRORS = [
@@ -298,20 +299,166 @@ async function getCatalogFeed(category = 'trending', page = 1) {
   };
 }
 
+// Common Russian ё-stems for fast 1-shot е -> ё query enrichment (uses Cyrillic-safe boundaries, NOT ASCII \b)
+const YO_STEM_RULES = [
+  [/(?<![а-яёА-ЯЁ])ежик/gi, 'ёжик'], [/(?<![а-яёА-ЯЁ])елк/gi, 'ёлк'], [/(?<![а-яёА-ЯЁ])елоч/gi, 'ёлоч'], [/(?<![а-яёА-ЯЁ])лед(?![а-яёА-ЯЁ])/gi, 'лёд'],
+  [/зелен/gi, 'зелён'], [/звезд/gi, 'звёзд'], [/черн/gi, 'чёрн'], [/темн/gi, 'тёмн'],
+  [/желт/gi, 'жёлт'], [/мертв/gi, 'мёртв'], [/тверд/gi, 'твёрд'], [/легк/gi, 'лёгк'],
+  [/тепл/gi, 'тёпл'], [/весел/gi, 'весёл'], [/ореш/gi, 'орёш'], [/(?<![а-яёА-ЯЁ])черт/gi, 'чёрт'],
+  [/котен/gi, 'котён'], [/ребен/gi, 'ребён'], [/актер/gi, 'актёр'], [/режиссер/gi, 'режиссёр'],
+  [/ковер/gi, 'ковёр'], [/костер/gi, 'костёр'], [/(?<![а-яёА-ЯЁ])орел/gi, 'орёл'], [/(?<![а-яёА-ЯЁ])пес(?![а-яёА-ЯЁ])/gi, 'пёс'],
+  [/(?<![а-яёА-ЯЁ])мед(?![а-яёА-ЯЁ])/gi, 'мёд'], [/слез/gi, 'слёз'], [/грез/gi, 'грёз'], [/берез/gi, 'берёз'],
+  [/полет/gi, 'полёт'], [/самолет/gi, 'самолёт'], [/вертолет/gi, 'вертолёт'], [/звездолет/gi, 'звездолёт'],
+  [/прием/gi, 'приём'], [/подъем/gi, 'подъём'], [/объем/gi, 'объём'], [/ружье/gi, 'ружьё'],
+  [/белье/gi, 'бельё'], [/жилье/gi, 'жильё'], [/тяжел/gi, 'тяжёл'], [/жестк/gi, 'жёстк'],
+  [/четк/gi, 'чётк'], [/дешев/gi, 'дешёв'], [/перекрест/gi, 'перекрёст'],
+  [/пришел/gi, 'пришёл'], [/нашел/gi, 'нашёл'], [/ушел/gi, 'ушёл'], [/пошел/gi, 'пошёл'],
+  [/(?<![а-яёА-ЯЁ])все(?![а-яёА-ЯЁ])/gi, 'всё'], [/(?<![а-яёА-ЯЁ])ее(?![а-яёА-ЯЁ])/gi, 'её'], [/(?<![а-яёА-ЯЁ])мое(?![а-яёА-ЯЁ])/gi, 'моё'], [/(?<![а-яёА-ЯЁ])твое(?![а-яёА-ЯЁ])/gi, 'твоё'], [/(?<![а-яёА-ЯЁ])свое(?![а-яёА-ЯЁ])/gi, 'своё'],
+  [/идет/gi, 'идёт'], [/живет/gi, 'живёт'], [/поет/gi, 'поёт'], [/ждет/gi, 'ждёт'],
+  [/зовет/gi, 'зовёт'], [/несет/gi, 'несёт'], [/ведет/gi, 'ведёт'], [/берет/gi, 'берёт'],
+  [/дает/gi, 'даёт'], [/придет/gi, 'придёт'], [/найдет/gi, 'найдёт'], [/уйдет/gi, 'уйдёт'],
+  [/пойдет/gi, 'пойдёт'], [/умрет/gi, 'умрёт'], [/вернет/gi, 'вернёт'], [/убьет/gi, 'убьёт'],
+  [/спасет/gi, 'спасёт'], [/четверт/gi, 'четвёрт'], [/королек/gi, 'королёк'], [/огонек/gi, 'огонёк'],
+  [/конек/gi, 'конёк'], [/зверек/gi, 'зверёк'], [/пленк/gi, 'плёнк'], [/съемк/gi, 'съёмк'],
+  [/матрешк/gi, 'матрёшк'], [/серьезн/gi, 'серьёзн'], [/надежн/gi, 'надёжн'],
+  [/унесенн/gi, 'унесённ'], [/обреченн/gi, 'обречённ'], [/влюбленн/gi, 'влюблённ'],
+  [/запрещенн/gi, 'запрещённ'], [/вооруженн/gi, 'вооружённ'], [/рожденн/gi, 'рождённ'],
+  [/федор/gi, 'фёдор'], [/семен/gi, 'семён'], [/ален/gi, 'алён'], [/(?<![а-яёА-ЯЁ])петр/gi, 'пётр'], [/артем/gi, 'артём'],
+  [/сестр/gi, 'сёстр'], [/пчел/gi, 'пчёл'], [/озер/gi, 'озёр'], [/гнезд/gi, 'гнёзд'],
+  [/колес/gi, 'колёс'], [/зерн/gi, 'зёрн'], [/решетк/gi, 'решётк'], [/посел/gi, 'посёл'],
+  [/бобер/gi, 'бобёр'], [/(?<![а-яёА-ЯЁ])осел(?![а-яёА-ЯЁ])/gi, 'осёл'], [/козел/gi, 'козёл'], [/котел/gi, 'котёл'],
+  [/шофер/gi, 'шофёр'], [/боксер/gi, 'боксёр'], [/сапер/gi, 'сапёр']
+];
+
+function generateYoQueryVariants(rawQuery) {
+  const q = String(rawQuery || '').trim();
+  if (!q) return [];
+  const variants = [];
+  const seen = new Set([q.toLowerCase()]);
+
+  const add = (v) => {
+    const clean = String(v || '').trim();
+    const low = clean.toLowerCase();
+    if (clean && !seen.has(low)) {
+      seen.add(low);
+      variants.push(clean);
+    }
+  };
+
+  // 1. Reverse normalization: if user typed ё, also search with е
+  if (/[ёЁ]/.test(q)) {
+    add(q.replace(/ё/g, 'е').replace(/Ё/g, 'Е'));
+  }
+
+  // 2. If query contains Cyrillic е, build smart stem-based ё variant first
+  if (/[еЕ]/.test(q)) {
+    let smart = q;
+    for (const [re, rep] of YO_STEM_RULES) {
+      smart = smart.replace(re, rep);
+    }
+    if (smart.toLowerCase() !== q.toLowerCase()) {
+      add(smart);
+    }
+
+    // 3. General single-letter е -> ё expansion (works for ANY Russian word not in YO_STEM_RULES)
+    const tokens = q.split(/(\s+)/);
+    const shortEndAllow = new Set(['все', 'ее', 'мое', 'твое', 'свое', 'нее']);
+    for (let ti = 0; ti < tokens.length && variants.length < 4; ti++) {
+      const tok = tokens[ti];
+      if (!/[еЕ]/.test(tok)) continue;
+      const lowTok = tok.toLowerCase();
+      for (let ci = 0; ci < tok.length && variants.length < 4; ci++) {
+        if (tok[ci] !== 'е' && tok[ci] !== 'Е') continue;
+        // Skip trailing unstressed -е on words >= 4 chars (e.g. "тумане", "мире") unless pronoun
+        if (ci === tok.length - 1 && tok.length >= 4 && !shortEndAllow.has(lowTok)) continue;
+        const repChar = tok[ci] === 'Е' ? 'Ё' : 'ё';
+        const modTok = tok.slice(0, ci) + repChar + tok.slice(ci + 1);
+        const copy = tokens.slice();
+        copy[ti] = modTok;
+        add(copy.join(''));
+      }
+    }
+  }
+
+  return variants.slice(0, 4);
+}
+
+function scoreSearchResult(card, normQuery) {
+  const tRu = normName(card.title || card.name || '');
+  const tEn = normName(card.original_title || card.original_name || '');
+  let s = 0;
+  if (tRu === normQuery || tEn === normQuery) s += 200;
+  else if (tRu.startsWith(normQuery) || tEn.startsWith(normQuery)) s += 110;
+  else if (tRu.includes(normQuery) || tEn.includes(normQuery)) s += 60;
+  if (card.poster) s += 15;
+  if (card.vote_average) s += Math.min(10, Number(card.vote_average));
+  return s;
+}
+
 async function searchCatalog(query, page = 1) {
-  if (!query || !String(query).trim()) return { page: 1, total_pages: 1, results: [] };
-  const data = await fetchTmdb('search/multi', {
-    query: String(query).trim(),
-    page: String(page || 1),
+  const q = String(query || '').trim();
+  if (!q) return { page: 1, total_pages: 1, results: [] };
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+
+  const primaryPromise = fetchTmdb('search/multi', {
+    query: q,
+    page: String(pageNum),
     include_adult: 'false'
   });
-  const results = (data.results || [])
-    .filter(x => (x.media_type === 'movie' || x.media_type === 'tv') && (x.poster_path || x.backdrop_path || x.title || x.name))
-    .map(x => normalizeCard(x));
+
+  // Run Russian е/ё equivalent variants in parallel (up to 4 on page 1, top 1 on page 2+ for consistent pagination)
+  const allYoVariants = generateYoQueryVariants(q);
+  const yoVariants = pageNum === 1 ? allYoVariants : allYoVariants.slice(0, 1);
+  if (yoVariants.length === 0) {
+    const data = await primaryPromise;
+    const results = (data.results || [])
+      .filter(x => (x.media_type === 'movie' || x.media_type === 'tv') && (x.poster_path || x.backdrop_path || x.title || x.name))
+      .map(x => normalizeCard(x));
+    return {
+      page: data.page || pageNum,
+      total_pages: data.total_pages || 1,
+      results
+    };
+  }
+
+  const settled = await Promise.allSettled([
+    primaryPromise,
+    ...yoVariants.map(vq => fetchTmdb('search/multi', {
+      query: vq,
+      page: String(pageNum),
+      include_adult: 'false'
+    }))
+  ]);
+
+  const seen = new Map();
+  let maxTotalPages = 1;
+  for (const entry of settled) {
+    if (entry.status !== 'fulfilled' || !entry.value) continue;
+    const data = entry.value;
+    if ((data.total_pages || 1) > maxTotalPages) maxTotalPages = data.total_pages || 1;
+    const list = (data.results || [])
+      .filter(x => (x.media_type === 'movie' || x.media_type === 'tv') && (x.poster_path || x.backdrop_path || x.title || x.name));
+    for (const raw of list) {
+      const card = normalizeCard(raw);
+      const key = `${card.type}:${card.id}`;
+      if (!seen.has(key)) {
+        seen.set(key, { card, pop: Number(raw.popularity) || 0, votes: Number(raw.vote_count) || 0 });
+      }
+    }
+  }
+
+  const normQ = normName(q);
+  const merged = Array.from(seen.values());
+  merged.sort((a, b) => {
+    const sa = scoreSearchResult(a.card, normQ) + Math.min(40, Math.log10(1 + a.pop) * 14 + Math.log10(1 + a.votes) * 6);
+    const sb = scoreSearchResult(b.card, normQ) + Math.min(40, Math.log10(1 + b.pop) * 14 + Math.log10(1 + b.votes) * 6);
+    return sb - sa;
+  });
+
   return {
-    page: data.page || 1,
-    total_pages: data.total_pages || 1,
-    results
+    page: pageNum,
+    total_pages: maxTotalPages,
+    results: merged.map(x => x.card)
   };
 }
 
@@ -470,6 +617,8 @@ async function getZ01Sources(movie) {
   for (const item of onlineList) {
     const key = String(item.balanser || (item.name || '').split(' ')[0] || '').toLowerCase();
     if (!key || seenKeys.has(key)) continue;
+    // Skip Z01's unfiltered rezka/hdrezka mirror since we provide native premium-filtered HDRezka
+    if (key === 'rezka' || key === 'hdrezka' || key === 'rezkaprem') continue;
     // Skip movie-only ultra sources on series (same as Z01UI.isMovieOnlySource)
     if (isSerial && (key === 'xvideocdnultra' || key === 'xvideocdn60fps')) continue;
     seenKeys.add(key);
@@ -624,6 +773,15 @@ async function handleRezkaBalancerQuery({ url, movie, prevSeasons = [], prevVoic
       const best = (rezka.findBestMatch ? rezka.findBestMatch(items, movie) : null) || items[0];
       const details = await rezka.getDetails(best.url);
       const translators = details.translators || [];
+      if (!translators.length) {
+        return {
+          error: 'На HDRezka доступны только Premium-озвучки для этого видео. Переключаем на другой источник.',
+          videos: [],
+          seasons: [],
+          voices: [],
+          similars: []
+        };
+      }
       const defaultTr = translators.find(t => t.isDefault) || translators[0] || { id: '0', name: 'Стандартная' };
 
       const voices = translators.map((t, idx) => ({
@@ -636,13 +794,17 @@ async function handleRezkaBalancerQuery({ url, movie, prevSeasons = [], prevVoic
         active: t.id === defaultTr.id
       }));
 
-      const seasons = (details.seasons || []).map((s, idx) => ({
-        index: idx,
-        title: s.title,
-        season: s.season,
-        url: `rezka://episodes?id=${details.id}&tr=${defaultTr.id}&season=${s.season}&movie_url=${encodeURIComponent(details.url)}&is_series=1`,
-        active: idx === 0
-      }));
+      const seasons = (details.seasons || []).map((s, idx) => {
+        const sNum = parseInt(s.id ?? s.season, 10) || (idx + 1);
+        const sTitle = s.name || s.title || `${sNum} сезон`;
+        return {
+          index: idx,
+          title: sTitle,
+          season: sNum,
+          url: `rezka://episodes?id=${details.id}&tr=${defaultTr.id}&season=${sNum}&movie_url=${encodeURIComponent(details.url)}&is_series=1`,
+          active: idx === 0
+        };
+      });
 
       const activeSeasonNum = seasons[0]?.season || 1;
       let episodes = details.episodes || [];
@@ -742,13 +904,17 @@ async function handleRezkaBalancerQuery({ url, movie, prevSeasons = [], prevVoic
       }
 
       const epData = await rezka.getEpisodes(id, tr, movieUrl);
-      const seasons = (epData.seasons || []).map((s, idx) => ({
-        index: idx,
-        title: s.title,
-        season: s.season,
-        url: `rezka://episodes?id=${id}&tr=${tr}&season=${s.season}&movie_url=${encodeURIComponent(movieUrl)}&is_series=1`,
-        active: String(s.season) === String(season)
-      }));
+      const seasons = (epData.seasons || []).map((s, idx) => {
+        const sNum = parseInt(s.id ?? s.season, 10) || (idx + 1);
+        const sTitle = s.name || s.title || `${sNum} сезон`;
+        return {
+          index: idx,
+          title: sTitle,
+          season: sNum,
+          url: `rezka://episodes?id=${id}&tr=${tr}&season=${sNum}&movie_url=${encodeURIComponent(movieUrl)}&is_series=1`,
+          active: String(sNum) === String(season)
+        };
+      });
 
       const activeSeasonNum = season || seasons[0]?.season || 1;
       const filteredEps = (epData.episodes || []).filter(e => String(e.season) === String(activeSeasonNum));
@@ -809,7 +975,7 @@ async function handleRezkaStreamResolve({ url }) {
 
   const cleanedQualities = {};
   for (const [qk, qv] of Object.entries(streamData.qualities || {})) {
-    if (qk.toLowerCase().includes('ultra')) continue; // Strictly no 1080p Ultra
+    if (/ultra|\b2k\b|\b4k\b|1440|2160|uhd|prem/i.test(qk)) continue; // Strictly no HDRezka Premium qualities
     cleanedQualities[qk] = qv;
   }
 
@@ -823,6 +989,9 @@ async function handleRezkaStreamResolve({ url }) {
   }
   if (!finalUrl) {
     finalUrl = Object.values(cleanedQualities)[0] || streamData.primaryUrl;
+  }
+  if (!finalUrl) {
+    throw new Error('HDRezka не вернула доступный бесплатный поток');
   }
 
   return {
@@ -855,10 +1024,10 @@ async function queryZ01Balancer({ url, movie, uid, depth = 0, prevSeasons = [], 
     fullUrl = appendAccountParams(fullUrl, reqUid);
   }
 
-  const res = await fetch(fullUrl, {
+  const { response: res } = await safeFetchPublic(fullUrl, {
     headers: { 'User-Agent': UA },
     signal: AbortSignal.timeout(15000)
-  });
+  }, { allowHttp: true });
   const str = await res.text();
 
   // Check if response is JSON (e.g., error or RCH)
@@ -1045,10 +1214,10 @@ async function resolveZ01Stream({ url, method, headers, qualities, subtitles, ui
 
   if (method === 'call' && finalUrl) {
     const callUrl = appendAccountParams(finalUrl, reqUid);
-    const res = await fetch(callUrl, {
+    const { response: res, finalUrl: resolvedCallUrl } = await safeFetchPublic(callUrl, {
       headers: { 'User-Agent': UA },
       signal: AbortSignal.timeout(15000)
-    });
+    }, { allowHttp: true });
     const text = await res.text();
     try {
       const json = JSON.parse(text);
@@ -1071,7 +1240,7 @@ async function resolveZ01Stream({ url, method, headers, qualities, subtitles, ui
     } catch (e) {
       // Sometimes a `method: call` endpoint redirects directly to an .m3u8 manifest!
       if (text.includes('#EXTM3U')) {
-        finalUrl = res.url || callUrl;
+        finalUrl = resolvedCallUrl || callUrl;
       } else if (e.message && e.message.includes('RCH')) {
         throw e;
       }

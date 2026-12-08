@@ -1,7 +1,8 @@
 const crypto = require('crypto');
+const { APP_SECRET, assertSafePublicUrl } = require('./netsec');
 
-// Deterministic P-256 (prime256v1) VAPID keypair derived from secret so all Vercel Serverless instances share the exact same VAPID keys
-const SECRET_SEED = process.env.JWT_SECRET || 'rave-lampa-z01-vapid-seed-2026';
+// Deterministic P-256 (prime256v1) VAPID keypair derived from APP_SECRET (env or locally persisted random secret)
+const SECRET_SEED = process.env.VAPID_SEED || APP_SECRET;
 
 function generateDeterministicVapidKeys() {
   // Derive a valid 32-byte P-256 private scalar d
@@ -91,6 +92,8 @@ async function sendWebPush(subscription, payloadObj) {
     return { ok: false, status: 0 };
   }
   try {
+    // SSRF defense: allow only HTTPS public Web Push endpoints
+    await assertSafePublicUrl(subscription.endpoint, { allowHttp: false });
     const payloadStr = typeof payloadObj === 'string' ? payloadObj : JSON.stringify(payloadObj);
     const bodyBuf = encryptWebPushPayload(payloadStr, subscription.keys.p256dh, subscription.keys.auth);
     const authHeader = createVapidAuthHeader(subscription.endpoint);
