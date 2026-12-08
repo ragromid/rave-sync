@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" href="/icon-192.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json" />
-  <link rel="stylesheet" href="/styles.css?v=20261208_oulo_55" />
+  <link rel="stylesheet" href="/styles.css?v=20261208_oulo_56" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -105,11 +105,6 @@
             <div class="hero-vignette"></div>
             <div class="hero-stage-inner">
               <div class="hero-content" id="heroContent">
-                <div class="hero-eyebrow">
-                  <span class="hero-kicker-dot"></span>
-                  <span class="hero-kicker-text">ПРЕМЬЕРА НА ЭКРАНЕ</span>
-                  <span class="hero-slide-counter" id="heroSlideCounter">01 / 05</span>
-                </div>
                 <div class="hero-badges">
                   <span class="badge accent" id="heroType">Фильм</span>
                   <span class="badge star" id="heroRating">★ 8.5</span>
@@ -121,10 +116,6 @@
                   <button id="heroWatchPartyBtn" class="btn primary hero-cta-primary">
                     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
                     <span>Смотреть вместе</span>
-                  </button>
-                  <button id="heroDetailsBtn" class="btn glass hero-cta-secondary">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                    <span>На весь экран</span>
                   </button>
                 </div>
               </div>
@@ -1353,7 +1344,7 @@
         modern = typeof Object.entries === 'function' && typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261208_oulo_55';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261208_oulo_56';
       document.body.appendChild(s);
     })();
   </script>

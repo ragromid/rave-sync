@@ -2235,11 +2235,8 @@
     }, { passive: true });
   })();
 
-  $('heroWatchPartyBtn').addEventListener('click', () => {
+  $('heroWatchPartyBtn')?.addEventListener('click', () => {
     if (state.heroMovie) startRoomWithMovie(state.heroMovie, true);
-  });
-  $('heroDetailsBtn').addEventListener('click', () => {
-    if (state.heroMovie) openMovieModal(state.heroMovie);
   });
 
   // Event delegation helper for movie grids so zero per-card listeners are needed
