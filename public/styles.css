@@ -4449,11 +4449,11 @@ body.tv-mode .z01-seg-btn {
   font-size: 0.95rem;
 }
 
-/* TV Cinema Mode (Full-width player on TV screen, hiding right chat sidebar) */
-body.tv-cinema-mode .room-sidebar {
+/* TV Cinema Mode (Smart TV full-width player, hiding right chat sidebar) */
+body.tv-mode.tv-cinema-mode .room-sidebar {
   display: none !important;
 }
-body.tv-cinema-mode .player-wrapper {
+body.tv-mode.tv-cinema-mode .player-wrapper {
   max-height: 82vh;
 }
 
@@ -6697,9 +6697,74 @@ body {
     object-fit: cover;
     border-radius: inherit;
   }
-  body.tv-cinema-mode .room-stage .player-wrapper {
-    width: min(calc(100% - 32px), calc(84vh * var(--vid-ar, 1.7778)));
-    max-height: 84vh;
+  body.tv-cinema-mode.in-room-view .topbar {
+    display: none !important;
+  }
+  body.tv-cinema-mode.in-room-view .app-body {
+    height: 100vh;
+    height: 100dvh;
+  }
+  body.tv-cinema-mode.in-room-view .nav-rail {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 66;
+    transform: translateX(-100%);
+    opacity: 0;
+    pointer-events: none;
+    box-shadow: 12px 0 40px rgba(0, 0, 0, 0.72);
+    transition: transform 0.26s var(--cinema-ease), opacity 0.2s ease;
+  }
+  body.tv-cinema-mode.in-room-view.cinema-reveal-left .nav-rail {
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+  }
+  body.tv-cinema-mode.in-room-view .room-topbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 64;
+    background: rgba(10, 13, 19, 0.94);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+    transform: translateY(-100%);
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.26s var(--cinema-ease), opacity 0.2s ease;
+  }
+  body.tv-cinema-mode.in-room-view.cinema-reveal-top .room-topbar {
+    transform: translateY(0);
+    opacity: 1;
+    pointer-events: auto;
+  }
+  body.tv-cinema-mode.in-room-view .room-sidebar {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 356px;
+    z-index: 65;
+    background: rgba(10, 13, 19, 0.96);
+    border-left: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: -16px 0 48px rgba(0, 0, 0, 0.78);
+    transform: translateX(100%);
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.28s var(--cinema-ease), opacity 0.22s ease;
+  }
+  body.tv-cinema-mode.in-room-view.cinema-reveal-right .room-sidebar {
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+  }
+  body.tv-cinema-mode.in-room-view .room-stage .player-wrapper {
+    width: min(calc(100% - 40px), calc(88vh * var(--vid-ar, 1.7778)));
+    max-width: calc(100% - 40px);
+    max-height: 88vh;
+    margin: 14px auto 0;
   }
   .room-stage .player-wrapper:fullscreen,
   .room-stage .player-wrapper:-webkit-full-screen {

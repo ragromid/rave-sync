@@ -1102,6 +1102,10 @@
 
     state.currentView = safeView;
     document.body.classList.toggle('in-room-view', safeView === 'room');
+    if (safeView !== 'room') {
+      state.tvCinemaMode = false;
+      document.body.classList.remove('tv-cinema-mode', 'cinema-reveal-top', 'cinema-reveal-right', 'cinema-reveal-left');
+    }
     if (safeView !== 'friends') document.body.classList.remove('in-friends-chat');
 
     clearViewSlideClasses();
@@ -4813,8 +4817,102 @@
   function toggleTvCinemaMode() {
     state.tvCinemaMode = !state.tvCinemaMode;
     document.body.classList.toggle('tv-cinema-mode', state.tvCinemaMode);
-    showTvCenterFeedback('📺', state.tvCinemaMode ? 'Режим ТВ: Широкий экран' : 'Обычный режим');
+    if (!state.tvCinemaMode) {
+      document.body.classList.remove('cinema-reveal-top', 'cinema-reveal-right', 'cinema-reveal-left');
+    }
+    showTvCenterFeedback('📺', state.tvCinemaMode ? 'Широкий экран (подведите курсор к краю для панелей)' : 'Обычный режим');
   }
+
+  // Edge-hover reveal for top bar, right chat sidebar, and left nav in Wide Screen (tv-cinema-mode)
+  (function setupCinemaEdgeReveal() {
+    let hideTopTimer = null;
+    let hideRightTimer = null;
+    let hideLeftTimer = null;
+    const roomTopbar = document.querySelector('#view-room .room-topbar');
+    const roomSidebar = $('roomSidebar');
+    const navRail = document.querySelector('.nav-rail');
+
+    const isCinemaActive = () =>
+      state.tvCinemaMode &&
+      state.currentView === 'room' &&
+      !state.tvMode &&
+      window.innerWidth > 900 &&
+      !document.fullscreenElement &&
+      !document.webkitFullscreenElement;
+
+    const showEdge = (cls, timerSetter) => {
+      timerSetter(null);
+      document.body.classList.add(cls);
+    };
+
+    const scheduleHideEdge = (cls, getter, setter, guardFn) => {
+      if (getter()) clearTimeout(getter());
+      setter(setTimeout(() => {
+        if (guardFn && guardFn()) return;
+        document.body.classList.remove(cls);
+      }, 360));
+    };
+
+    let lastEdgeCheck = 0;
+    document.addEventListener('mousemove', (e) => {
+      if (!isCinemaActive()) return;
+      const now = Date.now();
+      if (now - lastEdgeCheck < 40) return;
+      lastEdgeCheck = now;
+
+      const x = e.clientX;
+      const y = e.clientY;
+      const vw = window.innerWidth;
+
+      // Top edge (<= 22px) -> reveal room topbar
+      if (y <= 22 || (roomTopbar && roomTopbar.matches(':hover'))) {
+        if (hideTopTimer) { clearTimeout(hideTopTimer); hideTopTimer = null; }
+        document.body.classList.add('cinema-reveal-top');
+      } else if (document.body.classList.contains('cinema-reveal-top') && y > 64) {
+        scheduleHideEdge('cinema-reveal-top', () => hideTopTimer, (v) => { hideTopTimer = v; }, () => roomTopbar && roomTopbar.matches(':hover'));
+      }
+
+      // Right edge (>= vw - 22px) -> reveal right chat sidebar
+      if (x >= vw - 22 || (roomSidebar && roomSidebar.matches(':hover'))) {
+        if (hideRightTimer) { clearTimeout(hideRightTimer); hideRightTimer = null; }
+        document.body.classList.add('cinema-reveal-right');
+      } else if (document.body.classList.contains('cinema-reveal-right') && x < vw - 370) {
+        scheduleHideEdge('cinema-reveal-right', () => hideRightTimer, (v) => { hideRightTimer = v; }, () => {
+          if (roomSidebar && roomSidebar.matches(':hover')) return true;
+          const ae = document.activeElement;
+          return !!(ae && roomSidebar && roomSidebar.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA'));
+        });
+      }
+
+      // Left edge (<= 16px) -> reveal left nav rail
+      if (x <= 16 || (navRail && navRail.matches(':hover'))) {
+        if (hideLeftTimer) { clearTimeout(hideLeftTimer); hideLeftTimer = null; }
+        document.body.classList.add('cinema-reveal-left');
+      } else if (document.body.classList.contains('cinema-reveal-left') && x > 92) {
+        scheduleHideEdge('cinema-reveal-left', () => hideLeftTimer, (v) => { hideLeftTimer = v; }, () => navRail && navRail.matches(':hover'));
+      }
+    }, { passive: true });
+
+    // Keep right sidebar open while typing in chat; hide once blurred if pointer isn't over it
+    roomSidebar?.addEventListener('focusout', () => {
+      if (!isCinemaActive()) return;
+      scheduleHideEdge('cinema-reveal-right', () => hideRightTimer, (v) => { hideRightTimer = v; }, () => {
+        if (roomSidebar.matches(':hover')) return true;
+        const ae = document.activeElement;
+        return !!(ae && roomSidebar.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA'));
+      });
+    });
+
+    document.addEventListener('mouseleave', () => {
+      if (!isCinemaActive()) return;
+      scheduleHideEdge('cinema-reveal-top', () => hideTopTimer, (v) => { hideTopTimer = v; });
+      scheduleHideEdge('cinema-reveal-left', () => hideLeftTimer, (v) => { hideLeftTimer = v; });
+      scheduleHideEdge('cinema-reveal-right', () => hideRightTimer, (v) => { hideRightTimer = v; }, () => {
+        const ae = document.activeElement;
+        return !!(ae && roomSidebar && roomSidebar.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA'));
+      });
+    });
+  })();
 
   function setSmartTvMode(enabled) {
     state.tvMode = !!enabled;
