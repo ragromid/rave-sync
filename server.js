@@ -10,6 +10,7 @@ const db = require('./src/db');
 const z01 = require('./src/z01');
 const rezka = require('./src/rezka');
 const kinogo = require('./src/kinogo');
+const filmcehennemi = require('./src/filmcehennemi');
 const webPush = require('./src/push');
 const {
   getOrCreateLocalSecret,
@@ -1314,14 +1315,21 @@ app.post('/api/z01/resolve', async (req, res) => {
     const proxiedQualities = {};
     const rawQKeys = Object.keys(resolved.qualities || {});
 
-    // For single-URL adaptive HLS master playlists (e.g. KinoGo), probe master.m3u8 to expose real quality selector options
-    if (resolved.streamType === 'hls' && rawQKeys.length <= 1 && resolved.url && /\.m3u8(\?|$)/i.test(resolved.url)) {
+    // For single-URL adaptive HLS master playlists (e.g. KinoGo, FilmCehennemi), probe master playlist to expose real quality selector options
+    if (resolved.streamType === 'hls' && rawQKeys.length <= 1 && resolved.url && (/\.m3u8(\?|$)|\/manifests\/|manifest\.php/i.test(resolved.url))) {
       try {
-        const probeHdrs = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' };
+        const probeHdrs = {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept': '*/*'
+        };
         for (const [k, v] of Object.entries(resolved.headers || {})) {
           if (!k.toLowerCase().startsWith('x-oulo-') && PROXY_ALLOWED_REQ_HEADERS.has(k.toLowerCase()) && typeof v === 'string') {
             probeHdrs[k] = v;
           }
+        }
+        if (resolved.headers && resolved.headers['X-Oulo-Sp'] && filmcehennemi.buildXSpHeader) {
+          const xSp = filmcehennemi.buildXSpHeader(resolved.headers['X-Oulo-Sp'], resolved.url);
+          if (xSp) probeHdrs['X-Sp'] = xSp;
         }
         const { response: mRes } = await safeFetchPublic(resolved.url, {
           headers: probeHdrs,
@@ -1551,6 +1559,12 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       }
     }
 
+    // Dynamic fresh X-Sp proof header for SetPlay / FastPlay same-origin manifest requests
+    if (customHeaders && customHeaders['X-Oulo-Sp'] && filmcehennemi.buildXSpHeader) {
+      const freshXSp = filmcehennemi.buildXSpHeader(customHeaders['X-Oulo-Sp'], targetUrl);
+      if (freshXSp) fetchHeaders['X-Sp'] = freshXSp;
+    }
+
     if (req.headers.range) {
       fetchHeaders['Range'] = req.headers.range;
     }
@@ -1570,10 +1584,10 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     const contentType = upstream.headers.get('content-type') || '';
 
-    // Check if this is an HLS M3U8 playlist
+    // Check if this is an HLS M3U8 playlist (including SetPlay/FastPlay .txt / manifest.php HLS manifests)
     const isM3u8 =
       /mpegurl|m3u8/i.test(contentType) ||
-      /\.m3u8(\?|$)/i.test(finalTargetUrl);
+      /\.m3u8(\?|$)|\/manifests\/|manifest\.php/i.test(finalTargetUrl);
 
     if (isM3u8) {
       const buf = Buffer.from(await upstream.arrayBuffer());

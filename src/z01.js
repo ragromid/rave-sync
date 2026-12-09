@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const rezka = require('./rezka');
 const kinogo = require('./kinogo');
+const filmcehennemi = require('./filmcehennemi');
 const { assertSafePublicUrl, safeFetchPublic } = require('./netsec');
 
 const TMDB_KEY = '4ef0d7355d9ffb5151e987764708ce96';
@@ -787,7 +788,7 @@ async function getZ01Sources(movie) {
     return (qRank[b.badge] || 0) - (qRank[a.badge] || 0);
   });
 
-  // Native HDRezka and KinoGo (ad-free direct HLS) sources inside the unified source list
+  // Native HDRezka, KinoGo (ad-free direct HLS), and FilmCehennemi (TR/EN 1080p) inside the unified source list
   sources.unshift(
     {
       key: 'hdrezka',
@@ -803,6 +804,14 @@ async function getZ01Sources(movie) {
       fullName: 'KinoGo (без рекламы)',
       badge: 'AD-FREE',
       url: 'kinogo://details',
+      show: true
+    },
+    {
+      key: 'filmcehennemi',
+      name: 'FilmCehennemi',
+      fullName: 'FilmCehennemi (TR / EN)',
+      badge: 'FHD',
+      url: 'filmcehennemi://details',
       show: true
     }
   );
@@ -1293,12 +1302,160 @@ async function handleKinogoBalancerQuery({ url, movie }) {
   }
 }
 
+async function handleFilmcehennemiBalancerQuery({ url, movie }) {
+  try {
+    const parsed = new URL(url.replace('filmcehennemi://', 'http://filmcehennemi.local/'));
+    const action = parsed.pathname.replace(/^\/+/, '');
+    const pageOverride = parsed.searchParams.get('page') || '';
+    const reqSeason = parseInt(parsed.searchParams.get('season') || '0', 10) || 0;
+    const reqAudioParam = parsed.searchParams.get('audio');
+    const reqAudio = reqAudioParam !== null ? parseInt(reqAudioParam, 10) : -1;
+
+    const ext = movie ? await resolveExternalIds(movie) : {};
+    const enriched = {
+      ...(movie || {}),
+      imdb_id: movie?.imdb_id || ext.imdb_id || '',
+      kinopoisk_id: movie?.kinopoisk_id || ext.kinopoisk_id || ''
+    };
+
+    const data = await filmcehennemi.getFilmcehennemiDetails(enriched);
+    if (!data) {
+      return {
+        error: `«${movie?.title || 'Видео'}» не найден в FilmCehennemi. Выберите другой источник.`,
+        videos: [],
+        seasons: [],
+        voices: [],
+        similars: []
+      };
+    }
+
+    // TV Series on FilmCehennemi
+    if (data.isSeries && Array.isArray(data.seasons) && data.seasons.length > 0) {
+      const sortedSeasons = [...data.seasons].sort((a, b) => Number(a.season) - Number(b.season));
+      const activeSeasonObj = sortedSeasons.find(s => Number(s.season) === reqSeason) || sortedSeasons[0];
+      const activeSeasonNum = Number(activeSeasonObj.season) || 1;
+      const tracks = Array.isArray(data.audioTracks) && data.audioTracks.length > 0
+        ? data.audioTracks
+        : [{ index: 0, name: 'Türkçe / Original', isDefault: true }];
+      const activeTrack = (reqAudio >= 0 ? tracks.find(t => t.index === reqAudio) : null) || tracks[0];
+      const encPage = encodeURIComponent(pageOverride || data.pageUrl || '');
+
+      const voices = tracks.map((t, idx) => ({
+        index: idx,
+        title: t.name,
+        rawTitle: t.rawName || t.name,
+        kind: /original|en/i.test(t.name) ? 'orig' : 'dub',
+        groupTitle: 'Озвучка',
+        url: `filmcehennemi://episodes?page=${encPage}&season=${activeSeasonNum}&audio=${t.index}`,
+        active: t.index === activeTrack.index
+      }));
+
+      const seasons = sortedSeasons.map((s, idx) => {
+        const sNum = Number(s.season) || (idx + 1);
+        return {
+          index: idx,
+          title: `Сезон ${sNum}`,
+          season: sNum,
+          url: `filmcehennemi://episodes?page=${encPage}&season=${sNum}&audio=${activeTrack.index}`,
+          active: sNum === activeSeasonNum
+        };
+      });
+
+      const videos = (activeSeasonObj.episodes || []).map((ep, idx) => ({
+        index: idx,
+        title: `Серия ${ep.episode}`,
+        voice_name: activeTrack.name,
+        season: activeSeasonNum,
+        episode: ep.episode,
+        quality: 'FHD',
+        method: 'call',
+        url: `filmcehennemi://play?page=${encodeURIComponent(ep.url)}&audio=${activeTrack.index}`,
+        qualities: {},
+        subtitles: [],
+        streamType: 'hls'
+      }));
+
+      return { videos, seasons, voices, similars: [] };
+    }
+
+    // Movie on FilmCehennemi
+    const stream = data.stream;
+    const tracks = Array.isArray(stream?.audioTracks) && stream.audioTracks.length > 0
+      ? stream.audioTracks
+      : [{ index: 0, name: 'Türkçe / Original' }];
+    const topQuality = (Array.isArray(stream?.qualities) && stream.qualities[0]) || '1080p';
+    const baseQualities = {};
+    if (Array.isArray(stream?.qualities) && stream.qualities.length > 1) {
+      for (const q of stream.qualities) baseQualities[q] = stream.masterUrl;
+    } else {
+      baseQualities[topQuality] = stream.masterUrl;
+    }
+
+    const videos = tracks.map((t, idx) => ({
+      index: idx,
+      title: t.name,
+      voice_name: t.name,
+      season: 0,
+      episode: 0,
+      quality: topQuality,
+      method: 'play',
+      url: stream.masterUrl,
+      headers: {
+        ...(stream.headers || {}),
+        'X-Oulo-Audio': String(t.index)
+      },
+      qualities: { ...baseQualities },
+      subtitles: stream.subtitles || [],
+      streamType: 'hls'
+    }));
+
+    return { videos, seasons: [], voices: [], similars: [] };
+  } catch (err) {
+    return {
+      error: `Ошибка FilmCehennemi: ${err.message}`,
+      videos: [],
+      seasons: [],
+      voices: [],
+      similars: []
+    };
+  }
+}
+
+async function handleFilmcehennemiStreamResolve({ url }) {
+  const parsed = new URL(url.replace('filmcehennemi://', 'http://filmcehennemi.local/'));
+  const epUrl = parsed.searchParams.get('page') || '';
+  const audioIdx = parseInt(parsed.searchParams.get('audio') || '0', 10);
+  if (!epUrl || !/^https?:\/\//i.test(epUrl)) {
+    throw new Error('Некорректная ссылка серии FilmCehennemi');
+  }
+  const stream = await filmcehennemi.resolvePageStream(epUrl);
+  if (!stream || !stream.masterUrl) {
+    throw new Error('Поток не найден на FilmCehennemi');
+  }
+  const safeAudioIdx = Number.isFinite(audioIdx) && audioIdx >= 0 ? audioIdx : (stream.audioTracks?.[0]?.index || 0);
+  const topQ = (stream.qualities && stream.qualities[0]) || '1080p';
+  const qualities = { [topQ]: stream.masterUrl };
+  return {
+    url: stream.masterUrl,
+    streamType: 'hls',
+    headers: {
+      ...(stream.headers || {}),
+      'X-Oulo-Audio': String(safeAudioIdx)
+    },
+    qualities,
+    subtitles: stream.subtitles || []
+  };
+}
+
 async function queryZ01Balancer({ url, movie, uid, depth = 0, prevSeasons = [], prevVoices = [] }) {
   if (typeof url === 'string' && url.startsWith('rezka://')) {
     return handleRezkaBalancerQuery({ url, movie, prevSeasons, prevVoices });
   }
   if (typeof url === 'string' && url.startsWith('kinogo://')) {
     return handleKinogoBalancerQuery({ url, movie });
+  }
+  if (typeof url === 'string' && url.startsWith('filmcehennemi://')) {
+    return handleFilmcehennemiBalancerQuery({ url, movie });
   }
   if (!url || depth > 4) {
     return { videos: [], seasons: prevSeasons, voices: prevVoices, similars: [] };
@@ -1499,6 +1656,9 @@ async function resolveZ01Stream({ url, method, headers, qualities, subtitles, ui
   if (typeof url === 'string' && url.startsWith('rezka://stream')) {
     return handleRezkaStreamResolve({ url });
   }
+  if (typeof url === 'string' && url.startsWith('filmcehennemi://play')) {
+    return handleFilmcehennemiStreamResolve({ url });
+  }
   const reqUid = uid || ('rave' + crypto.randomBytes(4).toString('hex'));
   let finalUrl = typeof url === 'string' ? url.split(' or ')[0].trim() : '';
   let finalHeaders = headers || null;
@@ -1564,7 +1724,7 @@ async function resolveZ01Stream({ url, method, headers, qualities, subtitles, ui
     throw new Error('Этого фильма нет на данном источнике (видео-заглушка)');
   }
 
-  const isHls = /\.m3u8(\?|$)/i.test(finalUrl) || finalUrl.includes('manifest.m3u8');
+  const isHls = /\.m3u8(\?|$)/i.test(finalUrl) || finalUrl.includes('manifest.m3u8') || /\/manifests\/|manifest\.php/i.test(finalUrl);
   return {
     url: finalUrl,
     streamType: isHls ? 'hls' : 'mp4',
