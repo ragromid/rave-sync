@@ -418,7 +418,7 @@ async function getCatalogFeed(category = 'trending', page = 1, lang = 'ru') {
       break;
   }
 
-  const results = (data.results || [])
+  let results = (data.results || [])
     .filter(x => x.media_type !== 'person' && (x.poster_path || x.backdrop_path))
     .map(x => {
       const card = normalizeCard(x, forceType);
@@ -429,6 +429,11 @@ async function getCatalogFeed(category = 'trending', page = 1, lang = 'ru') {
       }
       return card;
     });
+
+  // Exclude unreleased "Скоро / Yakında" titles from the Trending feed (they live in the dedicated Upcoming tab)
+  if (!category || category === 'trending') {
+    results = results.filter(card => !card.is_upcoming);
+  }
 
   // Enrich first 6 Hero-eligible items on page 1 immediately, and warm remaining page-1 logos in background
   if (Number(p) === 1 && results.length > 0) {
