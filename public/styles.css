@@ -6658,14 +6658,16 @@ body {
 }
 .yt-cinematics-canvas-full {
   position: fixed;
-  top: -24px;
-  left: -24px;
-  width: calc(100vw + 48px);
-  height: calc(100vh + 48px);
-  height: calc(100dvh + 48px);
+  top: -16px;
+  left: -16px;
+  width: calc(100vw + 32px);
+  height: calc(100vh + 32px);
+  height: calc(100dvh + 32px);
   z-index: 0;
   pointer-events: none;
-  filter: blur(18px);
+  /* Blur is already baked into the 160x90 scratch buffer; GPU bilinear upscale gives infinite smooth halo at 10x lower GPU cost */
+  image-rendering: auto;
+  contain: strict;
   opacity: 0;
   transition: opacity 0.65s ease;
 }
@@ -7415,10 +7417,26 @@ body.in-room-view[data-pic-preset="oled"] .yt-cinematics-canvas-full.active {
   max-width: 78%;
 }
 
-/* ================= CUSTOM MORPHING CINEMA CURSOR (FINE POINTER DESKTOP) ================= */
+/* ================= CUSTOM MORPHING CINEMA CURSOR (0MS DIRECT GPU COMPOSITOR, ZERO REFLOWS) ================= */
 @media (hover: hover) and (pointer: fine) {
   body.custom-cursor-active,
-  body.custom-cursor-active * {
+  body.custom-cursor-active a,
+  body.custom-cursor-active button,
+  body.custom-cursor-active input,
+  body.custom-cursor-active textarea,
+  body.custom-cursor-active select,
+  body.custom-cursor-active label,
+  body.custom-cursor-active video,
+  body.custom-cursor-active [role="button"],
+  body.custom-cursor-active [role="slider"],
+  body.custom-cursor-active .poster-card,
+  body.custom-cursor-active .room-card,
+  body.custom-cursor-active .z01-seg,
+  body.custom-cursor-active .z01-opt,
+  body.custom-cursor-active .ep-btn,
+  body.custom-cursor-active .tv-timeline-bar,
+  body.custom-cursor-active .user-row,
+  body.custom-cursor-active .dm-friend-meta {
     cursor: none !important;
   }
 }
@@ -7427,8 +7445,9 @@ body.in-room-view[data-pic-preset="oled"] .yt-cinematics-canvas-full.active {
   inset: 0;
   z-index: 999999;
   pointer-events: none;
+  contain: strict;
   opacity: 0;
-  transition: opacity 0.24s ease;
+  transition: opacity 0.18s ease;
 }
 body.custom-cursor-active .oulo-cursor.is-visible {
   opacity: 1;
@@ -7437,158 +7456,139 @@ body.in-room-view.cursor-hidden .oulo-cursor,
 body.tv-mode .oulo-cursor {
   opacity: 0 !important;
 }
-.oulo-cursor-dot,
-.oulo-cursor-ring {
+
+/* Single GPU-promoted position anchor: 0ms instant tracking, zero layout */
+.oulo-cursor-mover {
   position: fixed;
   top: 0;
   left: 0;
+  width: 0;
+  height: 0;
   pointer-events: none;
+  will-change: transform;
   transform: translate3d(-100px, -100px, 0);
 }
 
-/* Pinpoint center dot (0ms instant position tracking) */
-.oulo-cursor-dot {
-  width: 7px;
-  height: 7px;
-  margin-left: -3.5px;
-  margin-top: -3.5px;
-  border-radius: 99px;
-  background: #F3F5F8;
-  box-shadow: 0 0 8px rgba(0, 0, 0, 0.65);
-  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-              height 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-              margin 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-              border-radius 0.2s ease,
-              background-color 0.55s ease,
-              opacity 0.18s ease,
-              box-shadow 0.55s ease;
-}
-body.in-room-view.dynamic-accent-on .oulo-cursor-dot {
-  background: var(--scene-accent);
-  box-shadow: 0 0 10px rgba(var(--scene-accent-rgb), 0.45), 0 0 4px rgba(0, 0, 0, 0.75);
-}
-
-/* Morphing circular cinema ring & contextual icon lens */
+/* Fixed-size 48x48 morphing ring: ONLY transform & opacity animate -> ZERO reflows! */
 .oulo-cursor-ring {
-  width: 26px;
-  height: 26px;
-  margin-left: -13px;
-  margin-top: -13px;
+  position: absolute;
+  top: -24px;
+  left: -24px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
-  border: 1.5px solid rgba(243, 245, 248, 0.34);
-  background: rgba(9, 11, 14, 0.16);
+  border: 2px solid rgba(243, 245, 248, 0.42);
+  background: rgba(9, 11, 14, 0.18);
   display: flex;
   align-items: center;
   justify-content: center;
   color: #F3F5F8;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
-  transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-              height 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-              margin 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-              border-radius 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-              border-color 0.45s ease,
-              background-color 0.3s ease,
-              box-shadow 0.45s ease,
-              opacity 0.2s ease;
+  transform: scale(0.5);
+  will-change: transform, opacity;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 0.35s ease,
+              background-color 0.22s ease,
+              opacity 0.16s ease;
 }
 body.in-room-view.dynamic-accent-on .oulo-cursor-ring {
-  border-color: rgba(var(--scene-accent-rgb), 0.48);
+  border-color: rgba(var(--scene-accent-rgb), 0.56);
   color: var(--scene-accent);
 }
+
+/* Pinpoint center dot: fixed 8x8 box, ONLY transform & opacity animate */
+.oulo-cursor-dot {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #F3F5F8;
+  transform: scale(0.85);
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+              background-color 0.45s ease,
+              opacity 0.14s ease;
+}
+body.in-room-view.dynamic-accent-on .oulo-cursor-dot {
+  background: var(--scene-accent);
+}
+
+/* Pre-rendered icons toggled purely by opacity/transform (zero innerHTML DOM churn!) */
 .oulo-cursor-icon {
-  display: inline-flex;
+  position: absolute;
+  inset: 0;
+  display: flex;
   align-items: center;
   justify-content: center;
   opacity: 0;
   transform: scale(0.55);
-  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), color 0.45s ease;
+  transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .oulo-cursor-icon svg {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   display: block;
 }
 
 /* STATE: Interactive button / link / tab / pill */
 .oulo-cursor[data-mode="pointer"] .oulo-cursor-ring {
-  width: 36px;
-  height: 36px;
-  margin-left: -18px;
-  margin-top: -18px;
-  border-color: rgba(243, 245, 248, 0.65);
-  background: rgba(243, 245, 248, 0.1);
+  transform: scale(0.74);
+  border-color: rgba(243, 245, 248, 0.72);
+  background: rgba(243, 245, 248, 0.12);
 }
 body.in-room-view.dynamic-accent-on .oulo-cursor[data-mode="pointer"] .oulo-cursor-ring {
-  border-color: rgba(var(--scene-accent-rgb), 0.8);
-  background: rgba(var(--scene-accent-rgb), 0.14);
-  box-shadow: 0 0 16px rgba(var(--scene-accent-rgb), 0.22);
+  border-color: rgba(var(--scene-accent-rgb), 0.85);
+  background: rgba(var(--scene-accent-rgb), 0.16);
 }
 .oulo-cursor[data-mode="pointer"] .oulo-cursor-dot {
-  width: 5px;
-  height: 5px;
-  margin-left: -2.5px;
-  margin-top: -2.5px;
+  transform: scale(0.6);
 }
 
 /* STATE: Poster Card / Hero Peek / Room Card -> Cinema Play Lens */
 .oulo-cursor[data-mode="card"] .oulo-cursor-ring {
-  width: 46px;
-  height: 46px;
-  margin-left: -23px;
-  margin-top: -23px;
-  border-color: rgba(255, 255, 255, 0.55);
-  background: rgba(9, 11, 14, 0.78);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.65);
+  transform: scale(0.96);
+  border-color: rgba(255, 255, 255, 0.62);
+  background: rgba(9, 11, 14, 0.82);
   color: #ffffff;
 }
-.oulo-cursor[data-mode="card"] .oulo-cursor-icon {
+.oulo-cursor[data-mode="card"] .icon-play {
   opacity: 1;
   transform: scale(1);
 }
 .oulo-cursor[data-mode="card"] .oulo-cursor-dot {
   opacity: 0;
-  width: 2px;
-  height: 2px;
+  transform: scale(0.2);
 }
 
 /* STATE: Video Stage -> Play / Pause Cinema Badge */
 .oulo-cursor[data-mode="video-play"] .oulo-cursor-ring,
 .oulo-cursor[data-mode="video-pause"] .oulo-cursor-ring {
-  width: 44px;
-  height: 44px;
-  margin-left: -22px;
-  margin-top: -22px;
-  border-color: rgba(255, 255, 255, 0.36);
-  background: rgba(6, 7, 10, 0.66);
-  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.6);
+  transform: scale(0.92);
+  border-color: rgba(255, 255, 255, 0.42);
+  background: rgba(6, 7, 10, 0.72);
   color: #F3F5F8;
 }
 body.in-room-view.dynamic-accent-on .oulo-cursor[data-mode="video-play"] .oulo-cursor-ring,
 body.in-room-view.dynamic-accent-on .oulo-cursor[data-mode="video-pause"] .oulo-cursor-ring {
-  border-color: rgba(var(--scene-accent-rgb), 0.6);
+  border-color: rgba(var(--scene-accent-rgb), 0.68);
   color: var(--scene-accent);
-  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.65), 0 0 16px rgba(var(--scene-accent-rgb), 0.18);
 }
-.oulo-cursor[data-mode="video-play"] .oulo-cursor-icon,
-.oulo-cursor[data-mode="video-pause"] .oulo-cursor-icon {
+.oulo-cursor[data-mode="video-play"] .icon-play,
+.oulo-cursor[data-mode="video-pause"] .icon-pause {
   opacity: 1;
   transform: scale(1);
 }
 .oulo-cursor[data-mode="video-play"] .oulo-cursor-dot,
 .oulo-cursor[data-mode="video-pause"] .oulo-cursor-dot {
   opacity: 0;
+  transform: scale(0.2);
 }
 
-/* STATE: Timeline Scrub Bar -> Precision Playhead Pill */
+/* STATE: Timeline Scrub Bar -> Precision Playhead Pill (pure GPU scale, zero reflow!) */
 .oulo-cursor[data-mode="timeline"] .oulo-cursor-ring {
-  width: 6px;
-  height: 24px;
-  margin-left: -3px;
-  margin-top: -12px;
-  border-radius: 99px;
+  transform: scale(0.14, 0.52);
   border-color: transparent;
   background: var(--accent);
-  box-shadow: 0 0 12px rgba(var(--scene-accent-rgb), 0.5);
 }
 body.in-room-view.dynamic-accent-on .oulo-cursor[data-mode="timeline"] .oulo-cursor-ring {
   background: var(--scene-accent);
@@ -7597,16 +7597,11 @@ body.in-room-view.dynamic-accent-on .oulo-cursor[data-mode="timeline"] .oulo-cur
   opacity: 0;
 }
 
-/* STATE: Text Input / Search / Chat -> Crisp Minimal Caret I-Beam */
+/* STATE: Text Input / Search / Chat -> Crisp Minimal Caret I-Beam (pure GPU scale!) */
 .oulo-cursor[data-mode="text"] .oulo-cursor-ring {
-  width: 2px;
-  height: 20px;
-  margin-left: -1px;
-  margin-top: -10px;
-  border-radius: 2px;
-  border: none;
-  background: rgba(243, 245, 248, 0.88);
-  box-shadow: 0 0 6px rgba(0, 0, 0, 0.6);
+  transform: scale(0.05, 0.42);
+  border-color: transparent;
+  background: rgba(243, 245, 248, 0.92);
 }
 body.in-room-view.dynamic-accent-on .oulo-cursor[data-mode="text"] .oulo-cursor-ring {
   background: var(--scene-accent);
@@ -7615,13 +7610,9 @@ body.in-room-view.dynamic-accent-on .oulo-cursor[data-mode="text"] .oulo-cursor-
   opacity: 0;
 }
 
-/* STATE: Scrollable / Carousel Nav / Locked Upcoming */
+/* STATE: Disabled / Upcoming Locked */
 .oulo-cursor[data-mode="disabled"] .oulo-cursor-ring {
-  width: 22px;
-  height: 22px;
-  margin-left: -11px;
-  margin-top: -11px;
-  border-style: dashed;
+  transform: scale(0.42);
   border-color: rgba(255, 255, 255, 0.25);
   background: transparent;
 }
@@ -7629,32 +7620,23 @@ body.in-room-view.dynamic-accent-on .oulo-cursor[data-mode="text"] .oulo-cursor-
   opacity: 0.35;
 }
 
-/* STATE: Active Mouse Press -> Tactile Squeeze */
+/* STATE: Active Mouse Press -> Crisp Tactile Squeeze (pure GPU scale!) */
 .oulo-cursor.is-pressing .oulo-cursor-ring {
-  width: 20px;
-  height: 20px;
-  margin-left: -10px;
-  margin-top: -10px;
+  transform: scale(0.38);
+}
+.oulo-cursor.is-pressing[data-mode="pointer"] .oulo-cursor-ring {
+  transform: scale(0.58);
 }
 .oulo-cursor.is-pressing[data-mode="card"] .oulo-cursor-ring,
 .oulo-cursor.is-pressing[data-mode="video-play"] .oulo-cursor-ring,
 .oulo-cursor.is-pressing[data-mode="video-pause"] .oulo-cursor-ring {
-  width: 38px;
-  height: 38px;
-  margin-left: -19px;
-  margin-top: -19px;
+  transform: scale(0.8);
 }
 .oulo-cursor.is-pressing[data-mode="timeline"] .oulo-cursor-ring {
-  width: 8px;
-  height: 26px;
-  margin-left: -4px;
-  margin-top: -13px;
+  transform: scale(0.18, 0.56);
 }
 .oulo-cursor.is-pressing[data-mode="text"] .oulo-cursor-ring {
-  width: 2px;
-  height: 18px;
-  margin-left: -1px;
-  margin-top: -9px;
+  transform: scale(0.05, 0.36);
 }
 
 @media (hover: none), (pointer: coarse) {

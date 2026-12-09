@@ -8391,6 +8391,14 @@
     let ambientTimer = null;
     let hasPaintedFrame = false;
     let ambientEnabled = localStorage.getItem('oulo_ambient_mode') !== '0';
+    let cachedWrapRect = null;
+    function refreshCachedRect() {
+      const r = playerWrap.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        cachedWrapRect = { left: r.left, top: r.top, width: r.width, height: r.height };
+      }
+      return cachedWrapRect;
+    }
 
     function isAmbientAllowed() {
       if (!ambientEnabled) return false;
@@ -8441,10 +8449,10 @@
       }
       if (!force && (mainVideo.paused || mainVideo.ended)) return;
 
-      const r = playerWrap.getBoundingClientRect();
+      const r = (force || !cachedWrapRect) ? refreshCachedRect() : cachedWrapRect;
       const winW = window.innerWidth || 1;
       const winH = window.innerHeight || 1;
-      if (r.width <= 0 || r.height <= 0) return;
+      if (!r || r.width <= 0 || r.height <= 0) return;
 
       const cw = canvas.width;
       const ch = canvas.height;
@@ -8468,10 +8476,10 @@
       bctx.fillStyle = '#06070A';
       bctx.fillRect(0, 0, cw, ch);
       try {
-        // Subtle 4-6% bleed beyond exact video rect + 11px blur on 160x90 = silky ~110px smooth halo around any aspect ratio
-        const padX = Math.max(2.5, Math.min(7, dw * 0.045));
-        const padY = Math.max(2.5, Math.min(7, dh * 0.065));
-        bctx.filter = 'blur(10px) saturate(1.7) brightness(1.12)';
+        // Subtle 4-6% bleed beyond exact video rect + 13px blur on 160x90 = silky smooth halo without expensive full-screen CSS blur
+        const padX = Math.max(3, Math.min(8, dw * 0.05));
+        const padY = Math.max(3, Math.min(8, dh * 0.07));
+        bctx.filter = 'blur(13px) saturate(1.75) brightness(1.12)';
         bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
       } catch {
         bctx.restore();
@@ -9023,59 +9031,28 @@
     syncCinemaTheaterUi();
   })();
 
-  // ================= CUSTOM MORPHING CINEMA CURSOR (FINE POINTER DESKTOP) =================
+  // ================= CUSTOM MORPHING CINEMA CURSOR (0MS DIRECT GPU COMPOSITOR, ZERO REFLOWS) =================
   (function initCustomCinemaCursor() {
     const cursorEl = $('ouloCursor');
-    const ringEl = $('ouloCursorRing');
-    const dotEl = $('ouloCursorDot');
-    const iconEl = $('ouloCursorIcon');
-    if (!cursorEl || !ringEl || !dotEl || !iconEl) return;
+    const moverEl = $('ouloCursorMover');
+    if (!cursorEl || !moverEl) return;
 
     const finePointerMq = window.matchMedia ? window.matchMedia('(hover: hover) and (pointer: fine)') : null;
     if (finePointerMq && !finePointerMq.matches) return;
 
-    const CURSOR_ICONS = {
-      card: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="7 5 20 12 7 19 7 5"/></svg>',
-      'video-play': '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="7 5 20 12 7 19 7 5"/></svg>',
-      'video-pause': '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>'
-    };
-
     let active = false;
-    let targetX = -100;
-    let targetY = -100;
-    let ringX = -100;
-    let ringY = -100;
-    let rafId = 0;
+    let visible = false;
     let currentMode = 'default';
     let lastHoverTarget = null;
 
     function resolveCursorMode(el) {
       if (!el || el.nodeType !== 1) return 'default';
-      // 1. Disabled / locked upcoming controls
-      if (el.closest(':disabled, .upcoming-locked, [aria-disabled="true"]')) {
-        return 'disabled';
-      }
-      // 2. Timeline scrub bar -> precision vertical playhead pill
-      if (el.closest('#tvTimelineBar, .tv-timeline-bar')) {
-        return 'timeline';
-      }
-      // 3. Text inputs / editable fields -> crisp I-beam caret
-      if (el.closest('input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]), textarea, [contenteditable="true"]')) {
-        return 'text';
-      }
-      // 4. Hero peek side banners -> Cinema Play Lens (even though they are <button>)
-      if (el.closest('.hero-peek')) {
-        return 'card';
-      }
-      // 5. Interactive buttons / controls / links / switches / tabs -> expanded tinted ring
-      if (el.closest('button, a, label.switch-ui, select, [role="button"], .z01-seg, .z01-opt, .ep-btn, .side-tab, .m-rtab, .cat-pill, .nav-item, .user-chip, .cinema-preset-pill, .dm-friend-meta, .user-row')) {
-        return 'pointer';
-      }
-      // 6. Movie poster cards / room cards -> Cinema Play Lens
-      if (el.closest('.poster-card, .room-card')) {
-        return 'card';
-      }
-      // 7. Direct video canvas (when stream loaded & not over OSD/buttons) -> Play / Pause Cinema Badge
+      if (el.closest(':disabled, .upcoming-locked, [aria-disabled="true"]')) return 'disabled';
+      if (el.closest('#tvTimelineBar, .tv-timeline-bar')) return 'timeline';
+      if (el.closest('input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]), textarea, [contenteditable="true"]')) return 'text';
+      if (el.closest('.hero-peek')) return 'card';
+      if (el.closest('button, a, label.switch-ui, select, [role="button"], .z01-seg, .z01-opt, .ep-btn, .side-tab, .m-rtab, .cat-pill, .nav-item, .user-chip, .cinema-preset-pill, .dm-friend-meta, .user-row')) return 'pointer';
+      if (el.closest('.poster-card, .room-card')) return 'card';
       if (el.closest('#playerWrapper') && !el.closest('.tv-player-osd, .player-overlay, .next-ep-prompt, .unmute-sync-btn') && state.loadedStreamKey) {
         return mainVideo && mainVideo.paused ? 'video-play' : 'video-pause';
       }
@@ -9086,63 +9063,47 @@
       if (mode === currentMode) return;
       currentMode = mode;
       cursorEl.dataset.mode = mode;
-      iconEl.innerHTML = CURSOR_ICONS[mode] || '';
     }
 
-    function tickCursor() {
-      rafId = 0;
-      const instant = prefersReducedMotion() || currentMode === 'text' || currentMode === 'timeline';
-      const ease = instant ? 1 : 0.36;
-      ringX += (targetX - ringX) * ease;
-      ringY += (targetY - ringY) * ease;
-
-      ringEl.style.transform = `translate3d(${ringX.toFixed(1)}px, ${ringY.toFixed(1)}px, 0)`;
-
-      const dx = Math.abs(targetX - ringX);
-      const dy = Math.abs(targetY - ringY);
-      if (dx > 0.35 || dy > 0.35) {
-        rafId = requestAnimationFrame(tickCursor);
-      } else {
-        ringX = targetX;
-        ringY = targetY;
-        ringEl.style.transform = `translate3d(${ringX}px, ${ringY}px, 0)`;
-      }
-    }
-
-    function ensureActive(x, y) {
-      if (state.tvMode) return;
-      if (!active) {
-        active = true;
-        ringX = x;
-        ringY = y;
-        document.body.classList.add('custom-cursor-active');
-      }
-      cursorEl.classList.add('is-visible');
-    }
-
-    document.addEventListener('pointermove', (e) => {
+    function onMove(e) {
       if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') {
         if (active) {
           active = false;
+          visible = false;
           document.body.classList.remove('custom-cursor-active');
           cursorEl.classList.remove('is-visible');
         }
         return;
       }
-      targetX = e.clientX;
-      targetY = e.clientY;
-      ensureActive(targetX, targetY);
+      if (state.tvMode) return;
 
-      // Pinpoint dot tracks at 0ms latency
-      dotEl.style.transform = `translate3d(${targetX}px, ${targetY}px, 0)`;
+      // 0ms direct compositor position write (zero rAF lag, zero lerp trail!)
+      moverEl.style.transform = `translate3d(${e.clientX}px,${e.clientY}px,0)`;
 
-      lastHoverTarget = e.target;
-      applyCursorMode(resolveCursorMode(e.target));
-
-      if (!rafId) {
-        rafId = requestAnimationFrame(tickCursor);
+      if (!active) {
+        active = true;
+        document.body.classList.add('custom-cursor-active');
       }
-    }, { passive: true });
+      if (!visible) {
+        visible = true;
+        cursorEl.classList.add('is-visible');
+      }
+
+      // Skip DOM selector walks when still moving over the exact same element (~95% of events!)
+      if (e.target !== lastHoverTarget) {
+        lastHoverTarget = e.target;
+        applyCursorMode(resolveCursorMode(e.target));
+      }
+    }
+
+    // Use pointerrawupdate on Chromium for lowest possible hardware-poll latency when available
+    if ('onpointerrawupdate' in window) {
+      document.addEventListener('pointerrawupdate', (e) => {
+        if (state.tvMode || (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen')) return;
+        moverEl.style.transform = `translate3d(${e.clientX}px,${e.clientY}px,0)`;
+      }, { passive: true });
+    }
+    document.addEventListener('pointermove', onMove, { passive: true });
 
     document.addEventListener('pointerdown', (e) => {
       if (!active || (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen')) return;
@@ -9157,13 +9118,14 @@
     }, { passive: true });
 
     document.addEventListener('mouseleave', () => {
+      visible = false;
       cursorEl.classList.remove('is-visible', 'is-pressing');
     });
     window.addEventListener('blur', () => {
+      visible = false;
       cursorEl.classList.remove('is-visible', 'is-pressing');
     });
 
-    // Keep video play/pause icon in sync immediately when playback toggles while hovering video
     const refreshVideoHoverMode = () => {
       if (!active || !lastHoverTarget) return;
       if (currentMode === 'video-play' || currentMode === 'video-pause') {
@@ -9173,7 +9135,6 @@
     mainVideo.addEventListener('play', refreshVideoHoverMode);
     mainVideo.addEventListener('pause', refreshVideoHoverMode);
 
-    // Move cursor into Fullscreen top-layer container so it stays visible in fullscreen video!
     const syncCursorHost = () => {
       const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
       const host = fsEl || document.body;
