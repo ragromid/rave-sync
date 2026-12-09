@@ -3796,6 +3796,11 @@
           headers: item.headers,
           qualities: item.qualities,
           subtitles: item.subtitles,
+          defaultSubtitle: item.defaultSubtitle || '',
+          imdb_id: state.z01.movie?.imdb_id || '',
+          season: item.season || (state.z01.seasons[state.z01.activeSeasonIdx] ? state.z01.activeSeasonIdx + 1 : 0),
+          episode: item.episode || 0,
+          lang: OULO_LANG,
           uid: state.z01.uid
         })
       });
@@ -3823,7 +3828,7 @@
 
       const activeSource = state.z01.sources.find(s => s.key === state.z01.activeSourceKey);
       const streamUrl = pickStreamUrl(resolved);
-      const isHlsResolved = /\.m3u8(\?|$)/i.test(resolved.url || '') || String(resolved.url || '').includes('manifest.m3u8');
+      const isHlsResolved = /\.m3u8(\?|$)|\/manifests\/|manifest\.php/i.test(resolved.url || '') || String(resolved.url || '').includes('manifest.m3u8');
 
       const newMedia = {
         type: 'z01',
@@ -3844,7 +3849,8 @@
         recommendedUrl: resolved.recommendedUrl,
         streamUrl,
         streamType: isHlsResolved ? 'hls' : (resolved.streamType || 'hls'),
-        subtitles: resolved.subtitles || []
+        subtitles: resolved.subtitles || [],
+        defaultSubtitle: resolved.defaultSubtitle || item.defaultSubtitle || ''
       };
 
       // Determine resume timestamp from mobile restore snapshot or saved movie progress (if same episode)
@@ -4082,7 +4088,7 @@
                 ? state.room.media.needsProxy
                 : (state.room.media.recommendedUrl === state.room.media.proxyUrl);
               const nextRecommended = needsProxy ? (qObj.proxy || qObj.raw) : qObj.raw;
-              const isHlsUrl = /\.m3u8(\?|$)/i.test(qObj.raw) || String(qObj.raw).includes('manifest.m3u8');
+              const isHlsUrl = /\.m3u8(\?|$)|\/manifests\/|manifest\.php/i.test(qObj.raw) || String(qObj.raw).includes('manifest.m3u8');
 
               state.room.media.rawUrl = qObj.raw;
               state.room.media.proxyUrl = qObj.proxy;
@@ -4193,7 +4199,199 @@
     return ytApiPromise;
   }
 
+  // ================= PLAYER SUBTITLES (WebVTT TRACKS + CC MENU + TR AUTO-SUBTITLES) =================
+  let currentSubList = [];
+  let activeSubIndex = -1;
+
+  function clearPlayerSubtitles() {
+    currentSubList = [];
+    activeSubIndex = -1;
+    const video = $('mainVideo');
+    if (video) {
+      Array.from(video.querySelectorAll('track[data-oulo-sub]')).forEach(t => t.remove());
+      try {
+        for (let i = 0; i < video.textTracks.length; i++) {
+          video.textTracks[i].mode = 'disabled';
+        }
+      } catch {}
+    }
+    const menu = $('tvSubtitleMenu');
+    const btn = $('tvSubtitlesBtn');
+    if (menu) { menu.innerHTML = ''; menu.classList.add('hidden'); }
+    if (btn) { btn.classList.remove('active'); btn.classList.add('hidden'); }
+  }
+
+  function selectPlayerSubtitle(idx, announce = false) {
+    const video = $('mainVideo');
+    const menu = $('tvSubtitleMenu');
+    const btn = $('tvSubtitlesBtn');
+    const lbl = $('tvSubtitlesLbl');
+    if (!video) return;
+
+    const safeIdx = (idx >= 0 && idx < currentSubList.length) ? idx : -1;
+    activeSubIndex = safeIdx;
+
+    const trackEls = Array.from(video.querySelectorAll('track[data-oulo-sub]'));
+    trackEls.forEach((trEl, i) => {
+      if (trEl.track) {
+        trEl.track.mode = (i === safeIdx) ? 'showing' : 'disabled';
+      }
+    });
+    // Also ensure any other browser/HLS native textTracks stay disabled to prevent double captions
+    try {
+      const ownedTracks = new Set(trackEls.map(t => t.track));
+      for (let i = 0; i < video.textTracks.length; i++) {
+        if (!ownedTracks.has(video.textTracks[i])) {
+          video.textTracks[i].mode = 'disabled';
+        }
+      }
+    } catch {}
+
+    if (btn) btn.classList.toggle('active', safeIdx >= 0);
+    if (lbl) {
+      if (safeIdx >= 0) {
+        const s = currentSubList[safeIdx];
+        lbl.textContent = s.lang === 'tr' ? 'TR' : (s.lang === 'en' ? 'EN' : 'CC');
+      } else {
+        lbl.textContent = 'CC';
+      }
+    }
+    if (menu) {
+      menu.querySelectorAll('.tv-sub-opt').forEach(el => {
+        el.classList.toggle('active', Number(el.dataset.subIdx) === safeIdx);
+      });
+    }
+    if (announce) {
+      if (safeIdx >= 0) showToast(`Субтитры: ${currentSubList[safeIdx].label}`);
+      else showToast('Субтитры выключены');
+    }
+  }
+
+  function renderSubtitleMenu() {
+    const menu = $('tvSubtitleMenu');
+    const btn = $('tvSubtitlesBtn');
+    if (!menu || !btn) return;
+    if (!currentSubList.length) {
+      btn.classList.add('hidden');
+      menu.classList.add('hidden');
+      return;
+    }
+    btn.classList.remove('hidden');
+    menu.innerHTML = '';
+
+    const offBtn = document.createElement('button');
+    offBtn.type = 'button';
+    offBtn.className = `tv-sub-opt ${activeSubIndex === -1 ? 'active' : ''}`;
+    offBtn.dataset.subIdx = '-1';
+    offBtn.innerHTML = `<span>${OULO_LANG === 'tr' ? 'Kapalı' : 'Выкл'}</span><span class="sub-check">✓</span>`;
+    offBtn.onclick = (e) => {
+      e.stopPropagation();
+      selectPlayerSubtitle(-1, true);
+      menu.classList.add('hidden');
+    };
+    menu.appendChild(offBtn);
+
+    currentSubList.forEach((s, idx) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `tv-sub-opt ${idx === activeSubIndex ? 'active' : ''}`;
+      b.dataset.subIdx = String(idx);
+      b.innerHTML = `<span>${esc(s.label || 'Altyazı')}</span><span class="sub-check">✓</span>`;
+      b.onclick = (e) => {
+        e.stopPropagation();
+        selectPlayerSubtitle(idx, true);
+        menu.classList.add('hidden');
+      };
+      menu.appendChild(b);
+    });
+  }
+
+  function mountPlayerSubtitles(subs, defaultSubPref = '') {
+    const video = $('mainVideo');
+    if (!video) return;
+    clearPlayerSubtitles();
+
+    const valid = (Array.isArray(subs) ? subs : []).filter(s => s && s.url);
+    if (valid.length === 0) return;
+
+    currentSubList = valid;
+    valid.forEach((s, idx) => {
+      const tr = document.createElement('track');
+      tr.setAttribute('data-oulo-sub', '1');
+      tr.kind = 'subtitles';
+      tr.label = s.label || `Altyazı ${idx + 1}`;
+      tr.srclang = (s.lang || 'tr').split('-')[0];
+      tr.src = s.url;
+      video.appendChild(tr);
+    });
+
+    // Auto-select Turkish subtitles when user chose "Orijinal + Türkçe Altyazı" (defaultSubtitle === 'tr')
+    let autoIdx = -1;
+    if (defaultSubPref === 'tr') {
+      autoIdx = valid.findIndex(s => s.lang === 'tr' && !s.forced);
+      if (autoIdx === -1) autoIdx = valid.findIndex(s => /t[uü]rk[cç]e/i.test(s.label || '') && !/zorunlu|forced/i.test(s.label || ''));
+      if (autoIdx === -1) autoIdx = 0;
+    }
+
+    renderSubtitleMenu();
+    // Apply track mode immediately and once more after browser registers <track> nodes
+    selectPlayerSubtitle(autoIdx, false);
+    setTimeout(() => {
+      if (currentSubList === valid) selectPlayerSubtitle(activeSubIndex, false);
+    }, 180);
+  }
+
+  async function applyPlayerSubtitles(media) {
+    if (!media) {
+      clearPlayerSubtitles();
+      return;
+    }
+    const existing = Array.isArray(media.subtitles) ? media.subtitles.filter(s => s && s.url) : [];
+    const wantTr = media.defaultSubtitle === 'tr' || /t[uü]rk[cç]e altyaz/i.test(media.voiceName || '');
+    const defaultPref = wantTr ? 'tr' : '';
+
+    if (existing.length > 0) {
+      mountPlayerSubtitles(existing, defaultPref);
+      return;
+    }
+
+    clearPlayerSubtitles();
+    // On /tr/ version, automatically fetch universal Turkish subtitles by IMDb ID even if stream didn't bundle VTTs
+    const imdbId = media.movie?.imdb_id || state.z01?.movie?.imdb_id || '';
+    if (OULO_LANG === 'tr' && /^tt\d{6,}$/i.test(imdbId)) {
+      const streamKeyAtStart = state.loadedStreamKey;
+      try {
+        const q = new URLSearchParams({
+          imdb: imdbId,
+          season: String(media.season || 0),
+          episode: String(media.episode || 0)
+        });
+        const data = await api(`/api/subtitles/tr?${q.toString()}`);
+        if (state.loadedStreamKey !== streamKeyAtStart) return;
+        if (Array.isArray(data?.subtitles) && data.subtitles.length > 0) {
+          media.subtitles = data.subtitles;
+          mountPlayerSubtitles(data.subtitles, defaultPref);
+        }
+      } catch {}
+    }
+  }
+
+  $('tvSubtitlesBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const menu = $('tvSubtitleMenu');
+    if (!menu || !currentSubList.length) return;
+    menu.classList.toggle('hidden');
+    wakeTvOsd(false);
+  });
+  document.addEventListener('click', (e) => {
+    const menu = $('tvSubtitleMenu');
+    if (menu && !menu.classList.contains('hidden') && !e.target.closest('.tv-sub-wrap')) {
+      menu.classList.add('hidden');
+    }
+  });
+
   function destroyPlayers() {
+    clearPlayerSubtitles();
     state.loadedStreamKey = '';
     if (state.hls) {
       try { state.hls.destroy(); } catch {}
@@ -4237,6 +4435,7 @@
     const balTag = media.balancerName ? ` [${media.balancerName}]` : '';
     const voiceTag = media.voiceName ? ` · ${media.voiceName}` : '';
     $('roomSubText').textContent = `${media.title || 'Видео'}${epTag}${voiceTag}${balTag}`;
+    applyPlayerSubtitles(media);
 
     // Case 1: YouTube (with real IFrame Player API sync & strict 11-char ID validation)
     if (media.streamType === 'youtube' || media.youtubeId) {
@@ -4362,6 +4561,7 @@
         }
         const hls = new Hls({
           enableWorker: true,
+          enableWebVTT: false,
           lowLatencyMode: false,
           maxBufferLength: 35,
           maxMaxBufferLength: 90,
@@ -5769,6 +5969,14 @@
           window.__ouloToggleCinemaTheater();
         }
         return;
+      }
+      if ((e.code === 'KeyC' || key.toLowerCase() === 'c' || key.toLowerCase() === 'с') && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+        if (currentSubList.length > 0) {
+          e.preventDefault();
+          const nextIdx = activeSubIndex >= 0 ? -1 : 0;
+          selectPlayerSubtitle(nextIdx, true);
+          return;
+        }
       }
     }
   });

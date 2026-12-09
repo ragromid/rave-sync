@@ -14,7 +14,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://imagetmdb.com" crossorigin />
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
-  <link rel="stylesheet" href="/styles.css?v=20261209_oulo_79" />
+  <link rel="stylesheet" href="/styles.css?v=20261209_oulo_80" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -460,6 +460,13 @@
                       </div>
                     </div>
                     <div class="tv-controls-right">
+                      <div class="tv-sub-wrap">
+                        <button type="button" id="tvSubtitlesBtn" class="tv-ctrl-btn tv-focusable hidden" title="Субтитры (C)">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 15h4M13 15h4M7 11h2M11 11h6"/></svg>
+                          <span class="tv-ctrl-lbl" id="tvSubtitlesLbl">CC</span>
+                        </button>
+                        <div id="tvSubtitleMenu" class="tv-subtitle-menu hidden" role="menu" aria-label="Субтитры"></div>
+                      </div>
                       <button type="button" id="tvSourceBtn" class="tv-ctrl-btn tv-focusable" title="Озвучка, серии и источник">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
                         <span class="tv-ctrl-lbl">Озвучка</span>
@@ -1457,11 +1464,11 @@
       var isTr = /^\/tr(\/|$)/i.test(window.location.pathname || '/');
       if (isTr) {
         var trScript = document.createElement('script');
-        trScript.src = '/tr.js?v=20261209_oulo_79';
+        trScript.src = '/tr.js?v=20261209_oulo_80';
         document.body.appendChild(trScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261209_oulo_79';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261209_oulo_80';
       document.body.appendChild(s);
     })();
   </script>

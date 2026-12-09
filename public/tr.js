@@ -72,6 +72,11 @@
     'Пауза': 'Duraklatıldı',
     '10с': '10s',
     'Озвучка': 'Seslendirme',
+    'Озвучка и серии': 'Seslendirme ve Bölümler',
+    'Субтитры': 'Altyazı',
+    'Субтитры (C)': 'Altyazı (C)',
+    'Субтитры выключены': 'Altyazı kapalı',
+    'Извлекаем поток видео...': 'Video akışı hazırlanıyor...',
     'Источник': 'Kaynak',
     'Качество': 'Kalite',
     'Сезон': 'Sezon',
@@ -353,7 +358,9 @@
     [/^Этого фильма нет на данном источнике.*$/i, 'Bu film seçili kaynakta mevcut değil'],
     [/^Этого фильма нет на HDRezka$/i, 'Bu film HDRezka kaynağında mevcut değil'],
     [/^Выход из комнаты\.\.\.$/i, 'Odadan çıkılıyor...'],
-    [/^Переключаем на (.+)\.\.\.$/i, '$1 kaynağına geçiliyor...']
+    [/^Переключаем на (.+)\.\.\.$/i, '$1 kaynağına geçiliyor...'],
+    [/^Субтитры:\s*(.+)$/i, 'Altyazı: $1'],
+    [/^Качество:\s*(.+)$/i, 'Kalite: $1']
   ];
 
   function translateText(raw) {

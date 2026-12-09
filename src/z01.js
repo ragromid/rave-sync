@@ -1362,14 +1362,62 @@ async function handleKinogoBalancerQuery({ url, movie }) {
   }
 }
 
+function buildFilmcehennemiVoiceChoices(audioTracks) {
+  const raw = Array.isArray(audioTracks) && audioTracks.length > 0
+    ? audioTracks
+    : [{ index: 0, name: 'Türkçe / Original', lang: 'tur', isDefault: true }];
+
+  const isTrTrack = (t) => /t[uü]rk[cç]e|dublaj/i.test(t.name || '') || t.lang === 'tur' || t.lang === 'tr';
+  const dubTrack = raw.find(isTrTrack) || null;
+  const origTrack = raw.find(t => !isTrTrack(t)) || (!dubTrack ? raw[0] : null);
+
+  const choices = [];
+  if (dubTrack) {
+    choices.push({
+      id: `dub_${dubTrack.index}`,
+      audioIdx: dubTrack.index,
+      title: 'Türkçe Dublaj',
+      rawTitle: dubTrack.rawName || 'Türkçe Dublaj',
+      kind: 'dub',
+      defaultSubtitle: ''
+    });
+  }
+  if (origTrack) {
+    choices.push({
+      id: `orig_sub_${origTrack.index}`,
+      audioIdx: origTrack.index,
+      title: 'Orijinal + Türkçe Altyazı',
+      rawTitle: 'Orijinal + Türkçe Altyazı',
+      kind: 'sub',
+      defaultSubtitle: 'tr'
+    });
+    choices.push({
+      id: `orig_${origTrack.index}`,
+      audioIdx: origTrack.index,
+      title: 'Orijinal (Altyazısız)',
+      rawTitle: origTrack.rawName || 'Original (EN)',
+      kind: 'orig',
+      defaultSubtitle: ''
+    });
+  }
+  return choices.length > 0 ? choices : [{
+    id: 'default_0',
+    audioIdx: 0,
+    title: 'Orijinal + Türkçe Altyazı',
+    rawTitle: 'Orijinal + Türkçe Altyazı',
+    kind: 'sub',
+    defaultSubtitle: 'tr'
+  }];
+}
+
 async function handleFilmcehennemiBalancerQuery({ url, movie }) {
   try {
     const parsed = new URL(url.replace('filmcehennemi://', 'http://filmcehennemi.local/'));
-    const action = parsed.pathname.replace(/^\/+/, '');
     const pageOverride = parsed.searchParams.get('page') || '';
     const reqSeason = parseInt(parsed.searchParams.get('season') || '0', 10) || 0;
     const reqAudioParam = parsed.searchParams.get('audio');
     const reqAudio = reqAudioParam !== null ? parseInt(reqAudioParam, 10) : -1;
+    const reqSub = parsed.searchParams.get('sub') || '';
 
     const ext = movie ? await resolveExternalIds(movie) : {};
     const enriched = {
@@ -1394,20 +1442,21 @@ async function handleFilmcehennemiBalancerQuery({ url, movie }) {
       const sortedSeasons = [...data.seasons].sort((a, b) => Number(a.season) - Number(b.season));
       const activeSeasonObj = sortedSeasons.find(s => Number(s.season) === reqSeason) || sortedSeasons[0];
       const activeSeasonNum = Number(activeSeasonObj.season) || 1;
-      const tracks = Array.isArray(data.audioTracks) && data.audioTracks.length > 0
-        ? data.audioTracks
-        : [{ index: 0, name: 'Türkçe / Original', isDefault: true }];
-      const activeTrack = (reqAudio >= 0 ? tracks.find(t => t.index === reqAudio) : null) || tracks[0];
+      const choices = buildFilmcehennemiVoiceChoices(data.audioTracks);
+      const activeChoice = (reqAudio >= 0
+        ? choices.find(c => c.audioIdx === reqAudio && c.defaultSubtitle === reqSub)
+          || choices.find(c => c.audioIdx === reqAudio)
+        : null) || choices[0];
       const encPage = encodeURIComponent(pageOverride || data.pageUrl || '');
 
-      const voices = tracks.map((t, idx) => ({
+      const voices = choices.map((c, idx) => ({
         index: idx,
-        title: t.name,
-        rawTitle: t.rawName || t.name,
-        kind: /original|en/i.test(t.name) ? 'orig' : 'dub',
-        groupTitle: 'Озвучка',
-        url: `filmcehennemi://episodes?page=${encPage}&season=${activeSeasonNum}&audio=${t.index}`,
-        active: t.index === activeTrack.index
+        title: c.title,
+        rawTitle: c.rawTitle,
+        kind: c.kind,
+        groupTitle: 'Seslendirme',
+        url: `filmcehennemi://episodes?page=${encPage}&season=${activeSeasonNum}&audio=${c.audioIdx}&sub=${encodeURIComponent(c.defaultSubtitle)}`,
+        active: c.id === activeChoice.id
       }));
 
       const seasons = sortedSeasons.map((s, idx) => {
@@ -1416,7 +1465,7 @@ async function handleFilmcehennemiBalancerQuery({ url, movie }) {
           index: idx,
           title: `Сезон ${sNum}`,
           season: sNum,
-          url: `filmcehennemi://episodes?page=${encPage}&season=${sNum}&audio=${activeTrack.index}`,
+          url: `filmcehennemi://episodes?page=${encPage}&season=${sNum}&audio=${activeChoice.audioIdx}&sub=${encodeURIComponent(activeChoice.defaultSubtitle)}`,
           active: sNum === activeSeasonNum
         };
       });
@@ -1424,12 +1473,13 @@ async function handleFilmcehennemiBalancerQuery({ url, movie }) {
       const videos = (activeSeasonObj.episodes || []).map((ep, idx) => ({
         index: idx,
         title: `Серия ${ep.episode}`,
-        voice_name: activeTrack.name,
+        voice_name: activeChoice.title,
         season: activeSeasonNum,
         episode: ep.episode,
         quality: 'FHD',
         method: 'call',
-        url: `filmcehennemi://play?page=${encodeURIComponent(ep.url)}&audio=${activeTrack.index}`,
+        url: `filmcehennemi://play?page=${encodeURIComponent(ep.url)}&audio=${activeChoice.audioIdx}&sub=${encodeURIComponent(activeChoice.defaultSubtitle)}`,
+        defaultSubtitle: activeChoice.defaultSubtitle,
         qualities: {},
         subtitles: [],
         streamType: 'hls'
@@ -1440,9 +1490,7 @@ async function handleFilmcehennemiBalancerQuery({ url, movie }) {
 
     // Movie on FilmCehennemi
     const stream = data.stream;
-    const tracks = Array.isArray(stream?.audioTracks) && stream.audioTracks.length > 0
-      ? stream.audioTracks
-      : [{ index: 0, name: 'Türkçe / Original' }];
+    const choices = buildFilmcehennemiVoiceChoices(stream?.audioTracks);
     const topQuality = (Array.isArray(stream?.qualities) && stream.qualities[0]) || '1080p';
     const baseQualities = {};
     if (Array.isArray(stream?.qualities) && stream.qualities.length > 1) {
@@ -1451,18 +1499,19 @@ async function handleFilmcehennemiBalancerQuery({ url, movie }) {
       baseQualities[topQuality] = stream.masterUrl;
     }
 
-    const videos = tracks.map((t, idx) => ({
+    const videos = choices.map((c, idx) => ({
       index: idx,
-      title: t.name,
-      voice_name: t.name,
+      title: c.title,
+      voice_name: c.title,
       season: 0,
       episode: 0,
       quality: topQuality,
       method: 'play',
       url: stream.masterUrl,
+      defaultSubtitle: c.defaultSubtitle,
       headers: {
         ...(stream.headers || {}),
-        'X-Oulo-Audio': String(t.index)
+        'X-Oulo-Audio': String(c.audioIdx)
       },
       qualities: { ...baseQualities },
       subtitles: stream.subtitles || [],
@@ -1485,6 +1534,7 @@ async function handleFilmcehennemiStreamResolve({ url }) {
   const parsed = new URL(url.replace('filmcehennemi://', 'http://filmcehennemi.local/'));
   const epUrl = parsed.searchParams.get('page') || '';
   const audioIdx = parseInt(parsed.searchParams.get('audio') || '0', 10);
+  const subPref = parsed.searchParams.get('sub') || '';
   if (!epUrl || !/^https?:\/\//i.test(epUrl)) {
     throw new Error('Некорректная ссылка серии FilmCehennemi');
   }
@@ -1498,6 +1548,7 @@ async function handleFilmcehennemiStreamResolve({ url }) {
   return {
     url: stream.masterUrl,
     streamType: 'hls',
+    defaultSubtitle: subPref,
     headers: {
       ...(stream.headers || {}),
       'X-Oulo-Audio': String(safeAudioIdx)

@@ -7763,6 +7763,81 @@ body.in-room-view .lang-switch:hover {
   }
 }
 
+/* ================= CINEMA SUBTITLES (::cue) & PLAYER CC MENU ================= */
+video::cue {
+  background: rgba(6, 7, 10, 0.74);
+  color: #F7F8FA;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', Arial, sans-serif;
+  font-size: clamp(0.95rem, 2vw, 1.38rem);
+  font-weight: 600;
+  line-height: 1.38;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
+}
+.tv-sub-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+#tvSubtitlesBtn.active {
+  color: var(--scene-accent);
+  background: rgba(var(--scene-accent-rgb), 0.16);
+  border-color: rgba(var(--scene-accent-rgb), 0.38);
+}
+.tv-subtitle-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  min-width: 196px;
+  max-width: 260px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(11, 14, 20, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.78);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  z-index: 45;
+}
+.tv-subtitle-menu.hidden {
+  display: none !important;
+}
+.tv-sub-opt {
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(243, 245, 248, 0.82);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.2s ease;
+}
+.tv-sub-opt:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+.tv-sub-opt.active {
+  background: rgba(var(--scene-accent-rgb), 0.16);
+  border-color: rgba(var(--scene-accent-rgb), 0.34);
+  color: var(--scene-accent);
+}
+.tv-sub-opt .sub-check {
+  font-size: 0.78rem;
+  opacity: 0;
+}
+.tv-sub-opt.active .sub-check {
+  opacity: 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

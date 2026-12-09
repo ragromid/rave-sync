@@ -1366,14 +1366,73 @@ app.post('/api/z01/resolve', async (req, res) => {
     const needsProxy =
       (resolved.headers && Object.keys(resolved.headers).length > 0) ||
       /srcIp=|werkecdn|rstprgapipt|okcdn|vkvd|geosaitebi|^http:\/\//i.test(resolved.url || '');
+
+    // Enrich with universal OpenSubtitles Turkish subtitles on /tr/ (or when Turkish subtitles requested)
+    const rawSubs = Array.isArray(resolved.subtitles) ? [...resolved.subtitles] : [];
+    const reqLang = String(req.body?.lang || '').toLowerCase();
+    const defaultSub = resolved.defaultSubtitle || req.body?.defaultSubtitle || '';
+    const reqImdb = String(req.body?.imdb_id || req.body?.movie?.imdb_id || '').trim();
+    const reqSeason = parseInt(req.body?.season || 0, 10) || 0;
+    const reqEpisode = parseInt(req.body?.episode || 0, 10) || 0;
+    const hasFullTrSub = rawSubs.some(s => s && (s.lang === 'tr' || (/t[uü]rk[cç]e/i.test(s.label || '') && !/zorunlu|forced/i.test(s.label || ''))));
+    if ((reqLang === 'tr' || defaultSub === 'tr') && reqImdb && !hasFullTrSub && filmcehennemi.fetchTurkishOpenSubtitles) {
+      try {
+        const osTr = await Promise.race([
+          filmcehennemi.fetchTurkishOpenSubtitles(reqImdb, reqSeason, reqEpisode),
+          new Promise(r => setTimeout(() => r([]), 2800))
+        ]);
+        if (Array.isArray(osTr) && osTr.length > 0) {
+          rawSubs.unshift(...osTr);
+        }
+      } catch {}
+    }
+
+    // Wrap all subtitle URLs through signed /api/stream-proxy for 100% CORS-free WebVTT delivery
+    const proxiedSubtitles = rawSubs
+      .filter(s => s && s.url && /^https?:\/\//i.test(s.url))
+      .map(s => {
+        const subHdrs = { ...(resolved.headers || {}), 'X-Oulo-Sub': '1' };
+        delete subHdrs['X-Oulo-Audio'];
+        delete subHdrs['X-Oulo-Quality'];
+        delete subHdrs['X-Oulo-Sp'];
+        return {
+          label: String(s.label || 'Altyazı').trim(),
+          lang: s.lang || (/t[uü]rk[cç]e/i.test(s.label || '') ? (/zorunlu|forced/i.test(s.label || '') ? 'tr-forced' : 'tr') : (/ingilizce|english/i.test(s.label || '') ? 'en' : 'und')),
+          forced: !!s.forced,
+          url: buildProxyStreamUrl(s.url, subHdrs)
+        };
+      });
+
     res.json({
       ...resolved,
+      defaultSubtitle: defaultSub,
+      subtitles: proxiedSubtitles,
       proxyUrl,
       proxiedQualities,
       recommendedUrl: needsProxy ? proxyUrl : resolved.url
     });
   } catch (e) {
     res.status(500).json({ error: e.message || 'Не удалось извлечь видеопоток' });
+  }
+});
+
+// Universal Turkish WebVTT Subtitles endpoint for any IMDb movie or TV episode
+app.get('/api/subtitles/tr', async (req, res) => {
+  try {
+    const imdb = String(req.query.imdb || '').trim();
+    const season = parseInt(req.query.season || '0', 10) || 0;
+    const episode = parseInt(req.query.episode || '0', 10) || 0;
+    if (!/^tt\d{6,}$/i.test(imdb)) return res.json({ subtitles: [] });
+    const list = await filmcehennemi.fetchTurkishOpenSubtitles(imdb, season, episode);
+    const proxied = (list || []).map(s => ({
+      label: s.label,
+      lang: s.lang || 'tr',
+      forced: !!s.forced,
+      url: buildProxyStreamUrl(s.url, { 'X-Oulo-Sub': '1' })
+    }));
+    res.json({ subtitles: proxied });
+  } catch {
+    res.json({ subtitles: [] });
   }
 });
 
@@ -1583,6 +1642,21 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
 
     res.setHeader('Access-Control-Allow-Origin', '*');
     const contentType = upstream.headers.get('content-type') || '';
+
+    // Handle VTT / SRT subtitle proxy (converts SRT -> WebVTT on the fly with UTF-8 + CORS)
+    const isSubtitle =
+      customHeaders['X-Oulo-Sub'] === '1' ||
+      /\.(?:vtt|srt)(\?|$)/i.test(finalTargetUrl) ||
+      /subencoding-stremio-utf8/i.test(finalTargetUrl);
+
+    if (isSubtitle) {
+      if (!upstream.ok) return res.status(upstream.status).send('Subtitle unavailable');
+      const rawSubText = await upstream.text();
+      const vttText = filmcehennemi.srtToVtt ? filmcehennemi.srtToVtt(rawSubText) : rawSubText;
+      res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      return res.status(200).send(vttText);
+    }
 
     // Check if this is an HLS M3U8 playlist (including SetPlay/FastPlay .txt / manifest.php HLS manifests)
     const isM3u8 =

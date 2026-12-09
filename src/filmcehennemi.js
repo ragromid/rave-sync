@@ -333,14 +333,100 @@ function parseVttTracksFromConfig(html) {
       for (const t of parsed) {
         if (!t || !t.file) continue;
         if (String(t.kind || '').toLowerCase() === 'thumbnails') continue;
+        const label = String(t.label || 'Altyazı').trim();
+        const url = String(t.file).replace(/\\\//g, '/');
+        const isForced = /zorunlu|forced/i.test(label) || /forced/i.test(url);
+        const isTr = /t[uü]rk[cç]e|\btur\b|\btr\b/i.test(label) || /\/tur(?:\.|-)/i.test(url);
+        const isEn = /ingilizce|english|\beng\b/i.test(label) || /\/eng(?:\.|-)/i.test(url);
         subs.push({
-          label: String(t.label || 'Субтитры').trim(),
-          url: String(t.file).replace(/\\\//g, '/')
+          label,
+          lang: isTr ? (isForced ? 'tr-forced' : 'tr') : (isEn ? 'en' : 'und'),
+          forced: isForced,
+          url
         });
       }
     }
   } catch {}
+  // Sort full Turkish subtitle first, then English, then forced
+  subs.sort((a, b) => {
+    const rank = (s) => (s.lang === 'tr' ? 3 : s.lang === 'en' ? 2 : s.lang === 'tr-forced' ? 1 : 0);
+    return rank(b) - rank(a);
+  });
   return subs;
+}
+
+/**
+ * Converts SRT subtitle text into clean WebVTT (or normalizes existing WebVTT).
+ */
+function srtToVtt(rawText) {
+  let txt = String(rawText || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  if (!txt) return 'WEBVTT\n\n';
+  if (/^WEBVTT\b/i.test(txt)) return txt + '\n';
+
+  // Convert SRT timestamp commas (00:01:21,240 --> 00:01:24,120) to WebVTT dots and drop bare sequence indices
+  const blocks = txt.split(/\n{2,}/);
+  const out = ['WEBVTT', ''];
+  for (const block of blocks) {
+    const lines = block.split('\n').map(l => l.trimEnd());
+    if (!lines.length) continue;
+    let startIdx = 0;
+    if (/^\d+$/.test(lines[0].trim()) && lines.length > 1 && lines[1].includes('-->')) {
+      startIdx = 1;
+    }
+    const timeLine = lines[startIdx];
+    if (!timeLine || !timeLine.includes('-->')) continue;
+    const vttTime = timeLine.replace(/(\d{1,2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+    const cueLines = lines.slice(startIdx + 1).filter(l => l !== undefined);
+    if (!cueLines.length) continue;
+    out.push(vttTime, ...cueLines, '');
+  }
+  return out.join('\n');
+}
+
+/**
+ * Universal Turkish subtitles fallback via OpenSubtitles v3 (works for any IMDb movie or TV episode).
+ */
+async function fetchTurkishOpenSubtitles(imdbId, season = 0, episode = 0) {
+  const cleanImdb = String(imdbId || '').trim();
+  if (!/^tt\d{6,}$/i.test(cleanImdb)) return [];
+  const s = parseInt(season, 10) || 0;
+  const e = parseInt(episode, 10) || 0;
+  const cacheKey = `osv3_tr:${cleanImdb}:${s}:${e}`;
+  const cached = getCached(cacheKey, 6 * 60 * 60 * 1000);
+  if (cached) return cached;
+
+  try {
+    const apiPath = (s > 0 && e > 0)
+      ? `series/${encodeURIComponent(cleanImdb)}:${s}:${e}.json`
+      : `movie/${encodeURIComponent(cleanImdb)}.json`;
+    const res = await fetchText(`https://opensubtitles-v3.strem.io/subtitles/${apiPath}`, { Accept: 'application/json' }, { timeout: 3500 });
+    if (!res.ok || !res.text) return setCached(cacheKey, []);
+    const json = JSON.parse(res.text);
+    const list = Array.isArray(json?.subtitles) ? json.subtitles : [];
+    const turSubs = list.filter(x => x && x.url && /^tur|tr$/i.test(String(x.lang || '')));
+    if (turSubs.length === 0) return setCached(cacheKey, []);
+
+    const scoreSub = (sub) => {
+      const name = `${sub.subtitleFileName || ''} ${sub.movieReleaseName || ''} ${sub.releaseFormat || ''}`.toLowerCase();
+      let sc = 0;
+      if (/bluray|bdrip|brrip|web-?dl|webrip|1080p|2160p|720p/i.test(name)) sc += 30;
+      if (/hdtv|dvdrip|netflix|amzn|dsnp/i.test(name)) sc += 15;
+      if (/\b(?:cam|hdcam|ts|telesync|tc|workprint)\b/i.test(name)) sc -= 40;
+      if (Number(sub.fpsMilli) === 23976 || Number(sub.fpsMilli) === 24000) sc += 8;
+      return sc;
+    };
+    turSubs.sort((a, b) => scoreSub(b) - scoreSub(a));
+
+    const picked = turSubs.slice(0, 2).map((sub, idx) => ({
+      label: idx === 0 ? 'Türkçe (OpenSubtitles)' : `Türkçe (OpenSubtitles #${idx + 1})`,
+      lang: 'tr',
+      forced: false,
+      url: sub.url
+    }));
+    return setCached(cacheKey, picked);
+  } catch {
+    return [];
+  }
 }
 
 async function extractFromPlayerHtml(playerHtml, playerUrl) {
@@ -563,5 +649,7 @@ module.exports = {
   findFilmcehennemiItem,
   resolvePageStream,
   getFilmcehennemiDetails,
-  buildXSpHeader
+  buildXSpHeader,
+  srtToVtt,
+  fetchTurkishOpenSubtitles
 };
