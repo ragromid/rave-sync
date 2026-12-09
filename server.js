@@ -11,6 +11,7 @@ const z01 = require('./src/z01');
 const rezka = require('./src/rezka');
 const kinogo = require('./src/kinogo');
 const filmcehennemi = require('./src/filmcehennemi');
+const origsubs = require('./src/origsubs');
 const webPush = require('./src/push');
 const {
   getOrCreateLocalSecret,
@@ -1367,37 +1368,43 @@ app.post('/api/z01/resolve', async (req, res) => {
       (resolved.headers && Object.keys(resolved.headers).length > 0) ||
       /srcIp=|werkecdn|rstprgapipt|okcdn|vkvd|geosaitebi|^http:\/\//i.test(resolved.url || '');
 
-    // Enrich with universal OpenSubtitles Turkish subtitles on /tr/ (or when Turkish subtitles requested)
+    // Enrich with universal multi-site external subtitles (RU / TR / EN) when requested or missing
     const rawSubs = Array.isArray(resolved.subtitles) ? [...resolved.subtitles] : [];
-    const reqLang = String(req.body?.lang || '').toLowerCase();
+    const reqLang = String(req.body?.lang || 'ru').toLowerCase() === 'tr' ? 'tr' : 'ru';
     const defaultSub = resolved.defaultSubtitle || req.body?.defaultSubtitle || '';
     const reqImdb = String(req.body?.imdb_id || req.body?.movie?.imdb_id || '').trim();
     const reqSeason = parseInt(req.body?.season || 0, 10) || 0;
     const reqEpisode = parseInt(req.body?.episode || 0, 10) || 0;
-    const hasFullTrSub = rawSubs.some(s => s && (s.lang === 'tr' || (/t[uü]rk[cç]e/i.test(s.label || '') && !/zorunlu|forced/i.test(s.label || ''))));
-    if ((reqLang === 'tr' || defaultSub === 'tr') && reqImdb && !hasFullTrSub && filmcehennemi.fetchTurkishOpenSubtitles) {
+    const targetSubLang = (defaultSub === 'ru' || defaultSub === 'tr' || defaultSub === 'en') ? defaultSub : reqLang;
+    const hasTargetSub = rawSubs.some(s => s && !s.forced && s.lang === targetSubLang);
+
+    if ((reqLang === 'tr' || defaultSub === 'ru' || defaultSub === 'tr' || defaultSub === 'en') && reqImdb && !hasTargetSub && origsubs.fetchExternalSubtitles) {
       try {
-        const osTr = await Promise.race([
-          filmcehennemi.fetchTurkishOpenSubtitles(reqImdb, reqSeason, reqEpisode),
-          new Promise(r => setTimeout(() => r([]), 2800))
+        const extSubs = await Promise.race([
+          origsubs.fetchExternalSubtitles(reqImdb, reqSeason, reqEpisode, targetSubLang === 'en' ? reqLang : targetSubLang),
+          new Promise(r => setTimeout(() => r([]), 3200))
         ]);
-        if (Array.isArray(osTr) && osTr.length > 0) {
-          rawSubs.unshift(...osTr);
+        if (Array.isArray(extSubs) && extSubs.length > 0) {
+          const merged = origsubs.mergeSubtitles(rawSubs, extSubs, reqLang);
+          rawSubs.length = 0;
+          rawSubs.push(...merged);
         }
       } catch {}
     }
 
-    // Wrap all subtitle URLs through signed /api/stream-proxy for 100% CORS-free WebVTT delivery
+    // Wrap all subtitle URLs through signed /api/stream-proxy for 100% CORS-free UTF-8 WebVTT delivery
     const proxiedSubtitles = rawSubs
       .filter(s => s && s.url && /^https?:\/\//i.test(s.url))
       .map(s => {
-        const subHdrs = { ...(resolved.headers || {}), 'X-Oulo-Sub': '1' };
+        const subLang = s.lang || (/рус|russian/i.test(s.label || '') ? 'ru' : (/t[uü]rk[cç]e|turkish/i.test(s.label || '') ? (/zorunlu|forced/i.test(s.label || '') ? 'tr-forced' : 'tr') : (/англ|ingilizce|english/i.test(s.label || '') ? 'en' : 'und')));
+        const subHdrs = { ...(resolved.headers || {}), 'X-Oulo-Sub': '1', 'X-Oulo-Sub-Lang': subLang };
+        if (s.encoding) subHdrs['X-Oulo-Sub-Enc'] = s.encoding;
         delete subHdrs['X-Oulo-Audio'];
         delete subHdrs['X-Oulo-Quality'];
         delete subHdrs['X-Oulo-Sp'];
         return {
-          label: String(s.label || 'Altyazı').trim(),
-          lang: s.lang || (/t[uü]rk[cç]e/i.test(s.label || '') ? (/zorunlu|forced/i.test(s.label || '') ? 'tr-forced' : 'tr') : (/ingilizce|english/i.test(s.label || '') ? 'en' : 'und')),
+          label: String(s.label || 'Субтитры').trim(),
+          lang: subLang,
           forced: !!s.forced,
           url: buildProxyStreamUrl(s.url, subHdrs)
         };
@@ -1416,20 +1423,25 @@ app.post('/api/z01/resolve', async (req, res) => {
   }
 });
 
-// Universal Turkish WebVTT Subtitles endpoint for any IMDb movie or TV episode
-app.get('/api/subtitles/tr', async (req, res) => {
+// Universal multi-site WebVTT Subtitles endpoint (RU / TR / EN) for any IMDb movie or TV episode
+app.get(['/api/subtitles/search', '/api/subtitles/tr'], async (req, res) => {
   try {
     const imdb = String(req.query.imdb || '').trim();
     const season = parseInt(req.query.season || '0', 10) || 0;
     const episode = parseInt(req.query.episode || '0', 10) || 0;
+    const prefLang = req.path.endsWith('/tr') ? 'tr' : (String(req.query.lang || 'ru').toLowerCase() === 'tr' ? 'tr' : 'ru');
     if (!/^tt\d{6,}$/i.test(imdb)) return res.json({ subtitles: [] });
-    const list = await filmcehennemi.fetchTurkishOpenSubtitles(imdb, season, episode);
-    const proxied = (list || []).map(s => ({
-      label: s.label,
-      lang: s.lang || 'tr',
-      forced: !!s.forced,
-      url: buildProxyStreamUrl(s.url, { 'X-Oulo-Sub': '1' })
-    }));
+    const list = await origsubs.fetchExternalSubtitles(imdb, season, episode, prefLang);
+    const proxied = (list || []).map(s => {
+      const hdrs = { 'X-Oulo-Sub': '1', 'X-Oulo-Sub-Lang': s.lang || prefLang };
+      if (s.encoding) hdrs['X-Oulo-Sub-Enc'] = s.encoding;
+      return {
+        label: s.label,
+        lang: s.lang || prefLang,
+        forced: !!s.forced,
+        url: buildProxyStreamUrl(s.url, hdrs)
+      };
+    });
     res.json({ subtitles: proxied });
   } catch {
     res.json({ subtitles: [] });
@@ -1643,16 +1655,20 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     const contentType = upstream.headers.get('content-type') || '';
 
-    // Handle VTT / SRT subtitle proxy (converts SRT -> WebVTT on the fly with UTF-8 + CORS)
+    // Handle VTT / SRT / .gz subtitle proxy (unzips .gz, decodes CP1251/CP1254/UTF-8, strips ads, converts to WebVTT)
     const isSubtitle =
       customHeaders['X-Oulo-Sub'] === '1' ||
       /\.(?:vtt|srt)(\?|$)/i.test(finalTargetUrl) ||
-      /subencoding-stremio-utf8/i.test(finalTargetUrl);
+      /subencoding-stremio-utf8|dl\.opensubtitles\.org/i.test(finalTargetUrl);
 
     if (isSubtitle) {
       if (!upstream.ok) return res.status(upstream.status).send('Subtitle unavailable');
-      const rawSubText = await upstream.text();
-      const vttText = filmcehennemi.srtToVtt ? filmcehennemi.srtToVtt(rawSubText) : rawSubText;
+      const rawBuf = Buffer.from(await upstream.arrayBuffer());
+      const encHint = customHeaders['X-Oulo-Sub-Enc'] || '';
+      const langHint = customHeaders['X-Oulo-Sub-Lang'] || '';
+      const vttText = origsubs.decodeAndConvertSubtitle
+        ? origsubs.decodeAndConvertSubtitle(rawBuf, encHint, langHint)
+        : rawBuf.toString('utf8');
       res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=3600');
       return res.status(200).send(vttText);

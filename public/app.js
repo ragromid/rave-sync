@@ -4251,7 +4251,7 @@
     if (lbl) {
       if (safeIdx >= 0) {
         const s = currentSubList[safeIdx];
-        lbl.textContent = s.lang === 'tr' ? 'TR' : (s.lang === 'en' ? 'EN' : 'CC');
+        lbl.textContent = s.lang === 'ru' ? 'RU' : (s.lang === 'tr' ? 'TR' : (s.lang === 'en' ? 'EN' : 'CC'));
       } else {
         lbl.textContent = 'CC';
       }
@@ -4325,11 +4325,19 @@
       video.appendChild(tr);
     });
 
-    // Auto-select Turkish subtitles when user chose "Orijinal + Türkçe Altyazı" (defaultSubtitle === 'tr')
+    // Auto-select matching language subtitles when user chose Original + Subtitles (ru / tr / en)
     let autoIdx = -1;
-    if (defaultSubPref === 'tr') {
-      autoIdx = valid.findIndex(s => s.lang === 'tr' && !s.forced);
-      if (autoIdx === -1) autoIdx = valid.findIndex(s => /t[uü]rk[cç]e/i.test(s.label || '') && !/zorunlu|forced/i.test(s.label || ''));
+    if (defaultSubPref === 'ru' || defaultSubPref === 'tr' || defaultSubPref === 'en') {
+      autoIdx = valid.findIndex(s => s.lang === defaultSubPref && !s.forced);
+      if (autoIdx === -1 && defaultSubPref === 'ru') {
+        autoIdx = valid.findIndex(s => /рус|russian/i.test(s.label || '') && !/forced|форсир/i.test(s.label || ''));
+      }
+      if (autoIdx === -1 && defaultSubPref === 'tr') {
+        autoIdx = valid.findIndex(s => /t[uü]rk[cç]e/i.test(s.label || '') && !/zorunlu|forced/i.test(s.label || ''));
+      }
+      if (autoIdx === -1 && defaultSubPref === 'en') {
+        autoIdx = valid.findIndex(s => /eng|англ|ingilizce/i.test(s.label || ''));
+      }
       if (autoIdx === -1) autoIdx = 0;
     }
 
@@ -4347,8 +4355,12 @@
       return;
     }
     const existing = Array.isArray(media.subtitles) ? media.subtitles.filter(s => s && s.url) : [];
-    const wantTr = media.defaultSubtitle === 'tr' || /t[uü]rk[cç]e altyaz/i.test(media.voiceName || '');
-    const defaultPref = wantTr ? 'tr' : '';
+    let defaultPref = media.defaultSubtitle || '';
+    if (!defaultPref) {
+      if (/t[uü]rk[cç]e altyaz/i.test(media.voiceName || '')) defaultPref = 'tr';
+      else if (/русские субтитры/i.test(media.voiceName || '')) defaultPref = 'ru';
+      else if (/english cc/i.test(media.voiceName || '')) defaultPref = 'en';
+    }
 
     if (existing.length > 0) {
       mountPlayerSubtitles(existing, defaultPref);
@@ -4356,17 +4368,18 @@
     }
 
     clearPlayerSubtitles();
-    // On /tr/ version, automatically fetch universal Turkish subtitles by IMDb ID even if stream didn't bundle VTTs
+    // Automatically fetch external subtitles by IMDb ID if stream didn't include them
     const imdbId = media.movie?.imdb_id || state.z01?.movie?.imdb_id || '';
-    if (OULO_LANG === 'tr' && /^tt\d{6,}$/i.test(imdbId)) {
+    if ((OULO_LANG === 'tr' || defaultPref) && /^tt\d{6,}$/i.test(imdbId)) {
       const streamKeyAtStart = state.loadedStreamKey;
       try {
         const q = new URLSearchParams({
           imdb: imdbId,
           season: String(media.season || 0),
-          episode: String(media.episode || 0)
+          episode: String(media.episode || 0),
+          lang: OULO_LANG
         });
-        const data = await api(`/api/subtitles/tr?${q.toString()}`);
+        const data = await api(`/api/subtitles/search?${q.toString()}`);
         if (state.loadedStreamKey !== streamKeyAtStart) return;
         if (Array.isArray(data?.subtitles) && data.subtitles.length > 0) {
           media.subtitles = data.subtitles;

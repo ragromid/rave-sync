@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const rezka = require('./rezka');
 const kinogo = require('./kinogo');
 const filmcehennemi = require('./filmcehennemi');
+const origsubs = require('./origsubs');
 const { assertSafePublicUrl, safeFetchPublic } = require('./netsec');
 
 const TMDB_KEY = '4ef0d7355d9ffb5151e987764708ce96';
@@ -754,7 +755,7 @@ async function getZ01Sources(movie, lang = 'ru') {
 
   const uid = 'rave' + crypto.randomBytes(4).toString('hex');
 
-  // Turkish (/tr/) version uses ONLY FilmCehennemi (fast direct path, skips Russian Z01 balancers completely!)
+  // Turkish (/tr/) version uses ONLY FilmCehennemi and Orijinal + Altyazı (skips Russian Z01 balancers completely!)
   if (prefLang === 'tr') {
     const trOnlyResult = {
       movie: enrichedMovie,
@@ -766,6 +767,14 @@ async function getZ01Sources(movie, lang = 'ru') {
           fullName: 'FilmCehennemi (TR / EN)',
           badge: 'FHD',
           url: 'filmcehennemi://details',
+          show: true
+        },
+        {
+          key: 'original_subs',
+          name: 'Orijinal + Altyazı',
+          fullName: 'Orijinal + Altyazı (EN / TR Sub)',
+          badge: 'ORIG',
+          url: 'origsubs://details?lang=tr',
           show: true
         }
       ]
@@ -870,10 +879,18 @@ async function getZ01Sources(movie, lang = 'ru') {
     url: 'kinogo://details',
     show: true
   };
+  const origSubsSource = {
+    key: 'original_subs',
+    name: prefLang === 'tr' ? 'Orijinal + Altyazı' : 'Оригинал + Субтитры',
+    fullName: prefLang === 'tr' ? 'Orijinal + Altyazı' : 'Оригинал + Субтитры',
+    badge: 'ORIG',
+    url: `origsubs://details?lang=${prefLang}`,
+    show: true
+  };
   if (prefLang === 'tr') {
-    sources.unshift(fcSource, rezkaSource, kinogoSource);
+    sources.unshift(fcSource, origSubsSource);
   } else {
-    sources.unshift(rezkaSource, kinogoSource, fcSource);
+    sources.unshift(rezkaSource, kinogoSource, origSubsSource, fcSource);
   }
 
   const result = {
@@ -1558,6 +1575,181 @@ async function handleFilmcehennemiStreamResolve({ url }) {
   };
 }
 
+function buildOrigSubsChoices(prefLang) {
+  if (prefLang === 'tr') {
+    return [
+      { id: 'tr', title: 'Orijinal + Türkçe Altyazı', sub: 'tr' },
+      { id: 'en', title: 'Orijinal + English CC', sub: 'en' },
+      { id: 'off', title: 'Orijinal (Altyazısız)', sub: '' }
+    ];
+  }
+  return [
+    { id: 'ru', title: 'Оригинал + Русские субтитры', sub: 'ru' },
+    { id: 'en', title: 'Оригинал + English CC', sub: 'en' },
+    { id: 'off', title: 'Оригинал (без субтитров)', sub: '' }
+  ];
+}
+
+async function handleOrigSubsBalancerQuery({ url, movie }) {
+  try {
+    const parsed = new URL(url.replace('origsubs://', 'http://origsubs.local/'));
+    const prefLang = normalizeLang(parsed.searchParams.get('lang') || 'ru');
+    const reqSeason = parseInt(parsed.searchParams.get('season') || '0', 10) || 0;
+    const reqSubParam = parsed.searchParams.get('sub');
+
+    const ext = movie ? await resolveExternalIds(movie) : {};
+    const enriched = {
+      ...(movie || {}),
+      imdb_id: movie?.imdb_id || ext.imdb_id || '',
+      kinopoisk_id: movie?.kinopoisk_id || ext.kinopoisk_id || ''
+    };
+
+    const data = await origsubs.discoverOriginalSource(enriched, prefLang);
+    if (!data) {
+      return {
+        error: prefLang === 'tr'
+          ? `«${movie?.title || 'Video'}» için orijinal ses kaynağı bulunamadı.`
+          : `Оригинальная дорожка для «${movie?.title || 'Видео'}» не найдена. Выберите другой источник.`,
+        videos: [],
+        seasons: [],
+        voices: [],
+        similars: []
+      };
+    }
+
+    const choices = buildOrigSubsChoices(prefLang);
+    const activeChoice = (reqSubParam !== null
+      ? choices.find(c => c.sub === reqSubParam)
+      : null) || choices[0];
+
+    // TV Series in Original Audio + External Subtitles
+    if (data.isSeries && Array.isArray(data.seasons) && data.seasons.length > 0) {
+      const sortedSeasons = [...data.seasons].sort((a, b) => Number(a.season) - Number(b.season));
+      const activeSeasonObj = sortedSeasons.find(s => Number(s.season) === reqSeason) || sortedSeasons[0];
+      const activeSeasonNum = Number(activeSeasonObj.season) || 1;
+
+      const voices = choices.map((c, idx) => ({
+        index: idx,
+        title: c.title,
+        rawTitle: c.title,
+        kind: c.sub ? 'sub' : 'orig',
+        groupTitle: prefLang === 'tr' ? 'Altyazı Modu' : 'Субтитры',
+        url: `origsubs://episodes?lang=${prefLang}&season=${activeSeasonNum}&sub=${encodeURIComponent(c.sub)}`,
+        active: c.id === activeChoice.id
+      }));
+
+      const seasons = sortedSeasons.map((s, idx) => {
+        const sNum = Number(s.season) || (idx + 1);
+        return {
+          index: idx,
+          title: `Сезон ${sNum}`,
+          season: sNum,
+          url: `origsubs://episodes?lang=${prefLang}&season=${sNum}&sub=${encodeURIComponent(activeChoice.sub)}`,
+          active: sNum === activeSeasonNum
+        };
+      });
+
+      const videos = (activeSeasonObj.episodes || []).map((ep, idx) => {
+        const epNum = parseInt(ep.episode, 10) || (idx + 1);
+        const q = new URLSearchParams();
+        q.set('provider', data.provider);
+        q.set('lang', prefLang);
+        q.set('sub', activeChoice.sub);
+        q.set('season', String(activeSeasonNum));
+        q.set('episode', String(epNum));
+        if (data.imdbId) q.set('imdb', data.imdbId);
+        if (data.provider === 'filmcehennemi') {
+          q.set('page', ep.url || '');
+          q.set('audio', String(data.audioIdx ?? 0));
+        } else if (data.provider === 'rezka') {
+          q.set('rezka_id', String(data.rezkaId || ''));
+          q.set('tr', String(data.translatorId || '238'));
+          q.set('movie_url', data.movieUrl || '');
+        } else if (data.provider === 'kinogo') {
+          q.set('hls', ep.hls || '');
+          q.set('audio', String(data.audioIdx ?? 0));
+          q.set('ref', data.headers?.Referer || 'https://kinogo.uk/');
+        }
+        return {
+          index: idx,
+          title: `Серия ${epNum}`,
+          voice_name: activeChoice.title,
+          season: activeSeasonNum,
+          episode: epNum,
+          quality: 'FHD',
+          method: 'call',
+          url: `origsubs://play?${q.toString()}`,
+          defaultSubtitle: activeChoice.sub,
+          qualities: {},
+          subtitles: [],
+          streamType: 'hls'
+        };
+      });
+
+      return { videos, seasons, voices, similars: [] };
+    }
+
+    // Movie in Original Audio + External Subtitles
+    const st = data.stream;
+    const qualitiesMap = (st.qualitiesMap && Object.keys(st.qualitiesMap).length > 0)
+      ? st.qualitiesMap
+      : { [(Array.isArray(st.qualities) && st.qualities[0]) || '1080p']: st.url };
+    const topQ = Object.keys(qualitiesMap)[0] || '1080p';
+
+    const videos = choices.map((c, idx) => ({
+      index: idx,
+      title: c.title,
+      voice_name: c.title,
+      season: 0,
+      episode: 0,
+      quality: topQ,
+      method: 'play',
+      url: st.url,
+      defaultSubtitle: c.sub,
+      headers: st.headers || null,
+      qualities: { ...qualitiesMap },
+      subtitles: st.subtitles || [],
+      streamType: st.streamType || 'hls'
+    }));
+
+    return { videos, seasons: [], voices: [], similars: [] };
+  } catch (err) {
+    return {
+      error: `Ошибка Оригинал + Субтитры: ${err.message}`,
+      videos: [],
+      seasons: [],
+      voices: [],
+      similars: []
+    };
+  }
+}
+
+async function handleOrigSubsStreamResolve({ url }) {
+  const parsed = new URL(url.replace('origsubs://', 'http://origsubs.local/'));
+  const provider = parsed.searchParams.get('provider') || '';
+  const prefLang = normalizeLang(parsed.searchParams.get('lang') || 'ru');
+  const subPref = parsed.searchParams.get('sub') || '';
+  const season = parseInt(parsed.searchParams.get('season') || '1', 10) || 1;
+  const episode = parseInt(parsed.searchParams.get('episode') || '1', 10) || 1;
+  const imdbId = parsed.searchParams.get('imdb') || '';
+
+  return origsubs.resolveOriginalEpisode({
+    provider,
+    pageUrl: parsed.searchParams.get('page') || '',
+    audioIdx: parseInt(parsed.searchParams.get('audio') || '0', 10),
+    rezkaId: parsed.searchParams.get('rezka_id') || '',
+    translatorId: parsed.searchParams.get('tr') || '238',
+    movieUrl: parsed.searchParams.get('movie_url') || '',
+    hlsUrl: parsed.searchParams.get('hls') || '',
+    referer: parsed.searchParams.get('ref') || '',
+    season,
+    episode,
+    imdbId,
+    prefLang,
+    subPref
+  });
+}
+
 async function queryZ01Balancer({ url, movie, uid, depth = 0, prevSeasons = [], prevVoices = [] }) {
   if (typeof url === 'string' && url.startsWith('rezka://')) {
     return handleRezkaBalancerQuery({ url, movie, prevSeasons, prevVoices });
@@ -1567,6 +1759,9 @@ async function queryZ01Balancer({ url, movie, uid, depth = 0, prevSeasons = [], 
   }
   if (typeof url === 'string' && url.startsWith('filmcehennemi://')) {
     return handleFilmcehennemiBalancerQuery({ url, movie });
+  }
+  if (typeof url === 'string' && url.startsWith('origsubs://')) {
+    return handleOrigSubsBalancerQuery({ url, movie });
   }
   if (!url || depth > 4) {
     return { videos: [], seasons: prevSeasons, voices: prevVoices, similars: [] };
@@ -1769,6 +1964,9 @@ async function resolveZ01Stream({ url, method, headers, qualities, subtitles, ui
   }
   if (typeof url === 'string' && url.startsWith('filmcehennemi://play')) {
     return handleFilmcehennemiStreamResolve({ url });
+  }
+  if (typeof url === 'string' && url.startsWith('origsubs://play')) {
+    return handleOrigSubsStreamResolve({ url });
   }
   const reqUid = uid || ('rave' + crypto.randomBytes(4).toString('hex'));
   let finalUrl = typeof url === 'string' ? url.split(' or ')[0].trim() : '';
