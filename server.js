@@ -1368,17 +1368,18 @@ app.post('/api/z01/resolve', async (req, res) => {
       (resolved.headers && Object.keys(resolved.headers).length > 0) ||
       /srcIp=|werkecdn|rstprgapipt|okcdn|vkvd|geosaitebi|^http:\/\//i.test(resolved.url || '');
 
-    // Enrich with universal multi-site external subtitles (RU / TR / EN) when requested or missing
+    // Enrich with universal multi-site external subtitles (RU / TR / DE / EN) when requested or missing
     const rawSubs = Array.isArray(resolved.subtitles) ? [...resolved.subtitles] : [];
-    const reqLang = String(req.body?.lang || 'ru').toLowerCase() === 'tr' ? 'tr' : 'ru';
+    const rawReqLang = String(req.body?.lang || 'ru').toLowerCase().trim();
+    const reqLang = (rawReqLang === 'tr' || rawReqLang === 'de' || rawReqLang === 'en') ? rawReqLang : 'ru';
     const defaultSub = resolved.defaultSubtitle || req.body?.defaultSubtitle || '';
     const reqImdb = String(req.body?.imdb_id || req.body?.movie?.imdb_id || '').trim();
     const reqSeason = parseInt(req.body?.season || 0, 10) || 0;
     const reqEpisode = parseInt(req.body?.episode || 0, 10) || 0;
-    const targetSubLang = (defaultSub === 'ru' || defaultSub === 'tr' || defaultSub === 'en') ? defaultSub : reqLang;
+    const targetSubLang = (defaultSub === 'ru' || defaultSub === 'tr' || defaultSub === 'de' || defaultSub === 'en') ? defaultSub : reqLang;
     const hasTargetSub = rawSubs.some(s => s && !s.forced && s.lang === targetSubLang);
 
-    if ((reqLang === 'tr' || defaultSub === 'ru' || defaultSub === 'tr' || defaultSub === 'en') && reqImdb && !hasTargetSub && origsubs.fetchExternalSubtitles) {
+    if ((reqLang !== 'ru' || defaultSub === 'ru' || defaultSub === 'tr' || defaultSub === 'de' || defaultSub === 'en') && reqImdb && !hasTargetSub && origsubs.fetchExternalSubtitles) {
       try {
         const extSubs = await Promise.race([
           origsubs.fetchExternalSubtitles(reqImdb, reqSeason, reqEpisode, targetSubLang === 'en' ? reqLang : targetSubLang),
@@ -1396,14 +1397,23 @@ app.post('/api/z01/resolve', async (req, res) => {
     const proxiedSubtitles = rawSubs
       .filter(s => s && s.url && /^https?:\/\//i.test(s.url))
       .map(s => {
-        const subLang = s.lang || (/рус|russian/i.test(s.label || '') ? 'ru' : (/t[uü]rk[cç]e|turkish/i.test(s.label || '') ? (/zorunlu|forced/i.test(s.label || '') ? 'tr-forced' : 'tr') : (/англ|ingilizce|english/i.test(s.label || '') ? 'en' : 'und')));
-        const subHdrs = { ...(resolved.headers || {}), 'X-Oulo-Sub': '1', 'X-Oulo-Sub-Lang': subLang };
+        const lbl = s.label || '';
+        const subLang = s.lang || (
+          /рус|russian/i.test(lbl) ? 'ru' : (
+            /t[uü]rk[cç]e|turkish/i.test(lbl) ? (/zorunlu|forced/i.test(lbl) ? 'tr-forced' : 'tr') : (
+              /deutsch|german/i.test(lbl) ? 'de' : (
+                /англ|ingilizce|englisch|english/i.test(lbl) ? 'en' : 'und'
+              )
+            )
+          )
+        );
+        const subHdrs = { ...(resolved.headers || {}), ...(s.headers || {}), 'X-Oulo-Sub': '1', 'X-Oulo-Sub-Lang': subLang };
         if (s.encoding) subHdrs['X-Oulo-Sub-Enc'] = s.encoding;
         delete subHdrs['X-Oulo-Audio'];
         delete subHdrs['X-Oulo-Quality'];
         delete subHdrs['X-Oulo-Sp'];
         return {
-          label: String(s.label || 'Субтитры').trim(),
+          label: String(s.label || 'Subtitles').trim(),
           lang: subLang,
           forced: !!s.forced,
           url: buildProxyStreamUrl(s.url, subHdrs)
@@ -1423,13 +1433,16 @@ app.post('/api/z01/resolve', async (req, res) => {
   }
 });
 
-// Universal multi-site WebVTT Subtitles endpoint (RU / TR / EN) for any IMDb movie or TV episode
+// Universal multi-site WebVTT Subtitles endpoint (RU / TR / DE / EN) for any IMDb movie or TV episode
 app.get(['/api/subtitles/search', '/api/subtitles/tr'], async (req, res) => {
   try {
     const imdb = String(req.query.imdb || '').trim();
     const season = parseInt(req.query.season || '0', 10) || 0;
     const episode = parseInt(req.query.episode || '0', 10) || 0;
-    const prefLang = req.path.endsWith('/tr') ? 'tr' : (String(req.query.lang || 'ru').toLowerCase() === 'tr' ? 'tr' : 'ru');
+    const rawQ = String(req.query.lang || 'ru').toLowerCase().trim();
+    const prefLang = req.path.endsWith('/tr')
+      ? 'tr'
+      : ((rawQ === 'tr' || rawQ === 'de' || rawQ === 'en') ? rawQ : 'ru');
     if (!/^tt\d{6,}$/i.test(imdb)) return res.json({ subtitles: [] });
     const list = await origsubs.fetchExternalSubtitles(imdb, season, episode, prefLang);
     const proxied = (list || []).map(s => {
@@ -1677,7 +1690,7 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
     // Check if this is an HLS M3U8 playlist (including SetPlay/FastPlay .txt / manifest.php HLS manifests)
     const isM3u8 =
       /mpegurl|m3u8/i.test(contentType) ||
-      /\.m3u8(\?|$)|\/manifests\/|manifest\.php/i.test(finalTargetUrl);
+      /\.m3u8(\?|$)|\/manifests\/|manifest\.php|\/__stream\/hls/i.test(finalTargetUrl);
 
     if (isM3u8) {
       const buf = Buffer.from(await upstream.arrayBuffer());
@@ -3002,18 +3015,25 @@ app.all('/api/*', (req, res) => {
   res.status(404).json({ error: 'API маршрут не найден' });
 });
 
-function renderLocalizedIndexHtml(isTr) {
+const LOCALIZED_TITLES = {
+  tr: 'oulo — birlikte izle',
+  de: 'oulo — zusammen schauen',
+  en: 'oulo — watch together'
+};
+
+function renderLocalizedIndexHtml(lang) {
   const tpl = getIndexHtmlTemplate();
-  if (!tpl || !isTr) return tpl;
+  if (!tpl || !LOCALIZED_TITLES[lang]) return tpl;
   return tpl
-    .replace('<html lang="ru">', '<html lang="tr">')
-    .replace('<title>oulo — совместный просмотр</title>', '<title>oulo — birlikte izle</title>');
+    .replace('<html lang="ru">', `<html lang="${lang}">`)
+    .replace('<title>oulo — совместный просмотр</title>', `<title>${LOCALIZED_TITLES[lang]}</title>`);
 }
 
-// SPA fallback (serves localized Turkish HTML on /tr and /tr/* with zero redirects)
+// SPA fallback (serves localized HTML on /tr, /de, /en and nested routes with zero redirects)
 app.get('*', (req, res) => {
-  if (/^\/tr(\/|$)/i.test(req.path)) {
-    const html = renderLocalizedIndexHtml(true);
+  const langMatch = req.path.match(/^\/(tr|de|en)(\/|$)/i);
+  if (langMatch) {
+    const html = renderLocalizedIndexHtml(langMatch[1].toLowerCase());
     if (html) {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache');

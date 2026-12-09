@@ -43,10 +43,12 @@
       </form>
 
       <div class="topbar-actions">
-        <!-- Language Switcher (RU <-> /tr/) -->
-        <div class="lang-switch" id="langSwitcher" role="group" aria-label="Язык / Dil">
+        <!-- Language Switcher (RU / TR / DE / EN) -->
+        <div class="lang-switch" id="langSwitcher" role="group" aria-label="Language">
           <button type="button" class="lang-btn active" data-lang="ru" title="Русский">RU</button>
           <button type="button" class="lang-btn" data-lang="tr" title="Türkçe">TR</button>
+          <button type="button" class="lang-btn" data-lang="de" title="Deutsch">DE</button>
+          <button type="button" class="lang-btn" data-lang="en" title="English">EN</button>
         </div>
 
         <!-- Active room mini-pill when browsing catalog while in a room -->
@@ -1461,14 +1463,14 @@
         new Function('var a={b:1}; return a?.b ?? 0;')();
         modern = typeof Object.entries === 'function' && typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
-      var isTr = /^\/tr(\/|$)/i.test(window.location.pathname || '/');
-      if (isTr) {
-        var trScript = document.createElement('script');
-        trScript.src = '/tr.js?v=20261209_oulo_81';
-        document.body.appendChild(trScript);
+      var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
+      if (langMatch) {
+        var langScript = document.createElement('script');
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261209_oulo_82';
+        document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261209_oulo_81';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261209_oulo_82';
       document.body.appendChild(s);
     })();
   </script>

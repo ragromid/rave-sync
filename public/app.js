@@ -1049,32 +1049,34 @@
   }
 
   // ================= VIEW NAVIGATION & SPA ROUTER =================
-  const OULO_LANG = /^\/tr(\/|$)/i.test(window.location.pathname || '/') ? 'tr' : 'ru';
-  const LANG_PREFIX = OULO_LANG === 'tr' ? '/tr' : '';
+  const _langPathMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
+  const OULO_LANG = _langPathMatch ? _langPathMatch[1].toLowerCase() : 'ru';
+  const LANG_PREFIX = OULO_LANG === 'ru' ? '' : `/${OULO_LANG}`;
   const VALID_VIEWS = new Set(['explore', 'rooms', 'friends', 'saved', 'room']);
 
   function stripLangPrefix(rawPath) {
     const p = String(rawPath || '/');
-    if (/^\/tr(\/|$)/i.test(p)) {
+    if (/^\/(tr|de|en)(\/|$)/i.test(p)) {
       const rest = p.slice(3);
       return rest || '/';
     }
     return p;
   }
 
-  // Bind topbar RU / TR language switcher (preserves current view / room code)
+  // Bind topbar RU / TR / DE / EN language switcher (preserves current view / room code)
   (function initLangSwitcher() {
     const sw = $('langSwitcher');
     if (!sw) return;
     sw.querySelectorAll('.lang-btn').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.lang === OULO_LANG);
       btn.addEventListener('click', () => {
-        const targetLang = btn.dataset.lang === 'tr' ? 'tr' : 'ru';
+        const rawTarget = String(btn.dataset.lang || 'ru').toLowerCase();
+        const targetLang = (rawTarget === 'tr' || rawTarget === 'de' || rawTarget === 'en') ? rawTarget : 'ru';
         if (targetLang === OULO_LANG) return;
         const basePath = stripLangPrefix(window.location.pathname || '/');
-        const nextPath = targetLang === 'tr'
-          ? (basePath === '/' ? '/tr/' : `/tr${basePath}`)
-          : (basePath || '/');
+        const nextPath = targetLang === 'ru'
+          ? (basePath || '/')
+          : (basePath === '/' ? `/${targetLang}/` : `/${targetLang}${basePath}`);
         window.location.href = nextPath + (window.location.search || '') + (window.location.hash || '');
       });
     });
@@ -4251,7 +4253,7 @@
     if (lbl) {
       if (safeIdx >= 0) {
         const s = currentSubList[safeIdx];
-        lbl.textContent = s.lang === 'ru' ? 'RU' : (s.lang === 'tr' ? 'TR' : (s.lang === 'en' ? 'EN' : 'CC'));
+        lbl.textContent = s.lang === 'ru' ? 'RU' : (s.lang === 'tr' ? 'TR' : (s.lang === 'de' ? 'DE' : (s.lang === 'en' ? 'EN' : 'CC')));
       } else {
         lbl.textContent = 'CC';
       }
@@ -4283,7 +4285,8 @@
     offBtn.type = 'button';
     offBtn.className = `tv-sub-opt ${activeSubIndex === -1 ? 'active' : ''}`;
     offBtn.dataset.subIdx = '-1';
-    offBtn.innerHTML = `<span>${OULO_LANG === 'tr' ? 'Kapalı' : 'Выкл'}</span><span class="sub-check">✓</span>`;
+    const offLabel = OULO_LANG === 'tr' ? 'Kapalı' : (OULO_LANG === 'de' ? 'Aus' : (OULO_LANG === 'en' ? 'Off' : 'Выкл'));
+    offBtn.innerHTML = `<span>${offLabel}</span><span class="sub-check">✓</span>`;
     offBtn.onclick = (e) => {
       e.stopPropagation();
       selectPlayerSubtitle(-1, true);
@@ -4325,9 +4328,9 @@
       video.appendChild(tr);
     });
 
-    // Auto-select matching language subtitles when user chose Original + Subtitles (ru / tr / en)
+    // Auto-select matching language subtitles when user chose Original + Subtitles (ru / tr / de / en)
     let autoIdx = -1;
-    if (defaultSubPref === 'ru' || defaultSubPref === 'tr' || defaultSubPref === 'en') {
+    if (defaultSubPref === 'ru' || defaultSubPref === 'tr' || defaultSubPref === 'de' || defaultSubPref === 'en') {
       autoIdx = valid.findIndex(s => s.lang === defaultSubPref && !s.forced);
       if (autoIdx === -1 && defaultSubPref === 'ru') {
         autoIdx = valid.findIndex(s => /рус|russian/i.test(s.label || '') && !/forced|форсир/i.test(s.label || ''));
@@ -4335,8 +4338,11 @@
       if (autoIdx === -1 && defaultSubPref === 'tr') {
         autoIdx = valid.findIndex(s => /t[uü]rk[cç]e/i.test(s.label || '') && !/zorunlu|forced/i.test(s.label || ''));
       }
+      if (autoIdx === -1 && defaultSubPref === 'de') {
+        autoIdx = valid.findIndex(s => /deutsch|german/i.test(s.label || '') && !/forced|erzwungen/i.test(s.label || ''));
+      }
       if (autoIdx === -1 && defaultSubPref === 'en') {
-        autoIdx = valid.findIndex(s => /eng|англ|ingilizce/i.test(s.label || ''));
+        autoIdx = valid.findIndex(s => /eng|англ|ingilizce|englisch/i.test(s.label || ''));
       }
       if (autoIdx === -1) autoIdx = 0;
     }
@@ -4358,8 +4364,9 @@
     let defaultPref = media.defaultSubtitle || '';
     if (!defaultPref) {
       if (/t[uü]rk[cç]e altyaz/i.test(media.voiceName || '')) defaultPref = 'tr';
+      else if (/deutsche untertitel|\+ untertitel/i.test(media.voiceName || '')) defaultPref = 'de';
       else if (/русские субтитры/i.test(media.voiceName || '')) defaultPref = 'ru';
-      else if (/english cc/i.test(media.voiceName || '')) defaultPref = 'en';
+      else if (/english cc|\+ cc subtitles/i.test(media.voiceName || '')) defaultPref = 'en';
     }
 
     if (existing.length > 0) {
@@ -4370,7 +4377,7 @@
     clearPlayerSubtitles();
     // Automatically fetch external subtitles by IMDb ID if stream didn't include them
     const imdbId = media.movie?.imdb_id || state.z01?.movie?.imdb_id || '';
-    if ((OULO_LANG === 'tr' || defaultPref) && /^tt\d{6,}$/i.test(imdbId)) {
+    if ((OULO_LANG !== 'ru' || defaultPref) && /^tt\d{6,}$/i.test(imdbId)) {
       const streamKeyAtStart = state.loadedStreamKey;
       try {
         const q = new URLSearchParams({

@@ -1,0 +1,488 @@
+(function () {
+  'use strict';
+
+  var IS_EN = /^\/en(\/|$)/i.test(window.location.pathname || '/');
+  if (!IS_EN) return;
+
+  window.__OULO_LANG__ = 'en';
+  window.__OULO_LANG_PREFIX__ = '/en';
+  document.documentElement.lang = 'en';
+  document.title = 'oulo — watch together';
+
+  var EN_EXACT = {
+    'oulo — совместный просмотр': 'oulo — watch together',
+    'В комнату': 'Back to Room',
+    'Войти': 'Sign In',
+    'Войти →': 'Join →',
+    'Включить уведомления oulo?': 'Enable oulo notifications?',
+    'Получайте мгновенные уведомления о сообщениях друзей, фото и приглашениях в комнаты': 'Get instant alerts for friend messages, photos, and room invites',
+    'Разрешить': 'Allow',
+    'Позже': 'Later',
+    'Каталог': 'Explore',
+    'Комнаты': 'Rooms',
+    'Друзья': 'Friends',
+    'Моё': 'My List',
+    'Фильм': 'Movie',
+    'Сериал': 'TV Show',
+    'Загрузка...': 'Loading...',
+    'Смотреть вместе': 'Watch Together',
+    'Сейчас смотрят': 'Watching Now',
+    'Все комнаты →': 'All Rooms →',
+    'В тренде': 'Trending',
+    'Фильмы': 'Movies',
+    'Сериалы': 'TV Shows',
+    'Аниме': 'Anime',
+    'Мультфильмы': 'Animation',
+    'Топ фильмов': 'Top Movies',
+    'Топ сериалов': 'Top TV Shows',
+    'Скоро': 'Upcoming',
+    'Показать ещё': 'Show More',
+    'По коду': 'Join by Code',
+    'Своя ссылка': 'Custom URL',
+    '+ Создать комнату': '+ Create Room',
+    'Друзья и чаты': 'Friends & Chat',
+    'Найти': 'Search',
+    'Входящие заявки': 'Incoming Requests',
+    'Мои друзья': 'My Friends',
+    'Личный чат с друзьями': 'Direct Chat with Friends',
+    'Выберите друга слева, чтобы написать сообщение или позвать в комнату': 'Select a friend on the left to message or invite them to a room',
+    'Друг': 'Friend',
+    'В сети': 'Online',
+    'Не в сети': 'Offline',
+    '▶️ Войти к другу': '▶️ Join Room',
+    '🍿 Позвать': '🍿 Invite',
+    'Закладки': 'Saved',
+    'История': 'History',
+    'Комната': 'Room',
+    'Публичная': 'Public',
+    'Приватная': 'Private',
+    'Выберите фильм или источник': 'Choose a movie or source',
+    'Выберите фильм из каталога или источник ниже': 'Pick a title from the catalog or choose a source below',
+    'Каталог фильмов': 'Movie Catalog',
+    'Вставить ссылку': 'Paste Link',
+    'Синхронизация...': 'Syncing...',
+    'Ждём подгрузку у участника...': 'Waiting for a viewer to buffer...',
+    'Следующая серия через 10с': 'Next episode in 10s',
+    'Далее': 'Next',
+    '🔇 Нажмите, чтобы включить звук': '🔇 Click to unmute',
+    'СЕАНС В ЗАЛЕ': 'NOW SHOWING',
+    'Воспроизведение': 'Playing',
+    'Пауза': 'Paused',
+    '10с': '10s',
+    'Озвучка': 'Audio',
+    'Озвучка и серии': 'Audio & Episodes',
+    'Субтитры': 'Subtitles',
+    'Субтитры (C)': 'Subtitles (C)',
+    'Субтитры выключены': 'Subtitles off',
+    'Извлекаем поток видео...': 'Loading video stream...',
+    'Источник': 'Source',
+    'Качество': 'Quality',
+    'Сезон': 'Season',
+    'Серии': 'Episodes',
+    'Чат': 'Chat',
+    'Зрители': 'Viewers',
+    'Синхр.': 'Sync',
+    'Прокси: Авто': 'Proxy: Auto',
+    'Прокси: Вкл': 'Proxy: On',
+    'Прокси: Выкл': 'Proxy: Off',
+    'Позвать': 'Invite',
+    'В комнате (': 'In Room (',
+    'Очередь (': 'Queue (',
+    '+ Добавить': '+ Add',
+    'Назад': 'Back',
+    'Название': 'Title',
+    'Читать полностью': 'Read More',
+    'Свернуть': 'Show Less',
+    'Описание скоро появится.': 'Overview coming soon.',
+    'Включить в этой комнате': 'Play in This Room',
+    'Смотреть фильм': 'Watch Movie',
+    'Смотреть сериал': 'Watch Series',
+    'В очередь': 'Add to Queue',
+    'В закладки': 'Save',
+    'В закладках': 'Saved ✓',
+    '★ Скоро': '★ Upcoming',
+    '★ Новинка': '★ New',
+    'Скоро выйдет': 'Coming Soon',
+    'Недоступно': 'Unavailable',
+    'Вход': 'Sign In',
+    'Регистрация': 'Sign Up',
+    'Логин': 'Username',
+    'Имя в профиле': 'Display Name',
+    'Пароль': 'Password',
+    'Аватар': 'Avatar',
+    'Профиль': 'Profile',
+    'Аккаунт': 'Account',
+    'Настройки': 'Settings',
+    'Сменить фото': 'Change Photo',
+    'Удалить': 'Delete',
+    'Просмотрено': 'Watched',
+    '0 мин': '0 min',
+    'Время': 'Time',
+    'Имя': 'Name',
+    'О себе': 'Bio',
+    'Цвет': 'Color',
+    'Иконка (без фото)': 'Icon (no photo)',
+    'Сохранить': 'Save',
+    'Выйти': 'Sign Out',
+    'Уведомления и чат': 'Notifications & Chat',
+    'Push-уведомления': 'Push Notifications',
+    'Оповещения в браузере': 'Browser alerts',
+    'Проверить': 'Test',
+    'Звук сообщений': 'Message Sound',
+    'Сигнал при новых сообщениях': 'Play sound on new messages',
+    'Всплывающие баннеры': 'Top Toast Banners',
+    'Уведомления сверху экрана': 'Show alerts at top of screen',
+    'Видео и плеер': 'Video & Player',
+    'Режим прокси': 'Proxy Mode',
+    'Обход блокировок видеопотока': 'Bypass stream restrictions',
+    'Авто': 'Auto',
+    'Через прокси': 'Via Proxy',
+    'Напрямую': 'Direct',
+    'Автосинхронизация': 'Auto Sync',
+    'Подстройка таймкода под комнату': 'Align timestamp with room',
+    'Усиление громкости': 'Volume Boost',
+    'Локально на этом устройстве': 'Local to this device only',
+    'Кэш просмотра': 'Playback Cache',
+    'Сбросить сохранённые таймкоды': 'Clear saved timestamps',
+    'Очистить': 'Clear',
+    'Телевизор (Media Station X)': 'TV (Media Station X)',
+    'Режим Smart TV': 'Smart TV Mode',
+    'Крупная сетка и управление пультом': 'Large grid & remote control',
+    'Адрес для Media Station X': 'Media Station X Address',
+    'Копировать': 'Copy',
+    'Своя ссылка на видео': 'Custom Video Link',
+    'Поддерживаются ссылки YouTube, прямые потоки HLS (.m3u8) и видео (.mp4)': 'Supports YouTube links, direct HLS (.m3u8), and MP4 streams',
+    'Название (необязательно)': 'Title (optional)',
+    'URL видео': 'Video URL',
+    'Запустить просмотр': 'Start Watching',
+    'Войти по коду комнаты': 'Join by Room Code',
+    'Код комнаты': 'Room Code',
+    'Войти в комнату': 'Join Room',
+    'Создать комнату': 'Create Room',
+    'Название комнаты': 'Room Name',
+    'Доступ': 'Privacy',
+    'Управление плеером': 'Player Control',
+    'Все зрители': 'All Viewers',
+    'Только создатель': 'Host Only',
+    'Создать и войти': 'Create & Join',
+    'Настройки комнаты': 'Room Settings',
+    'Связь и друзья': 'Voice & Friends',
+    'Пригласить друзей': 'Invite Friends',
+    'Отправить уведомление друзьям': 'Send invite notification to friends',
+    '+ Друг': '+ Friend',
+    'Голосовой чат': 'Voice Chat',
+    'Микрофон отключен': 'Microphone muted',
+    'Микрофон включён': 'Microphone active',
+    'Включить': 'Enable',
+    'Выключить': 'Disable',
+    'Отключить': 'Disconnect',
+    'Настройки создателя': 'Host Settings',
+    'Отображается в шапке и списке комнат': 'Shown in header and room directory',
+    'Видимость': 'Visibility',
+    'В общем каталоге': 'Listed publicly',
+    'В общем каталоге комнат': 'Listed in public rooms',
+    'Только по коду': 'Invite code only',
+    'Сделать приватной': 'Make Private',
+    'Сделать публичной': 'Make Public',
+    'Только создатель управляет': 'Host-only controls',
+    'Зрители могут ставить паузу и менять видео': 'Viewers can pause and change video',
+    'Только создатель может управлять плеером': 'Only the host can control playback',
+    'Плеер и поток': 'Player & Stream',
+    'Эмбиент-подсветка': 'Ambient Glow',
+    'Мягкое свечение вокруг видео': 'Soft ambient light around the player',
+    'Динамический акцент': 'Dynamic Scene Accent',
+    'Цвет плеера подстраивается под сцену': 'Player accent adapts to the video scene',
+    'Кинотеатр': 'Cinema Mode',
+    'Гасит свет вокруг плеера и кино-титр старта (D)': 'Dims room lights and shows opening title card (D)',
+    'Картинка кинозала': 'Picture Profile',
+    'Цветовой профиль и глубина чёрного': 'Color preset & black depth',
+    'Оригинал': 'Original',
+    'Кинозал': 'Cinema',
+    'Ночной': 'Night',
+    'Синхронизация': 'Synchronization',
+    'Выровнять таймкод с комнатой': 'Sync playback time with room',
+    'Выровнять': 'Sync Now',
+    'Пульт Smart TV': 'Smart TV Remote',
+    'Управление на телевизоре': 'Control on TV',
+    'Открыть пульт': 'Open Remote',
+    'Выйти из комнаты': 'Leave Room',
+    'Пригласить в комнату': 'Invite to Room',
+    'Друзья онлайн': 'Friends Online',
+    'Ответить': 'Reply',
+    'Копировать текст': 'Copy Text',
+    'Изменить': 'Edit',
+    '📺 ПУЛЬТ УПРАВЛЕНИЯ ТВ': '📺 TV REMOTE',
+    'Управление видео в комнате': 'Room video control',
+    'Управляйте видео кнопками пульта телевизора (стрелки ◀ ▶ ▲ ▼ и OK) или с телефона (если телевизор открыт в этой же комнате)': 'Control video with TV remote arrows (◀ ▶ ▲ ▼ & OK) or from your phone',
+    'Синхронно': 'Sync',
+    '-30 сек': '-30 sec',
+    '-10 сек': '-10 sec',
+    'Плей / Пауза': 'Play / Pause',
+    '+10 сек': '+10 sec',
+    '+30 сек': '+30 sec',
+    'Пред. серия': 'Prev Ep',
+    'Тише': 'Vol -',
+    'Без звука': 'Mute',
+    'Громче': 'Vol +',
+    'След. серия': 'Next Ep',
+    '🖥️ Режим Smart TV (крупные кнопки для пульта)': '🖥️ Smart TV Mode (large remote buttons)',
+    '🎞️ Выбрать озвучку / серию / сезон': '🎞️ Choose audio / episode / season',
+    'На пульте телевизора:': 'On TV remote:',
+    'OK / Enter / Пробел': 'OK / Enter / Space',
+    '— Пауза / Воспроизведение': '— Pause / Play',
+    'Стрелки ◀ / ▶': 'Arrows ◀ / ▶',
+    '— Перемотка на -10 / +10 секунд': '— Seek -10 / +10 seconds',
+    'Стрелки ▲ / ▼': 'Arrows ▲ / ▼',
+    '— Громкость или выбор кнопок плеера': '— Volume or player buttons',
+    '🔥 Одноразовое фото — исчезнет после закрытия': '🔥 View-once photo — disappears after closing',
+    'Поиск фильмов и сериалов...': 'Search movies and TV shows...',
+    'Вернуться в комнату': 'Return to room',
+    'Мой профиль и настройки': 'My profile & settings',
+    'Предыдущий фильм': 'Previous title',
+    'Подборка на главном экране': 'Featured titles',
+    'Следующий фильм': 'Next title',
+    'Найти друга по логину или имени...': 'Find friend by username or name...',
+    'Назад к списку друзей': 'Back to friends list',
+    'Прикрепить фото': 'Attach photo',
+    'Написать сообщение...': 'Write a message...',
+    'Отправить': 'Send',
+    'Отмена': 'Cancel',
+    'Полоса перемотки видео': 'Video seek bar',
+    'Плей / Пауза (Пробел)': 'Play / Pause (Space)',
+    'Предыдущая серия (P)': 'Previous episode (P)',
+    'Следующая серия (N)': 'Next episode (N)',
+    'Назад 10 сек (←)': 'Back 10 sec (←)',
+    'Вперёд 10 сек (→)': 'Forward 10 sec (→)',
+    'Звук (M / ↑↓)': 'Volume (M / ↑↓)',
+    'Озвучка, серии и источник': 'Audio, episodes & source',
+    'Кинотеатр: приглушить свет в зале (D)': 'Cinema Mode: dim lights (D)',
+    'Широкий экран (скрыть чат)': 'Theater width (hide chat)',
+    'Полный экран (F)': 'Fullscreen (F)',
+    'Синхронизировать таймкод с комнатой': 'Sync timestamp with room',
+    'Переключить прокси потока (если видео не грузится)': 'Toggle stream proxy (if video won\'t load)',
+    'Режим Картинка в картинке (PiP)': 'Picture-in-Picture (PiP)',
+    'Написать в комнату...': 'Message room...',
+    'К списку друзей': 'To friends list',
+    'Личное сообщение другу...': 'Direct message to friend...',
+    'Назад к каталогу': 'Back to catalog',
+    'Предыдущий фильм (←)': 'Previous title (←)',
+    'Следующий фильм (→)': 'Next title (→)',
+    'Закрыть': 'Close',
+    'Аккаунт и настройки': 'Account & settings',
+    'Например: alex': 'e.g. alex',
+    'Как вас видят друзья': 'How friends see you',
+    'Минимум 4 символа': 'At least 4 characters',
+    'Нажмите, чтобы загрузить фото': 'Click to upload photo',
+    'Короткий статус...': 'Short status...',
+    'Видео по ссылке': 'Video from URL',
+    '6-значный код (напр. AB12CD)': '6-character code (e.g. AB12CD)',
+    'Например: Киновечер': 'e.g. Movie Night',
+    'Название комнаты...': 'Room name...',
+    'Профиль картинки': 'Picture preset',
+    'Просмотр фото': 'Photo viewer',
+    'Пока пусто': 'Nothing here yet',
+    'Нет активных комнат': 'No active rooms',
+    'Создайте первую комнату и позовите друзей!': 'Create the first room and invite friends!',
+    'Выкл': 'Off',
+    'Создатель': 'Host',
+    'Обычный режим': 'Standard view',
+    'Широкий экран (подведите курсор к краю для панелей)': 'Widescreen (hover edge for panels)',
+    'Эмбиент-подсветка включена': 'Ambient glow enabled',
+    'Эмбиент-подсветка выключена': 'Ambient glow disabled',
+    'Динамический акцент включён': 'Dynamic accent enabled',
+    'Динамический акцент выключен': 'Dynamic accent disabled',
+    'Режим кинотеатра включён': 'Cinema mode enabled',
+    'Режим кинотеатра выключен': 'Cinema mode disabled',
+    'Кинотеатр: свет приглушён': 'Cinema: lights dimmed',
+    'Свет в зале включён': 'Room lights restored',
+    'Картинка: Оригинал': 'Picture: Original',
+    'Картинка: Кинозал': 'Picture: Cinema',
+    'Картинка: Ночной': 'Picture: Night',
+    'Картинка: OLED Чёрный': 'Picture: OLED Black',
+    'Поиск источников...': 'Finding sources...',
+    'Загрузка потока...': 'Loading stream...',
+    'Очередь пуста': 'Queue is empty',
+    'Друзей пока нет': 'No friends yet',
+    'Ничего не найдено': 'Nothing found',
+    'Для входа в комнату войдите или зарегистрируйтесь': 'Sign in or sign up to join a room',
+    'Без названия': 'Untitled',
+    'Без постера': 'No poster',
+    'Одна серия / фильм': 'Single episode / movie',
+    'Это последняя серия': 'This is the last episode',
+    'Это первая серия': 'This is the first episode',
+    'Запустите видео для включения «Картинки в картинке»': 'Start video to enable Picture-in-Picture',
+    'Принять': 'Accept',
+    'Отклонить': 'Decline',
+    'Добавить в друзья': 'Add Friend',
+    'Заявка отправлена': 'Request sent',
+    'Приглашён': 'Invited',
+    'Приглашение отправлено': 'Invite sent',
+    'Скопировано!': 'Copied!',
+    'Ссылка скопирована!': 'Link copied!',
+    'Код комнаты скопирован': 'Room code copied',
+    'ИСТОЧНИК': 'SOURCE',
+    'ОЗВУЧКА': 'AUDIO',
+    'КАЧЕСТВО': 'QUALITY',
+    'СЕЗОН': 'SEASON'
+  };
+
+  var EN_PATTERNS = [
+    [/^СЕЗОН\s+(\d+)\s*·\s*СЕРИЯ\s+(\d+)$/i, 'SEASON $1 · EPISODE $2'],
+    [/^Сезон\s+(\d+),\s*Серия\s+(\d+)$/i, 'Season $1, Episode $2'],
+    [/^Сезон\s+(\d+)$/i, 'Season $1'],
+    [/^Серия\s+(\d+)$/i, 'Episode $1'],
+    [/^(\d+)\s+серия$/i, 'Episode $1'],
+    [/^Следующая серия через\s+(\d+)с$/i, 'Next episode in $1s'],
+    [/^Громкость\s+(\d+)%(\s*\(Усиление\))?$/i, function (_, p, b) { return 'Volume ' + p + '%' + (b ? ' (Boost)' : ''); }],
+    [/^Звук\s+(\d+)%$/i, 'Volume $1%'],
+    [/^([+-]?\d+)\s+сек(\s*\([^)]+\))?$/i, '$1 sec$2'],
+    [/^(\d+)\s+мин$/i, '$1 min'],
+    [/^(\d+)\s+ч\s+(\d+)\s+мин$/i, '$1h $2m'],
+    [/^(\d+)\s+сезон(?:а|ов)?$/i, '$1 seasons'],
+    [/^(\d+)\s+(?:чел\.?|зрител(?:ь|я|ей))$/i, '$1 viewers'],
+    [/^В комнате\s*\((\d+)\)$/i, 'In Room ($1)'],
+    [/^Очередь\s*\((\d+)\)$/i, 'Queue ($1)'],
+    [/^Поиск:\s*(.+)$/i, 'Search: $1'],
+    [/^Плей$/i, 'Play'],
+    [/^Пауза$/i, 'Pause'],
+    [/^▶️\s*Идёт показ$/i, '▶️ Playing'],
+    [/^⏸\s*Пауза$/i, '⏸ Paused'],
+    [/^Прокси:\s*Авто$/i, 'Proxy: Auto'],
+    [/^Прокси:\s*Вкл$/i, 'Proxy: On'],
+    [/^Прокси:\s*Выкл$/i, 'Proxy: Off'],
+    [/^«([^»]+)» не найден в ([^.]+)\.\s*Выберите другой источник\.?$/i, '«$1» was not found on $2. Choose another source.'],
+    [/^Ошибка\s+([^:]+):\s*(.+)$/i, '$1 Error: $2'],
+    [/^Этого фильма нет на данном источнике.*$/i, 'This title is not available on this source'],
+    [/^Выход из комнаты\.\.\.$/i, 'Leaving room...'],
+    [/^Переключаем на (.+)\.\.\.$/i, 'Switching to $1...'],
+    [/^Субтитры:\s*(.+)$/i, 'Subtitles: $1'],
+    [/^Качество:\s*(.+)$/i, 'Quality: $1']
+  ];
+
+  function translateText(raw) {
+    if (!raw || typeof raw !== 'string') return raw;
+    if (!/[а-яА-ЯёЁ]/.test(raw)) return raw;
+    var lead = raw.match(/^\s*/)[0];
+    var trail = raw.match(/\s*$/)[0];
+    var core = raw.trim();
+    if (!core) return raw;
+
+    if (Object.prototype.hasOwnProperty.call(EN_EXACT, core)) {
+      return lead + EN_EXACT[core] + trail;
+    }
+    for (var i = 0; i < EN_PATTERNS.length; i++) {
+      var re = EN_PATTERNS[i][0];
+      var rep = EN_PATTERNS[i][1];
+      if (re.test(core)) {
+        return lead + core.replace(re, rep) + trail;
+      }
+    }
+
+    var out = core
+      .replace(/Сезон\s+(\d+),\s*Серия\s+(\d+)/g, 'Season $1, Episode $2')
+      .replace(/\(без рекламы\)/gi, '(Ad-Free)')
+      .replace(/ · Дубляж\b/g, ' · Dub')
+      .replace(/\bДубляж\b/g, 'Dub')
+      .replace(/\bОзвучка\b/g, 'Audio')
+      .replace(/\bСубтитры\b/g, 'Subtitles')
+      .replace(/\bФильм\b/g, 'Movie')
+      .replace(/\bСериал\b/g, 'Series');
+
+    if (out !== core) return lead + out + trail;
+    return raw;
+  }
+
+  window.__ouloTr = translateText;
+
+  var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, CODE: 1, PRE: 1 };
+  function shouldSkipTextParent(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (SKIP_TAGS[el.tagName]) return true;
+    if (el.classList && (
+      el.classList.contains('chat-msg-text') ||
+      el.classList.contains('dm-msg-text') ||
+      el.classList.contains('poster-title') ||
+      el.classList.contains('hero-peek-title') ||
+      (el.classList.contains('user-row-name') && el.textContent.trim() !== 'Друг') ||
+      el.classList.contains('chat-msg-author')
+    )) return true;
+    if (el.id === 'roomTitleText' && el.textContent.trim() !== 'Комната') return true;
+    if (el.id === 'headerUserName' && el.textContent.trim() !== 'Войти') return true;
+    if (el.id === 'heroTitle' && el.textContent.trim() !== 'Загрузка...') return true;
+    if (el.id === 'modalTitle' && el.textContent.trim() !== 'Название') return true;
+    if (el.id === 'modalOverview' && el.textContent.trim() !== 'Описание скоро появится.') return true;
+    return false;
+  }
+
+  var ATTRS = ['placeholder', 'title', 'aria-label'];
+  function translateElementAttrs(el) {
+    if (!el || el.nodeType !== 1) return;
+    for (var i = 0; i < ATTRS.length; i++) {
+      var a = ATTRS[i];
+      var v = el.getAttribute(a);
+      if (v && /[а-яА-ЯёЁ]/.test(v)) {
+        var next = translateText(v);
+        if (next !== v) el.setAttribute(a, next);
+      }
+    }
+  }
+
+  function translateSubtree(root) {
+    if (!root) return;
+    if (root.nodeType === 3) {
+      if (shouldSkipTextParent(root.parentNode)) return;
+      var nextT = translateText(root.nodeValue);
+      if (nextT !== root.nodeValue) root.nodeValue = nextT;
+      return;
+    }
+    if (root.nodeType !== 1) return;
+    if (SKIP_TAGS[root.tagName]) return;
+    translateElementAttrs(root);
+
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, null);
+    var node = walker.nextNode();
+    while (node) {
+      if (node.nodeType === 3) {
+        if (!shouldSkipTextParent(node.parentNode)) {
+          var nv = translateText(node.nodeValue);
+          if (nv !== node.nodeValue) node.nodeValue = nv;
+        }
+      } else if (node.nodeType === 1) {
+        translateElementAttrs(node);
+      }
+      node = walker.nextNode();
+    }
+  }
+
+  function startTranslator() {
+    translateSubtree(document.body);
+    if (typeof MutationObserver !== 'function') return;
+    var observer = new MutationObserver(function (mutations) {
+      for (var i = 0; i < mutations.length; i++) {
+        var m = mutations[i];
+        if (m.type === 'characterData') {
+          translateSubtree(m.target);
+        } else if (m.type === 'attributes') {
+          translateElementAttrs(m.target);
+        } else if (m.type === 'childList' && m.addedNodes.length) {
+          for (var j = 0; j < m.addedNodes.length; j++) {
+            translateSubtree(m.addedNodes[j]);
+          }
+        }
+      }
+    });
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ATTRS
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', startTranslator, { once: true });
+  } else {
+    startTranslator();
+  }
+})();

@@ -2,6 +2,8 @@ const crypto = require('crypto');
 const rezka = require('./rezka');
 const kinogo = require('./kinogo');
 const filmcehennemi = require('./filmcehennemi');
+const filmpalast = require('./filmpalast');
+const vidsrc = require('./vidsrc');
 const origsubs = require('./origsubs');
 const { assertSafePublicUrl, safeFetchPublic } = require('./netsec');
 
@@ -30,12 +32,25 @@ const logoInFlight = new Map();
 const CACHE_TTL = 5 * 60 * 1000;
 const LOGO_CACHE_TTL = 6 * 60 * 60 * 1000;
 
+const SUPPORTED_LANGS = new Set(['ru', 'tr', 'de', 'en']);
+
 function normalizeLang(lang) {
-  return String(lang || '').toLowerCase() === 'tr' ? 'tr' : 'ru';
+  const s = String(lang || '').toLowerCase().trim();
+  return SUPPORTED_LANGS.has(s) ? s : 'ru';
 }
 
 function tmdbLanguageFor(lang) {
-  return normalizeLang(lang) === 'tr' ? 'tr-TR' : 'ru-RU';
+  const l = normalizeLang(lang);
+  if (l === 'tr') return 'tr-TR';
+  if (l === 'de') return 'de-DE';
+  if (l === 'en') return 'en-US';
+  return 'ru-RU';
+}
+
+function tmdbImageLangsFor(lang) {
+  const l = normalizeLang(lang);
+  if (l === 'en') return 'en,null';
+  return `${l},en,null`;
 }
 
 function pickBestLogo(imagesObj, lang = 'ru') {
@@ -93,7 +108,7 @@ async function getMovieLogo(id, type = 'movie', lang = 'ru') {
       const endpoint = isTv ? `tv/${id}/images` : `movie/${id}/images`;
       const qs = new URLSearchParams({
         api_key: TMDB_KEY,
-        include_image_language: prefLang === 'tr' ? 'tr,en,null' : 'ru,en,null'
+        include_image_language: tmdbImageLangsFor(prefLang)
       }).toString();
       let data = null;
       for (const base of TMDB_MIRRORS) {
@@ -687,7 +702,7 @@ async function getCatalogDetails(id, type = 'movie', lang = 'ru') {
   const raw = await fetchTmdb(endpoint, {
     language: tmdbLanguageFor(prefLang),
     append_to_response: 'external_ids,images',
-    include_image_language: prefLang === 'tr' ? 'tr,en,null' : 'ru,en,null'
+    include_image_language: tmdbImageLangsFor(prefLang)
   });
   const card = normalizeCard(raw, isTv ? 'tv' : 'movie');
   const pickedLogo = pickBestLogo(raw?.images, prefLang);
@@ -755,16 +770,16 @@ async function getZ01Sources(movie, lang = 'ru') {
 
   const uid = 'rave' + crypto.randomBytes(4).toString('hex');
 
-  // Turkish (/tr/) version uses ONLY FilmCehennemi and Orijinal + Altyazı (skips Russian Z01 balancers completely!)
+  // Strict language-matched source lists (hide any parser whose language doesn't match the page language!)
   if (prefLang === 'tr') {
-    const trOnlyResult = {
+    return setCached(z01Cache, cacheKey, {
       movie: enrichedMovie,
       uid,
       sources: [
         {
           key: 'filmcehennemi',
           name: 'FilmCehennemi',
-          fullName: 'FilmCehennemi (TR / EN)',
+          fullName: 'FilmCehennemi (TR)',
           badge: 'FHD',
           url: 'filmcehennemi://details',
           show: true
@@ -772,14 +787,63 @@ async function getZ01Sources(movie, lang = 'ru') {
         {
           key: 'original_subs',
           name: 'Orijinal + Altyazı',
-          fullName: 'Orijinal + Altyazı (EN / TR Sub)',
+          fullName: 'Orijinal + Altyazı (TR Sub)',
           badge: 'ORIG',
           url: 'origsubs://details?lang=tr',
           show: true
         }
       ]
-    };
-    return setCached(z01Cache, cacheKey, trOnlyResult);
+    });
+  }
+
+  if (prefLang === 'de') {
+    return setCached(z01Cache, cacheKey, {
+      movie: enrichedMovie,
+      uid,
+      sources: [
+        {
+          key: 'filmpalast',
+          name: 'FilmPalast',
+          fullName: 'FilmPalast (Deutsch)',
+          badge: 'FHD',
+          url: 'filmpalast://details',
+          show: true
+        },
+        {
+          key: 'original_subs',
+          name: 'Original + Untertitel',
+          fullName: 'Original + Untertitel (DE Sub)',
+          badge: 'ORIG',
+          url: 'origsubs://details?lang=de',
+          show: true
+        }
+      ]
+    });
+  }
+
+  if (prefLang === 'en') {
+    return setCached(z01Cache, cacheKey, {
+      movie: enrichedMovie,
+      uid,
+      sources: [
+        {
+          key: 'vidsrc',
+          name: 'VidSrc',
+          fullName: 'VidSrc (English HD)',
+          badge: 'FHD',
+          url: 'vidsrc://details',
+          show: true
+        },
+        {
+          key: 'original_subs',
+          name: 'Original + Subtitles',
+          fullName: 'Original + Subtitles (EN CC)',
+          badge: 'ORIG',
+          url: 'origsubs://details?lang=en',
+          show: true
+        }
+      ]
+    });
   }
 
   const params = buildZ01Params(enrichedMovie, uid);
@@ -853,16 +917,7 @@ async function getZ01Sources(movie, lang = 'ru') {
     return (qRank[b.badge] || 0) - (qRank[a.badge] || 0);
   });
 
-  // Native HDRezka, KinoGo (ad-free direct HLS), and FilmCehennemi (TR/EN 1080p) inside the unified source list
-  // On Turkish (/tr/) version, prioritize FilmCehennemi first!
-  const fcSource = {
-    key: 'filmcehennemi',
-    name: 'FilmCehennemi',
-    fullName: 'FilmCehennemi (TR / EN)',
-    badge: 'FHD',
-    url: 'filmcehennemi://details',
-    show: true
-  };
+  // Russian (/) version: ONLY Russian balancers + Russian Original + Subtitles (hides TR/DE/EN parsers!)
   const rezkaSource = {
     key: 'hdrezka',
     name: 'HDRezka',
@@ -874,24 +929,20 @@ async function getZ01Sources(movie, lang = 'ru') {
   const kinogoSource = {
     key: 'kinogo',
     name: 'KinoGo',
-    fullName: prefLang === 'tr' ? 'KinoGo (Reklamsız)' : 'KinoGo (без рекламы)',
+    fullName: 'KinoGo (без рекламы)',
     badge: 'AD-FREE',
     url: 'kinogo://details',
     show: true
   };
   const origSubsSource = {
     key: 'original_subs',
-    name: prefLang === 'tr' ? 'Orijinal + Altyazı' : 'Оригинал + Субтитры',
-    fullName: prefLang === 'tr' ? 'Orijinal + Altyazı' : 'Оригинал + Субтитры',
+    name: 'Оригинал + Субтитры',
+    fullName: 'Оригинал + Субтитры',
     badge: 'ORIG',
-    url: `origsubs://details?lang=${prefLang}`,
+    url: 'origsubs://details?lang=ru',
     show: true
   };
-  if (prefLang === 'tr') {
-    sources.unshift(fcSource, origSubsSource);
-  } else {
-    sources.unshift(rezkaSource, kinogoSource, origSubsSource, fcSource);
-  }
+  sources.unshift(rezkaSource, kinogoSource, origSubsSource);
 
   const result = {
     movie: enrichedMovie,
@@ -1575,12 +1626,291 @@ async function handleFilmcehennemiStreamResolve({ url }) {
   };
 }
 
+async function handleFilmpalastBalancerQuery({ url, movie }) {
+  try {
+    const parsed = new URL(url.replace('filmpalast://', 'http://filmpalast.local/'));
+    const reqSeason = parseInt(parsed.searchParams.get('season') || '0', 10) || 0;
+    const reqSub = parsed.searchParams.get('sub') || '';
+
+    const data = await filmpalast.getFilmpalastDetails(movie);
+    if (!data) {
+      return {
+        error: `«${movie?.title || movie?.name || 'Video'}» wurde auf FilmPalast nicht gefunden. Wählen Sie eine andere Quelle.`,
+        videos: [],
+        seasons: [],
+        voices: [],
+        similars: []
+      };
+    }
+
+    const deVoices = [
+      { id: 'de', title: 'Deutsch (HD)', sub: '' },
+      { id: 'de_sub', title: 'Deutsch + Untertitel', sub: 'de' }
+    ];
+    const activeVoice = deVoices.find(v => v.sub === reqSub) || deVoices[0];
+
+    if (data.isSeries && Array.isArray(data.seasons) && data.seasons.length > 0) {
+      const sortedSeasons = [...data.seasons].sort((a, b) => Number(a.season) - Number(b.season));
+      const activeSeasonObj = sortedSeasons.find(s => Number(s.season) === reqSeason) || sortedSeasons[0];
+      const activeSeasonNum = Number(activeSeasonObj.season) || 1;
+
+      const voices = deVoices.map((v, idx) => ({
+        index: idx,
+        title: v.title,
+        rawTitle: v.title,
+        kind: v.sub ? 'sub' : 'dub',
+        groupTitle: 'Deutsch',
+        url: `filmpalast://episodes?season=${activeSeasonNum}&sub=${encodeURIComponent(v.sub)}`,
+        active: v.id === activeVoice.id
+      }));
+
+      const seasons = sortedSeasons.map((s, idx) => {
+        const sNum = Number(s.season) || (idx + 1);
+        return {
+          index: idx,
+          title: `Сезон ${sNum}`,
+          season: sNum,
+          url: `filmpalast://episodes?season=${sNum}&sub=${encodeURIComponent(activeVoice.sub)}`,
+          active: sNum === activeSeasonNum
+        };
+      });
+
+      const videos = (activeSeasonObj.episodes || []).map((ep, idx) => {
+        const epNum = parseInt(ep.episode, 10) || (idx + 1);
+        const q = new URLSearchParams();
+        q.set('page', ep.url || '');
+        if (activeVoice.sub) q.set('sub', activeVoice.sub);
+        return {
+          index: idx,
+          title: `Серия ${epNum}`,
+          voice_name: activeVoice.title,
+          season: activeSeasonNum,
+          episode: epNum,
+          quality: '1080p',
+          method: 'call',
+          url: `filmpalast://play?${q.toString()}`,
+          defaultSubtitle: activeVoice.sub,
+          qualities: {},
+          subtitles: [],
+          streamType: 'hls'
+        };
+      });
+
+      return { videos, seasons, voices, similars: [] };
+    }
+
+    // Movie on FilmPalast
+    const st = data.stream;
+    const topQ = (st.qualities && st.qualities[0]) || '1080p';
+    const videos = deVoices.map((v, idx) => ({
+      index: idx,
+      title: v.title,
+      voice_name: v.title,
+      season: 0,
+      episode: 0,
+      quality: topQ,
+      method: 'play',
+      url: st.masterUrl,
+      defaultSubtitle: v.sub,
+      headers: st.headers || null,
+      qualities: { [topQ]: st.masterUrl },
+      subtitles: st.subtitles || [],
+      streamType: st.streamType || 'hls'
+    }));
+    return { videos, seasons: [], voices: [], similars: [] };
+  } catch (err) {
+    return {
+      error: `FilmPalast Fehler: ${err.message}`,
+      videos: [],
+      seasons: [],
+      voices: [],
+      similars: []
+    };
+  }
+}
+
+async function handleFilmpalastStreamResolve({ url }) {
+  const parsed = new URL(url.replace('filmpalast://', 'http://filmpalast.local/'));
+  const epUrl = parsed.searchParams.get('page') || '';
+  const subPref = parsed.searchParams.get('sub') || '';
+  if (!epUrl || !/^https?:\/\//i.test(epUrl)) {
+    throw new Error('Ungültiger FilmPalast-Link');
+  }
+  const st = await filmpalast.resolvePageStream(epUrl);
+  if (!st || !st.masterUrl) {
+    throw new Error('Stream auf FilmPalast nicht gefunden');
+  }
+  const topQ = (st.qualities && st.qualities[0]) || '1080p';
+  return {
+    url: st.masterUrl,
+    streamType: st.streamType || 'hls',
+    defaultSubtitle: subPref,
+    headers: st.headers || null,
+    qualities: { [topQ]: st.masterUrl },
+    subtitles: st.subtitles || []
+  };
+}
+
+async function handleVidsrcBalancerQuery({ url, movie }) {
+  try {
+    const parsed = new URL(url.replace('vidsrc://', 'http://vidsrc.local/'));
+    const reqSeason = parseInt(parsed.searchParams.get('season') || '0', 10) || 0;
+    const reqSubParam = parsed.searchParams.get('sub');
+
+    const ext = movie ? await resolveExternalIds(movie) : {};
+    const enriched = {
+      ...(movie || {}),
+      imdb_id: movie?.imdb_id || ext.imdb_id || ''
+    };
+
+    const data = await vidsrc.getVidsrcDetails(enriched);
+    if (!data) {
+      return {
+        error: `«${movie?.title || movie?.name || 'Video'}» was not found on VidSrc. Please try another source.`,
+        videos: [],
+        seasons: [],
+        voices: [],
+        similars: []
+      };
+    }
+
+    const enVoices = [
+      { id: 'en', title: 'English (HD)', sub: '' },
+      { id: 'en_cc', title: 'English + CC Subtitles', sub: 'en' }
+    ];
+    const activeVoice = (reqSubParam !== null ? enVoices.find(v => v.sub === reqSubParam) : null) || enVoices[0];
+
+    if (data.isSeries && Array.isArray(data.seasons) && data.seasons.length > 0) {
+      const sortedSeasons = [...data.seasons].sort((a, b) => Number(a.season) - Number(b.season));
+      const activeSeasonObj = sortedSeasons.find(s => Number(s.season) === reqSeason) || sortedSeasons[0];
+      const activeSeasonNum = Number(activeSeasonObj.season) || 1;
+
+      const voices = enVoices.map((v, idx) => ({
+        index: idx,
+        title: v.title,
+        rawTitle: v.title,
+        kind: v.sub ? 'sub' : 'orig',
+        groupTitle: 'English',
+        url: `vidsrc://episodes?season=${activeSeasonNum}&sub=${encodeURIComponent(v.sub)}`,
+        active: v.id === activeVoice.id
+      }));
+
+      const seasons = sortedSeasons.map((s, idx) => {
+        const sNum = Number(s.season) || (idx + 1);
+        return {
+          index: idx,
+          title: `Сезон ${sNum}`,
+          season: sNum,
+          url: `vidsrc://episodes?season=${sNum}&sub=${encodeURIComponent(activeVoice.sub)}`,
+          active: sNum === activeSeasonNum
+        };
+      });
+
+      const videos = (activeSeasonObj.episodes || []).map((ep, idx) => {
+        const epNum = parseInt(ep.episode, 10) || (idx + 1);
+        const q = new URLSearchParams();
+        q.set('tmdb', String(data.tmdbId));
+        q.set('season', String(activeSeasonNum));
+        q.set('episode', String(epNum));
+        if (enriched.imdb_id) q.set('imdb', enriched.imdb_id);
+        if (activeVoice.sub) q.set('sub', activeVoice.sub);
+        return {
+          index: idx,
+          title: `Серия ${epNum}`,
+          voice_name: activeVoice.title,
+          season: activeSeasonNum,
+          episode: epNum,
+          quality: '1080p',
+          method: 'call',
+          url: `vidsrc://play?${q.toString()}`,
+          defaultSubtitle: activeVoice.sub,
+          qualities: {},
+          subtitles: [],
+          streamType: 'hls'
+        };
+      });
+
+      return { videos, seasons, voices, similars: [] };
+    }
+
+    // Movie on VidSrc
+    const st = data.stream;
+    const extSubs = enriched.imdb_id ? await origsubs.fetchExternalSubtitles(enriched.imdb_id, 0, 0, 'en').catch(() => []) : [];
+    const mergedSubs = origsubs.mergeSubtitles(st.subtitles || [], extSubs, 'en');
+    const topQ = (st.qualities && st.qualities[0]) || '1080p';
+    const videos = enVoices.map((v, idx) => ({
+      index: idx,
+      title: v.title,
+      voice_name: v.title,
+      season: 0,
+      episode: 0,
+      quality: topQ,
+      method: 'play',
+      url: st.masterUrl,
+      defaultSubtitle: v.sub,
+      headers: st.headers || null,
+      qualities: { [topQ]: st.masterUrl },
+      subtitles: mergedSubs,
+      streamType: 'hls'
+    }));
+
+    return { videos, seasons: [], voices: [], similars: [] };
+  } catch (err) {
+    return {
+      error: `VidSrc Error: ${err.message}`,
+      videos: [],
+      seasons: [],
+      voices: [],
+      similars: []
+    };
+  }
+}
+
+async function handleVidsrcStreamResolve({ url }) {
+  const parsed = new URL(url.replace('vidsrc://', 'http://vidsrc.local/'));
+  const tmdbId = parsed.searchParams.get('tmdb') || '';
+  const season = parseInt(parsed.searchParams.get('season') || '1', 10) || 1;
+  const episode = parseInt(parsed.searchParams.get('episode') || '1', 10) || 1;
+  const imdbId = parsed.searchParams.get('imdb') || '';
+  const subPref = parsed.searchParams.get('sub') || '';
+
+  const [st, extSubs] = await Promise.all([
+    vidsrc.resolveTvEpisodeStream(tmdbId, season, episode),
+    imdbId ? origsubs.fetchExternalSubtitles(imdbId, season, episode, 'en').catch(() => []) : Promise.resolve([])
+  ]);
+  if (!st || !st.masterUrl) {
+    throw new Error('Could not resolve English episode stream from VidSrc');
+  }
+  const topQ = (st.qualities && st.qualities[0]) || '1080p';
+  return {
+    url: st.masterUrl,
+    streamType: 'hls',
+    defaultSubtitle: subPref,
+    headers: st.headers || null,
+    qualities: { [topQ]: st.masterUrl },
+    subtitles: origsubs.mergeSubtitles(st.subtitles || [], extSubs, 'en')
+  };
+}
+
 function buildOrigSubsChoices(prefLang) {
   if (prefLang === 'tr') {
     return [
       { id: 'tr', title: 'Orijinal + Türkçe Altyazı', sub: 'tr' },
       { id: 'en', title: 'Orijinal + English CC', sub: 'en' },
       { id: 'off', title: 'Orijinal (Altyazısız)', sub: '' }
+    ];
+  }
+  if (prefLang === 'de') {
+    return [
+      { id: 'de', title: 'Original + Deutsche Untertitel', sub: 'de' },
+      { id: 'en', title: 'Original + English CC', sub: 'en' },
+      { id: 'off', title: 'Original (Ohne Untertitel)', sub: '' }
+    ];
+  }
+  if (prefLang === 'en') {
+    return [
+      { id: 'en', title: 'Original + English CC', sub: 'en' },
+      { id: 'off', title: 'Original (No Subtitles)', sub: '' }
     ];
   }
   return [
@@ -1609,7 +1939,11 @@ async function handleOrigSubsBalancerQuery({ url, movie }) {
       return {
         error: prefLang === 'tr'
           ? `«${movie?.title || 'Video'}» için orijinal ses kaynağı bulunamadı.`
-          : `Оригинальная дорожка для «${movie?.title || 'Видео'}» не найдена. Выберите другой источник.`,
+          : prefLang === 'de'
+            ? `Keine Originalton-Quelle für «${movie?.title || 'Video'}» gefunden.`
+            : prefLang === 'en'
+              ? `No original-audio source found for «${movie?.title || 'Video'}».`
+              : `Оригинальная дорожка для «${movie?.title || 'Видео'}» не найдена. Выберите другой источник.`,
         videos: [],
         seasons: [],
         voices: [],
@@ -1658,7 +1992,9 @@ async function handleOrigSubsBalancerQuery({ url, movie }) {
         q.set('season', String(activeSeasonNum));
         q.set('episode', String(epNum));
         if (data.imdbId) q.set('imdb', data.imdbId);
-        if (data.provider === 'filmcehennemi') {
+        if (data.provider === 'vidsrc') {
+          q.set('tmdb', String(data.tmdbId || ''));
+        } else if (data.provider === 'filmcehennemi') {
           q.set('page', ep.url || '');
           q.set('audio', String(data.audioIdx ?? 0));
         } else if (data.provider === 'rezka') {
@@ -1735,6 +2071,7 @@ async function handleOrigSubsStreamResolve({ url }) {
 
   return origsubs.resolveOriginalEpisode({
     provider,
+    tmdbId: parsed.searchParams.get('tmdb') || '',
     pageUrl: parsed.searchParams.get('page') || '',
     audioIdx: parseInt(parsed.searchParams.get('audio') || '0', 10),
     rezkaId: parsed.searchParams.get('rezka_id') || '',
@@ -1759,6 +2096,12 @@ async function queryZ01Balancer({ url, movie, uid, depth = 0, prevSeasons = [], 
   }
   if (typeof url === 'string' && url.startsWith('filmcehennemi://')) {
     return handleFilmcehennemiBalancerQuery({ url, movie });
+  }
+  if (typeof url === 'string' && url.startsWith('filmpalast://')) {
+    return handleFilmpalastBalancerQuery({ url, movie });
+  }
+  if (typeof url === 'string' && url.startsWith('vidsrc://')) {
+    return handleVidsrcBalancerQuery({ url, movie });
   }
   if (typeof url === 'string' && url.startsWith('origsubs://')) {
     return handleOrigSubsBalancerQuery({ url, movie });
@@ -1964,6 +2307,12 @@ async function resolveZ01Stream({ url, method, headers, qualities, subtitles, ui
   }
   if (typeof url === 'string' && url.startsWith('filmcehennemi://play')) {
     return handleFilmcehennemiStreamResolve({ url });
+  }
+  if (typeof url === 'string' && url.startsWith('filmpalast://play')) {
+    return handleFilmpalastStreamResolve({ url });
+  }
+  if (typeof url === 'string' && url.startsWith('vidsrc://play')) {
+    return handleVidsrcStreamResolve({ url });
   }
   if (typeof url === 'string' && url.startsWith('origsubs://play')) {
     return handleOrigSubsStreamResolve({ url });

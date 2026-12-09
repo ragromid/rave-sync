@@ -1,8 +1,15 @@
 const zlib = require('zlib');
 const { safeFetchPublic } = require('./netsec');
 const filmcehennemi = require('./filmcehennemi');
+const vidsrc = require('./vidsrc');
 const rezka = require('./rezka');
 const kinogo = require('./kinogo');
+
+const SUPPORTED_SUB_LANGS = new Set(['ru', 'tr', 'de', 'en']);
+function normalizeSubLang(lang) {
+  const s = String(lang || 'ru').toLowerCase().trim();
+  return SUPPORTED_SUB_LANGS.has(s) ? s : 'ru';
+}
 
 const OS_REST_UA = 'TemporaryUserAgent';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -39,6 +46,7 @@ function normalizeEncodingName(enc, langHint = '') {
   if (s.includes('utf-8') || s.includes('utf8')) return 'utf-8';
   if (langHint === 'ru') return 'windows-1251';
   if (langHint === 'tr') return 'windows-1254';
+  if (langHint === 'de') return 'windows-1252';
   return 'utf-8';
 }
 
@@ -163,8 +171,8 @@ async function fetchOpenSubtitlesRest(imdbId, season, episode, iso3) {
       scoreSubtitleMeta(`${a.SubFileName} ${a.MovieReleaseName}`, Number(a.MovieFPS) * 1000, a.SubDownloadsCnt)
     );
 
-    const lang2 = iso3 === 'rus' ? 'ru' : (iso3 === 'tur' ? 'tr' : 'en');
-    const langLabel = iso3 === 'rus' ? 'Русские' : (iso3 === 'tur' ? 'Türkçe' : 'English');
+    const lang2 = iso3 === 'rus' ? 'ru' : (iso3 === 'tur' ? 'tr' : (iso3 === 'ger' || iso3 === 'deu' ? 'de' : 'en'));
+    const langLabel = iso3 === 'rus' ? 'Русские' : (iso3 === 'tur' ? 'Türkçe' : (iso3 === 'ger' || iso3 === 'deu' ? 'Deutsch' : 'English'));
 
     const picked = pool.slice(0, 2).map((sub, idx) => ({
       label: idx === 0 ? `${langLabel} (OpenSubtitles)` : `${langLabel} (OpenSubtitles #${idx + 1})`,
@@ -205,8 +213,13 @@ async function fetchOpenSubtitlesV3(imdbId, season, episode) {
     const list = Array.isArray(json?.subtitles) ? json.subtitles : [];
     const results = [];
 
-    for (const [iso3, lang2, label] of [['rus', 'ru', 'Русские'], ['tur', 'tr', 'Türkçe'], ['eng', 'en', 'English']]) {
-      const matched = list.filter(x => x && x.url && String(x.lang || '').toLowerCase() === iso3);
+    for (const [isoList, lang2, label] of [
+      [['rus'], 'ru', 'Русские'],
+      [['tur'], 'tr', 'Türkçe'],
+      [['ger', 'deu'], 'de', 'Deutsch'],
+      [['eng'], 'en', 'English']
+    ]) {
+      const matched = list.filter(x => x && x.url && isoList.includes(String(x.lang || '').toLowerCase()));
       if (!matched.length) continue;
       matched.sort((a, b) =>
         scoreSubtitleMeta(`${b.subtitleFileName} ${b.movieReleaseName}`, b.fpsMilli, 0) -
@@ -227,17 +240,19 @@ async function fetchOpenSubtitlesV3(imdbId, season, episode) {
 }
 
 /**
- * Multi-site external subtitle aggregator for RU, TR, and EN (movies & TV series).
+ * Multi-site external subtitle aggregator for RU, TR, DE, and EN (movies & TV series).
  */
 async function fetchExternalSubtitles(imdbId, season = 0, episode = 0, prefLang = 'ru') {
   const cleanImdb = String(imdbId || '').trim();
   if (!/^tt\d{6,}$/i.test(cleanImdb)) return [];
-  const normPref = String(prefLang || 'ru').toLowerCase() === 'tr' ? 'tr' : 'ru';
-  const primaryIso3 = normPref === 'tr' ? 'tur' : 'rus';
+  const normPref = normalizeSubLang(prefLang);
+  const primaryIso3 = normPref === 'tr' ? 'tur' : (normPref === 'de' ? 'ger' : (normPref === 'en' ? 'eng' : 'rus'));
 
   const [primaryRest, engRest, osv3] = await Promise.all([
     fetchOpenSubtitlesRest(cleanImdb, season, episode, primaryIso3).catch(() => []),
-    fetchOpenSubtitlesRest(cleanImdb, season, episode, 'eng').catch(() => []),
+    primaryIso3 === 'eng'
+      ? Promise.resolve([])
+      : fetchOpenSubtitlesRest(cleanImdb, season, episode, 'eng').catch(() => []),
     fetchOpenSubtitlesV3(cleanImdb, season, episode).catch(() => [])
   ]);
 
@@ -266,19 +281,20 @@ async function fetchExternalSubtitles(imdbId, season = 0, episode = 0, prefLang 
 }
 
 function mergeSubtitles(nativeSubs = [], externalSubs = [], prefLang = 'ru') {
-  const normPref = String(prefLang || 'ru').toLowerCase() === 'tr' ? 'tr' : 'ru';
+  const normPref = normalizeSubLang(prefLang);
   const all = [];
   const seen = new Set();
   for (const s of [...(nativeSubs || []), ...(externalSubs || [])]) {
     if (!s || !s.url || seen.has(s.url)) continue;
     seen.add(s.url);
-    const lbl = String(s.label || 'Субтитры').trim();
-    const isForced = !!s.forced || /zorunlu|forced|форсир/i.test(lbl);
+    const lbl = String(s.label || 'Subtitles').trim();
+    const isForced = !!s.forced || /zorunlu|forced|форсир|erzwungen/i.test(lbl);
     let lang = s.lang || '';
     if (!lang) {
       if (/рус|russian|\bru\b|\brus\b/i.test(lbl)) lang = isForced ? 'ru-forced' : 'ru';
       else if (/t[uü]rk[cç]e|turkish|\btr\b|\btur\b/i.test(lbl)) lang = isForced ? 'tr-forced' : 'tr';
-      else if (/англ|ingilizce|english|\ben\b|\beng\b/i.test(lbl)) lang = 'en';
+      else if (/deutsch|german|\bde\b|\bger\b|\bdeu\b/i.test(lbl)) lang = isForced ? 'de-forced' : 'de';
+      else if (/англ|ingilizce|englisch|english|\ben\b|\beng\b/i.test(lbl)) lang = 'en';
       else lang = 'und';
     }
     all.push({ ...s, label: lbl, lang, forced: isForced });
@@ -286,7 +302,7 @@ function mergeSubtitles(nativeSubs = [], externalSubs = [], prefLang = 'ru') {
   const rank = (s) => {
     if (s.lang === normPref && !s.forced) return 5;
     if (s.lang === 'en' && !s.forced) return 4;
-    if ((s.lang === 'ru' || s.lang === 'tr') && !s.forced) return 3;
+    if ((s.lang === 'ru' || s.lang === 'tr' || s.lang === 'de') && !s.forced) return 3;
     if (s.forced) return 1;
     return 2;
   };
@@ -309,12 +325,13 @@ function findRezkaOriginalTranslator(translators) {
 
 /**
  * Discovers an Original-Audio stream source for a movie or TV series across:
- * 1) FilmCehennemi Original (EN) 1080p HLS
- * 2) HDRezka Original (+субтитры) 1080p/720p
- * 3) KinoGo Original audio track
+ * 1) VidSrc (TMDB-native English/Original 1080p HLS)
+ * 2) FilmCehennemi Original (EN) 1080p HLS
+ * 3) HDRezka Original (+субтитры) 1080p/720p
+ * 4) KinoGo Original audio track
  */
 async function discoverOriginalSource(movie, prefLang = 'ru') {
-  const normPref = String(prefLang || 'ru').toLowerCase() === 'tr' ? 'tr' : 'ru';
+  const normPref = normalizeSubLang(prefLang);
   const cacheKey = `orig_det:${normPref}:${movie?.serial || 0}:${movie?.id || ''}:${movie?.imdb_id || ''}:${movie?.title || ''}`;
   const cached = getCached(cacheKey, DETAILS_CACHE_TTL);
   if (cached) return cached;
@@ -322,7 +339,37 @@ async function discoverOriginalSource(movie, prefLang = 'ru') {
   const isTv = !!(movie?.serial === 1 || movie?.type === 'tv' || movie?.name);
   const imdbId = String(movie?.imdb_id || '').trim();
 
-  // --- Engine 1: FilmCehennemi Original Audio Track (1080p HLS, fast IMDb search) ---
+  // --- Engine 1: VidSrc Original Audio (TMDB-native 1080p HLS) ---
+  try {
+    const vsData = await vidsrc.getVidsrcDetails(movie);
+    if (vsData) {
+      if (vsData.isSeries && Array.isArray(vsData.seasons) && vsData.seasons.length > 0) {
+        return setCached(cacheKey, {
+          provider: 'vidsrc',
+          isSeries: true,
+          imdbId,
+          tmdbId: vsData.tmdbId,
+          seasons: vsData.seasons
+        });
+      } else if (!vsData.isSeries && vsData.stream?.masterUrl) {
+        const extSubs = imdbId ? await fetchExternalSubtitles(imdbId, 0, 0, normPref) : [];
+        return setCached(cacheKey, {
+          provider: 'vidsrc',
+          isSeries: false,
+          imdbId,
+          stream: {
+            url: vsData.stream.masterUrl,
+            streamType: 'hls',
+            headers: vsData.stream.headers || null,
+            qualities: vsData.stream.qualities || ['1080p'],
+            subtitles: mergeSubtitles(vsData.stream.subtitles || [], extSubs, normPref)
+          }
+        });
+      }
+    }
+  } catch {}
+
+  // --- Engine 2: FilmCehennemi Original Audio Track (1080p HLS, fast IMDb search) ---
   try {
     const fcData = await filmcehennemi.getFilmcehennemiDetails(movie);
     if (fcData) {
@@ -488,9 +535,26 @@ async function discoverOriginalSource(movie, prefLang = 'ru') {
 /**
  * Resolves a single TV episode stream in Original Audio + External Subtitles on demand.
  */
-async function resolveOriginalEpisode({ provider, pageUrl, audioIdx, rezkaId, translatorId, movieUrl, season, episode, imdbId, hlsUrl, referer, prefLang = 'ru', subPref = '' }) {
-  const normPref = String(prefLang || 'ru').toLowerCase() === 'tr' ? 'tr' : 'ru';
+async function resolveOriginalEpisode({ provider, tmdbId, pageUrl, audioIdx, rezkaId, translatorId, movieUrl, season, episode, imdbId, hlsUrl, referer, prefLang = 'ru', subPref = '' }) {
+  const normPref = normalizeSubLang(prefLang);
   const extSubsPromise = imdbId ? fetchExternalSubtitles(imdbId, season, episode, normPref) : Promise.resolve([]);
+
+  if (provider === 'vidsrc' && tmdbId) {
+    const [stream, extSubs] = await Promise.all([
+      vidsrc.resolveTvEpisodeStream(tmdbId, season, episode),
+      extSubsPromise
+    ]);
+    if (!stream || !stream.masterUrl) throw new Error('Не удалось загрузить оригинальный поток серии');
+    const topQ = (stream.qualities && stream.qualities[0]) || '1080p';
+    return {
+      url: stream.masterUrl,
+      streamType: 'hls',
+      defaultSubtitle: subPref,
+      headers: stream.headers || null,
+      qualities: { [topQ]: stream.masterUrl },
+      subtitles: mergeSubtitles(stream.subtitles || [], extSubs, normPref)
+    };
+  }
 
   if (provider === 'filmcehennemi' && pageUrl) {
     const [stream, extSubs] = await Promise.all([
