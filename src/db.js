@@ -41,6 +41,8 @@ const DEFAULT_DB = {
   bookmarks: {},   // userId -> [ movieObj ]
   history: {},     // userId -> [ { movie, balancer, balancerKey, season, episode, voiceName, currentTime, duration, updatedAt } ]
   progress: {},    // userId -> { [movieId]: { balancerKey, balancerName, season, episode, voiceName, currentTime, duration, updatedAt } }
+  ratings: {},     // userId -> { [compKey]: { score: 1..10, movie, updatedAt } }
+  episodeTrackers: {}, // compKey -> { lastSeason, lastEpisode, lastAirDate, title, checkedAt }
   dms: {},         // pairKey ("u1:u2") -> [ { id, fromId, toId, text, createdAt, read } ]
   deletedUsers: {}, // userId -> deletedAt timestamp (so deleted users are not re-added during merge)
   deletedMessages: {}, // msgId -> deletedAt timestamp (so deleted DMs are not re-added during merge)
@@ -246,6 +248,8 @@ function mergeDb(base, incoming) {
     bookmarks: { ...(base?.bookmarks || {}), ...(incoming.bookmarks && typeof incoming.bookmarks === 'object' ? incoming.bookmarks : {}) },
     history: { ...(base?.history || {}), ...(incoming.history && typeof incoming.history === 'object' ? incoming.history : {}) },
     progress: { ...(base?.progress || {}), ...(incoming.progress && typeof incoming.progress === 'object' ? incoming.progress : {}) },
+    ratings: { ...(base?.ratings || {}), ...(incoming.ratings && typeof incoming.ratings === 'object' ? incoming.ratings : {}) },
+    episodeTrackers: { ...(base?.episodeTrackers || {}), ...(incoming.episodeTrackers && typeof incoming.episodeTrackers === 'object' ? incoming.episodeTrackers : {}) },
     dms: mergedDms,
     deletedUsers,
     deletedMessages,
@@ -1105,6 +1109,7 @@ function sanitizeMovieSummary(movie) {
     overview: String(movie.overview || '').slice(0, 1000),
     year: String(movie.year || '').slice(0, 10),
     vote_average: Number(movie.vote_average) || 0,
+    genres: Array.isArray(movie.genres) ? movie.genres.filter(Boolean).slice(0, 5).map(g => String(g).slice(0, 40)) : [],
     poster: String(movie.poster || '').slice(0, 400),
     backdrop: String(movie.backdrop || '').slice(0, 400)
   };
@@ -1184,7 +1189,7 @@ function addWatchHistory(userId, entry) {
   return list;
 }
 
-function updatePlaybackProgress(userId, { movieId, movieType, balancerKey, balancerName, season, episode, voiceName, quality, currentTime, duration, watchedDeltaSec }) {
+function updatePlaybackProgress(userId, { movieId, movieType, movie, balancerKey, balancerName, season, episode, voiceName, quality, currentTime, duration, watchedDeltaSec }) {
   if (!userId || !movieId) return null;
   if (typeof watchedDeltaSec === 'number' && watchedDeltaSec > 0 && watchedDeltaSec <= 120) {
     const u = db.users.find(x => x.id === userId);
@@ -1197,7 +1202,9 @@ function updatePlaybackProgress(userId, { movieId, movieType, balancerKey, balan
   const key = movieCompositeKey(movieId, movieType);
   const legacyKey = String(movieId).includes(':') ? String(movieId).split(':')[1] : String(movieId);
   const prev = db.progress[userId][key] || db.progress[userId][legacyKey] || {};
-  db.progress[userId][key] = {
+  const cleanMovie = movie ? sanitizeMovieSummary(movie) : (prev.movie || null);
+  const updated = {
+    movie: cleanMovie,
     balancerKey: balancerKey !== undefined ? String(balancerKey).slice(0, 60) : (prev.balancerKey || ''),
     balancerName: balancerName !== undefined ? String(balancerName).slice(0, 60) : (prev.balancerName || ''),
     season: season !== undefined ? (Number(season) || 0) : (prev.season || 0),
@@ -1208,8 +1215,23 @@ function updatePlaybackProgress(userId, { movieId, movieType, balancerKey, balan
     duration: typeof duration === 'number' && !isNaN(duration) ? Math.max(0, duration) : (prev.duration || 0),
     updatedAt: Date.now()
   };
+  db.progress[userId][key] = updated;
+
+  // Keep watch history record synced with latest exact timestamp & episode for cross-device resume
+  if (Array.isArray(db.history[userId])) {
+    const hItem = db.history[userId].find(h => h?.movie && movieCompositeKey(h.movie) === key);
+    if (hItem) {
+      hItem.currentTime = updated.currentTime;
+      if (updated.duration > 0) hItem.duration = updated.duration;
+      if (updated.season > 0) hItem.season = updated.season;
+      if (updated.episode > 0) hItem.episode = updated.episode;
+      if (updated.voiceName) hItem.voiceName = updated.voiceName;
+      hItem.updatedAt = updated.updatedAt;
+    }
+  }
+
   saveDb('lazy');
-  return db.progress[userId][key];
+  return updated;
 }
 
 function getWatchHistory(userId) {
@@ -1218,6 +1240,131 @@ function getWatchHistory(userId) {
 
 function getUserProgress(userId) {
   return db.progress[userId] || {};
+}
+
+function setMovieRating(userId, { movie, score }) {
+  if (!userId || !movie || !movie.id) throw new Error('Некорректный фильм');
+  const numScore = Math.round(Number(score));
+  if (!db.ratings) db.ratings = {};
+  if (!db.ratings[userId]) db.ratings[userId] = {};
+  const key = movieCompositeKey(movie);
+  if (!numScore || numScore < 1 || numScore > 10) {
+    delete db.ratings[userId][key];
+  } else {
+    db.ratings[userId][key] = {
+      score: numScore,
+      movie: sanitizeMovieSummary(movie),
+      updatedAt: Date.now()
+    };
+  }
+  saveDb(false);
+  return db.ratings[userId];
+}
+
+function getUserRatings(userId) {
+  return (db.ratings && db.ratings[userId]) ? db.ratings[userId] : {};
+}
+
+function unlockUserEasterEgg(userId) {
+  const u = db.users.find(x => x.id === userId);
+  if (!u) return false;
+  if (!u.easterUnlocked) {
+    u.easterUnlocked = true;
+    u.updatedAt = Date.now();
+    saveDb(false);
+  }
+  return true;
+}
+
+function getCinemaProfile(userId) {
+  const u = db.users.find(x => x.id === userId);
+  const stats = { ...DEFAULT_STATS, ...(u?.stats || {}) };
+  const history = getWatchHistory(userId);
+  const bookmarks = getBookmarks(userId);
+  const progress = getUserProgress(userId);
+  const ratingsMap = getUserRatings(userId);
+  const ratings = Object.values(ratingsMap).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+  // Aggregate favorite genres across watched history, ratings, and bookmarks
+  const genreCounts = {};
+  const addGenres = (m, weight = 1) => {
+    for (const g of (Array.isArray(m?.genres) ? m.genres : [])) {
+      const clean = String(g || '').trim();
+      if (!clean) continue;
+      genreCounts[clean] = (genreCounts[clean] || 0) + weight;
+    }
+  };
+  for (const h of history) addGenres(h.movie, 2);
+  for (const r of ratings) addGenres(r.movie, r.score >= 8 ? 3 : 1);
+  for (const b of bookmarks) addGenres(b, 1);
+
+  const topGenres = Object.entries(genreCounts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([name, count]) => ({ name, count }));
+
+  const totalItems = (stats.moviesWatched || 0) + (stats.episodesWatched || 0);
+  const watchHours = Math.floor((stats.watchSeconds || 0) / 3600);
+  let rank = 'Зритель';
+  if (totalItems >= 50 || watchHours >= 80) rank = 'Легенда IMAX';
+  else if (totalItems >= 25 || watchHours >= 35) rank = 'Режиссёр';
+  else if (totalItems >= 10 || watchHours >= 12) rank = 'Киноман';
+  else if (totalItems >= 3 || watchHours >= 2) rank = 'Любитель кино';
+
+  const avgRating = ratings.length > 0
+    ? Number((ratings.reduce((sum, r) => sum + (Number(r.score) || 0), 0) / ratings.length).toFixed(1))
+    : 0;
+
+  return {
+    stats,
+    rank,
+    avgRating,
+    ratingsCount: ratings.length,
+    bookmarksCount: bookmarks.length,
+    easterUnlocked: !!u?.easterUnlocked,
+    topGenres,
+    recentRatings: ratings.slice(0, 12),
+    inProgressCount: Object.values(progress).filter(p => (p?.currentTime || 0) >= 15).length
+  };
+}
+
+function getAllBookmarkedTvShows() {
+  const tvMap = new Map();
+  for (const [uid, list] of Object.entries(db.bookmarks || {})) {
+    for (const m of (Array.isArray(list) ? list : [])) {
+      if (!m || !m.id || (m.type !== 'tv' && m.serial !== 1)) continue;
+      const key = movieCompositeKey(m);
+      if (!tvMap.has(key)) {
+        tvMap.set(key, { key, movie: m, userIds: new Set() });
+      }
+      tvMap.get(key).userIds.add(uid);
+    }
+  }
+  return Array.from(tvMap.values()).map(v => ({
+    key: v.key,
+    movie: v.movie,
+    userIds: Array.from(v.userIds)
+  }));
+}
+
+function getUsersWhoBookmarked(compKey) {
+  const users = [];
+  for (const [uid, list] of Object.entries(db.bookmarks || {})) {
+    if ((Array.isArray(list) ? list : []).some(m => m && movieCompositeKey(m) === compKey)) {
+      users.push(uid);
+    }
+  }
+  return users;
+}
+
+function getEpisodeTracker(compKey) {
+  return (db.episodeTrackers && db.episodeTrackers[compKey]) || null;
+}
+
+function updateEpisodeTracker(compKey, data) {
+  if (!db.episodeTrackers) db.episodeTrackers = {};
+  db.episodeTrackers[compKey] = { ...data, checkedAt: Date.now() };
+  saveDb('lazy');
 }
 
 // ================= ADMIN MANAGEMENT FUNCTIONS =================
@@ -1423,6 +1570,14 @@ module.exports = {
   updatePlaybackProgress,
   getWatchHistory,
   getUserProgress,
+  setMovieRating,
+  getUserRatings,
+  unlockUserEasterEgg,
+  getCinemaProfile,
+  getAllBookmarkedTvShows,
+  getUsersWhoBookmarked,
+  getEpisodeTracker,
+  updateEpisodeTracker,
   adminListUsers,
   adminResetPassword,
   adminUpdateUser,

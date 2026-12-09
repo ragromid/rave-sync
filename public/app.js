@@ -300,6 +300,19 @@
     const payload = {
       movieId: movieKey(m.movie),
       movieType: m.movie.type || (m.movie.serial === 1 ? 'tv' : 'movie'),
+      movie: {
+        id: m.movie.id,
+        tmdb_id: m.movie.tmdb_id || m.movie.id,
+        type: m.movie.type || (m.movie.serial === 1 ? 'tv' : 'movie'),
+        serial: m.movie.serial || (m.movie.type === 'tv' ? 1 : 0),
+        title: m.movie.title || m.movie.name || '',
+        original_title: m.movie.original_title || '',
+        year: m.movie.year || '',
+        vote_average: m.movie.vote_average || 0,
+        genres: Array.isArray(m.movie.genres) ? m.movie.genres : [],
+        poster: m.movie.poster || '',
+        backdrop: m.movie.backdrop || ''
+      },
       balancerKey: m.balancerKey || state.z01.activeSourceKey || '',
       balancerName: m.balancerName || '',
       season: m.season || 0,
@@ -318,8 +331,47 @@
       headers,
       body: JSON.stringify(payload)
     }).then(r => r.ok ? r.json() : null).then(d => {
-      if (d?.progress) state.progress[movieKey(m.movie)] = d.progress;
+      if (d?.progress) {
+        state.progress[movieKey(m.movie)] = d.progress;
+        if (typeof renderContinueWatchingStrip === 'function') renderContinueWatchingStrip();
+      }
     }).catch(() => {});
+  }
+
+  function formatResumeTime(totalSec) {
+    const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+  }
+
+  function formatResumeBadge(prog, isTv) {
+    if (!prog || (prog.currentTime || 0) < 15) return '';
+    if (prog.duration > 0 && prog.currentTime >= prog.duration * 0.96) return '';
+    const tStr = formatResumeTime(prog.currentTime);
+    if (isTv && (prog.season > 0 || prog.episode > 0)) {
+      return `С${prog.season || 1} Е${prog.episode || 1} · ${tStr}`;
+    }
+    return tStr;
+  }
+
+  async function syncProgressFromServer(silent = true) {
+    if (!state.user) return;
+    try {
+      const data = await api('/api/user/progress');
+      if (data?.progress && typeof data.progress === 'object') {
+        state.progress = { ...(state.progress || {}), ...data.progress };
+      }
+      if (Array.isArray(data?.history)) state.history = data.history;
+      if (data?.ratings && typeof data.ratings === 'object') state.ratings = data.ratings;
+      if (typeof renderContinueWatchingStrip === 'function') renderContinueWatchingStrip();
+      if (state.selectedMovie && !$('movieModal')?.classList.contains('hidden')) {
+        applyMovieAvailabilityUi(state.selectedMovie);
+      }
+      if (!silent) showToast('Прогресс синхронизирован между устройствами');
+    } catch {}
   }
 
   // ================= UNIFIED MOBILE KEYBOARD & VIEWPORT HANDLER (rAF-THROTTLED) =================
@@ -1426,13 +1478,16 @@
         brand.classList.add('easter-overdrive');
         setTimeout(() => brand.classList.remove('easter-overdrive'), 2600);
       }
-      const msg = easterSecretQuotes[Math.floor(Math.random() * easterSecretQuotes.length)];
-      showToast(msg);
-      // Open a random movie from the loaded catalog as a surprise!
-      const cards = Array.from(document.querySelectorAll('#catalogGrid .poster-card'));
-      if (cards.length > 0) {
-        const randomCard = cards[Math.floor(Math.random() * cards.length)];
-        setTimeout(() => randomCard.click(), 350);
+      try { localStorage.setItem('oulo_easter_unlocked', '1'); } catch {}
+      const secretPill = $('secretCollectionPill');
+      if (secretPill) secretPill.classList.remove('hidden');
+      if (state.user) {
+        api('/api/user/easter-unlock', { method: 'POST' }).catch(() => {});
+      }
+      showToast('✦ Пасхалка найдена! Открыта «Секретная полка» культового кино');
+      // Switch Explore catalog directly into the unlocked Secret Smart Collection!
+      if (typeof selectSmartCollection === 'function') {
+        selectSmartCollection('smart_secret');
       }
     } else {
       spawnBrandParticles(icon, 12 + brandClickCombo * 4, 55 + brandClickCombo * 12);
@@ -1462,7 +1517,10 @@
   function closeModal(id) {
     const el = $(id);
     if (el) el.classList.add('hidden');
-    if (id === 'movieModal') document.body.classList.remove('movie-showcase-open');
+    if (id === 'movieModal') {
+      document.body.classList.remove('movie-showcase-open');
+      if (typeof stopModalTrailer === 'function') stopModalTrailer();
+    }
     if (!document.querySelector('.modal-backdrop:not(.hidden)') && lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
       const prev = lastFocusedBeforeModal;
       lastFocusedBeforeModal = null;
@@ -1545,6 +1603,11 @@
     state.bookmarks = data.bookmarks || [];
     state.history = data.history || [];
     state.progress = data.progress || {};
+    state.ratings = data.ratings || {};
+    if (state.user?.easterUnlocked || localStorage.getItem('oulo_easter_unlocked') === '1') {
+      $('secretCollectionPill')?.classList.remove('hidden');
+    }
+    if (typeof renderContinueWatchingStrip === 'function') renderContinueWatchingStrip();
     if (state.user?.settings?.proxyMode) {
       state.proxyMode = state.user.settings.proxyMode;
       const labels = { auto: '⚡ Прокси: Авто', always: '🛡️ Прокси: Вкл', off: '🌐 Прокси: Выкл' };
@@ -1598,7 +1661,9 @@
   }
 
   function switchProfileFolder(target) {
-    const mapped = (target === 'settings' || target === 'notifications' || target === 'playback') ? 'settings' : 'profile';
+    const mapped = target === 'cinema'
+      ? 'cinema'
+      : ((target === 'settings' || target === 'notifications' || target === 'playback') ? 'settings' : 'profile');
     document.querySelectorAll('.pfolder-tab').forEach(t => {
       t.classList.toggle('active', t.dataset.ptab === mapped);
     });
@@ -1608,6 +1673,8 @@
     if (mapped === 'settings') {
       updateProfileNotifUI();
       updateProfilePlaybackUI();
+    } else if (mapped === 'cinema') {
+      if (typeof loadCinemaProfile === 'function') loadCinemaProfile();
     }
   }
 
@@ -2164,6 +2231,10 @@
   function applyMovieAvailabilityUi(m) {
     if (!m) return;
     const unavailable = isMovieUnavailable(m);
+    const isTv = m.type === 'tv' || m.serial === 1;
+    const prog = !unavailable ? getMergedMovieProgress(m) : null;
+    const resumeTag = !unavailable ? formatResumeBadge(prog, isTv) : '';
+
     if ($('modalRating')) {
       $('modalRating').textContent = unavailable
         ? '★ Скоро'
@@ -2172,7 +2243,12 @@
     if ($('modalStartPublicRoomLabel')) {
       $('modalStartPublicRoomLabel').textContent = unavailable
         ? 'Скоро на сайте'
-        : (m.type === 'tv' ? 'Смотреть сериал' : 'Смотреть фильм');
+        : (resumeTag ? 'Продолжить просмотр' : (isTv ? 'Смотреть сериал' : 'Смотреть фильм'));
+    }
+    const resumeTagEl = $('modalResumeTag');
+    if (resumeTagEl) {
+      resumeTagEl.textContent = resumeTag;
+      resumeTagEl.classList.toggle('hidden', !resumeTag);
     }
     const actionIds = ['modalStartPublicRoomBtn', 'modalStartPrivateRoomBtn', 'modalPlayInCurrentRoomBtn', 'modalAddToQueueBtn'];
     for (const bid of actionIds) {
@@ -2963,6 +3039,9 @@
       if ($('modalOverview')) {
         $('modalOverview').textContent = movie.overview || 'Описание скоро появится.';
       }
+      if (typeof stopModalTrailer === 'function') stopModalTrailer();
+      if (typeof renderModalUserRating === 'function') renderModalUserRating(movie);
+      if (typeof renderModalSimilar === 'function') renderModalSimilar(movie.similar || []);
       applyMovieAvailabilityUi(movie);
       applyMovieExtraMeta(movie);
       updateMovieShowcasePager();
@@ -3013,6 +3092,11 @@
           }
           applyMovieAvailabilityUi(det.movie);
           applyMovieExtraMeta(det.movie);
+          if (typeof renderModalUserRating === 'function') renderModalUserRating(det.movie);
+          if (typeof renderModalSimilar === 'function') renderModalSimilar(det.movie.similar || []);
+          if (det.movie.trailerKey && typeof startModalTrailer === 'function' && !$('movieModal')?.classList.contains('hidden')) {
+            startModalTrailer(det.movie.trailerKey);
+          }
           if (det.movie.backdrop && backdropEl && !movie.backdrop) {
             const dCss = `url("${encodeURI(det.movie.backdrop)}")`;
             backdropEl.style.backgroundImage = dCss;
@@ -3118,7 +3202,8 @@
       return;
     }
     closeModal('movieModal');
-    startRoomWithMovie(state.selectedMovie, true);
+    // Private room by default (can be switched to Public anytime in Room Settings!)
+    startRoomWithMovie(state.selectedMovie, false);
   });
 
   $('modalStartPrivateRoomBtn').addEventListener('click', () => {
@@ -3128,7 +3213,8 @@
       return;
     }
     closeModal('movieModal');
-    startRoomWithMovie(state.selectedMovie, false);
+    // Secondary button starts a Public room explicitly
+    startRoomWithMovie(state.selectedMovie, true);
   });
 
   $('modalPlayInCurrentRoomBtn').addEventListener('click', async () => {
@@ -3316,7 +3402,7 @@
   }
 
   let startingRoomBusy = false;
-  async function startRoomWithMovie(movie, isPublic = true) {
+  async function startRoomWithMovie(movie, isPublic = false) {
     if (!movie || startingRoomBusy) return;
     if (isMovieUnavailable(movie)) {
       showToast('Этот фильм ещё не вышел на сайте');
@@ -3551,7 +3637,7 @@
       } else {
         const res = await api('/api/rooms', {
           method: 'POST',
-          body: JSON.stringify({ name: customTitle, isPublic: true, media })
+          body: JSON.stringify({ name: customTitle, isPublic: false, media })
         });
         await joinRoomByCode(res.room.code);
       }
@@ -3673,9 +3759,26 @@
           showToast(`Источник ${src.name} пуст, переключаем на ${nextCandidate.name}...`);
           return selectZ01Balancer(nextCandidate.key, autoPlay);
         }
+        // All balancers for current page language returned empty -> mark unavailable on this language
+        if (state.z01.movie && state.z01.movie.id) {
+          markMovieUnavailableInUi(state.z01.movie);
+          fetch('/api/availability/report', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ movie: state.z01.movie, lang: OULO_LANG, available: false })
+          }).catch(() => {});
+        }
         setPlayerOverlay(true, false, bData.error || `Источник ${src.name} не вернул видео. Выберите другой источник.`);
         renderZ01Panel();
         return;
+      }
+
+      if (state.z01.movie && state.z01.movie.id) {
+        fetch('/api/availability/report', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ movie: state.z01.movie, lang: OULO_LANG, available: true, source: src.name })
+        }).catch(() => {});
       }
 
       state.z01.seasons = bData.seasons || [];
@@ -4223,6 +4326,49 @@
     if (btn) { btn.classList.remove('active'); btn.classList.add('hidden'); }
   }
 
+  let subOffsetSec = 0;
+  let subSizePref = 'm';
+  let subBgPref = 'box';
+  try {
+    subSizePref = localStorage.getItem('oulo_sub_size') || 'm';
+    subBgPref = localStorage.getItem('oulo_sub_bg') || 'box';
+  } catch {}
+
+  function applySubtitleStylePrefs() {
+    const sizeMap = { s: 'clamp(0.85rem, 1.7vw, 1.15rem)', m: 'clamp(1rem, 2.2vw, 1.45rem)', l: 'clamp(1.2rem, 2.8vw, 1.85rem)' };
+    document.documentElement.style.setProperty('--oulo-sub-size', sizeMap[subSizePref] || sizeMap.m);
+    document.documentElement.style.setProperty('--oulo-sub-bg', subBgPref === 'shadow' ? 'transparent' : 'rgba(6, 7, 10, 0.78)');
+  }
+  applySubtitleStylePrefs();
+
+  function applySubtitleTimingOffset(track, offsetSec) {
+    if (!track || !track.cues) return;
+    try {
+      const cues = track.cues;
+      for (let i = 0; i < cues.length; i++) {
+        const c = cues[i];
+        if (typeof c._ouloOrigStart !== 'number') {
+          c._ouloOrigStart = c.startTime;
+          c._ouloOrigEnd = c.endTime;
+        }
+        const nextStart = Math.max(0, c._ouloOrigStart + offsetSec);
+        const nextEnd = Math.max(nextStart + 0.15, c._ouloOrigEnd + offsetSec);
+        c.startTime = nextStart;
+        c.endTime = nextEnd;
+      }
+    } catch {}
+  }
+
+  function applyOffsetToActiveSubtitleTrack() {
+    const video = $('mainVideo');
+    if (!video || activeSubIndex < 0) return;
+    const trackEls = Array.from(video.querySelectorAll('track[data-oulo-sub]'));
+    const activeEl = trackEls[activeSubIndex];
+    if (activeEl && activeEl.track) {
+      applySubtitleTimingOffset(activeEl.track, subOffsetSec);
+    }
+  }
+
   function selectPlayerSubtitle(idx, announce = false) {
     const video = $('mainVideo');
     const menu = $('tvSubtitleMenu');
@@ -4237,6 +4383,9 @@
     trackEls.forEach((trEl, i) => {
       if (trEl.track) {
         trEl.track.mode = (i === safeIdx) ? 'showing' : 'disabled';
+        if (i === safeIdx && subOffsetSec !== 0) {
+          applySubtitleTimingOffset(trEl.track, subOffsetSec);
+        }
       }
     });
     // Also ensure any other browser/HLS native textTracks stay disabled to prevent double captions
@@ -4299,7 +4448,7 @@
       b.type = 'button';
       b.className = `tv-sub-opt ${idx === activeSubIndex ? 'active' : ''}`;
       b.dataset.subIdx = String(idx);
-      b.innerHTML = `<span>${esc(s.label || 'Altyazı')}</span><span class="sub-check">✓</span>`;
+      b.innerHTML = `<span>${esc(s.label || 'Subtitles')}</span><span class="sub-check">✓</span>`;
       b.onclick = (e) => {
         e.stopPropagation();
         selectPlayerSubtitle(idx, true);
@@ -4307,12 +4456,67 @@
       };
       menu.appendChild(b);
     });
+
+    // Timing Offset (±0.5s), Size (S/M/L), and Background controls (no dual subtitles)
+    const ctrlWrap = document.createElement('div');
+    ctrlWrap.className = 'tv-sub-controls';
+    ctrlWrap.onclick = (e) => e.stopPropagation();
+    const fmtOff = `${subOffsetSec > 0 ? '+' : ''}${subOffsetSec.toFixed(1)}s`;
+    ctrlWrap.innerHTML = `
+      <div class="tv-sub-ctrl-row">
+        <span>Сдвиг</span>
+        <div class="tv-sub-ctrl-btns">
+          <button type="button" class="tv-sub-mini-btn" data-sub-delta="-0.5">-0.5</button>
+          <button type="button" class="tv-sub-mini-btn" data-sub-reset="1" id="tvSubOffsetVal">${fmtOff}</button>
+          <button type="button" class="tv-sub-mini-btn" data-sub-delta="0.5">+0.5</button>
+        </div>
+      </div>
+      <div class="tv-sub-ctrl-row">
+        <span>Размер</span>
+        <div class="tv-sub-ctrl-btns">
+          <button type="button" class="tv-sub-mini-btn ${subSizePref === 's' ? 'active' : ''}" data-sub-size="s">S</button>
+          <button type="button" class="tv-sub-mini-btn ${subSizePref === 'm' ? 'active' : ''}" data-sub-size="m">M</button>
+          <button type="button" class="tv-sub-mini-btn ${subSizePref === 'l' ? 'active' : ''}" data-sub-size="l">L</button>
+          <button type="button" class="tv-sub-mini-btn ${subBgPref === 'box' ? 'active' : ''}" data-sub-bg="toggle">Фон</button>
+        </div>
+      </div>
+    `;
+    ctrlWrap.querySelectorAll('[data-sub-delta]').forEach(el => {
+      el.addEventListener('click', () => {
+        subOffsetSec = Math.round((subOffsetSec + Number(el.dataset.subDelta)) * 10) / 10;
+        applyOffsetToActiveSubtitleTrack();
+        const valEl = ctrlWrap.querySelector('#tvSubOffsetVal');
+        if (valEl) valEl.textContent = `${subOffsetSec > 0 ? '+' : ''}${subOffsetSec.toFixed(1)}s`;
+      });
+    });
+    ctrlWrap.querySelector('[data-sub-reset]')?.addEventListener('click', () => {
+      subOffsetSec = 0;
+      applyOffsetToActiveSubtitleTrack();
+      const valEl = ctrlWrap.querySelector('#tvSubOffsetVal');
+      if (valEl) valEl.textContent = '0.0s';
+    });
+    ctrlWrap.querySelectorAll('[data-sub-size]').forEach(el => {
+      el.addEventListener('click', () => {
+        subSizePref = el.dataset.subSize;
+        try { localStorage.setItem('oulo_sub_size', subSizePref); } catch {}
+        applySubtitleStylePrefs();
+        renderSubtitleMenu();
+      });
+    });
+    ctrlWrap.querySelector('[data-sub-bg]')?.addEventListener('click', () => {
+      subBgPref = subBgPref === 'box' ? 'shadow' : 'box';
+      try { localStorage.setItem('oulo_sub_bg', subBgPref); } catch {}
+      applySubtitleStylePrefs();
+      renderSubtitleMenu();
+    });
+    menu.appendChild(ctrlWrap);
   }
 
   function mountPlayerSubtitles(subs, defaultSubPref = '') {
     const video = $('mainVideo');
     if (!video) return;
     clearPlayerSubtitles();
+    subOffsetSec = 0;
 
     const valid = (Array.isArray(subs) ? subs : []).filter(s => s && s.url);
     if (valid.length === 0) return;
@@ -4322,9 +4526,14 @@
       const tr = document.createElement('track');
       tr.setAttribute('data-oulo-sub', '1');
       tr.kind = 'subtitles';
-      tr.label = s.label || `Altyazı ${idx + 1}`;
-      tr.srclang = (s.lang || 'tr').split('-')[0];
+      tr.label = s.label || `Subtitles ${idx + 1}`;
+      tr.srclang = (s.lang || 'en').split('-')[0];
       tr.src = s.url;
+      tr.addEventListener('load', () => {
+        if (idx === activeSubIndex && subOffsetSec !== 0) {
+          applySubtitleTimingOffset(tr.track, subOffsetSec);
+        }
+      });
       video.appendChild(tr);
     });
 
@@ -7165,7 +7374,12 @@
     if ($('settingsModalRoomTitle')) $('settingsModalRoomTitle').textContent = room.name || 'Комната';
     if ($('settingsRoomNameInput')) $('settingsRoomNameInput').value = room.name || '';
 
-    const isHost = state.user && (room.hostId === state.user.id || room.creatorId === state.user.id);
+    const isHost = !!(state.user && (
+      room.hostId === state.user.id ||
+      room.creatorId === state.user.id ||
+      !room.hostId ||
+      (Array.isArray(room.participants) && room.participants.length <= 1)
+    ));
     const hostGroup = $('settingsHostGroup');
     if (hostGroup) hostGroup.style.display = isHost ? 'flex' : 'none';
 
@@ -9658,6 +9872,383 @@
       }
     }
   }
+
+  // ================= CONTINUE WATCHING, SHORT TRAILER, SMART COLLECTIONS, CINEMA PROFILE & PWA =================
+  let modalTrailerStopTimer = null;
+  let modalTrailerMuted = true;
+  let modalTrailerCurrentKey = '';
+
+  function stopModalTrailer() {
+    clearTimeout(modalTrailerStopTimer);
+    modalTrailerStopTimer = null;
+    const wrap = $('modalTrailerWrap');
+    const slot = $('modalTrailerSlot');
+    if (wrap) {
+      wrap.classList.remove('is-playing');
+      wrap.classList.add('hidden');
+    }
+    if (slot) slot.innerHTML = '';
+    if (modalTrailerCurrentKey && $('modalTrailerReplayBtn')) {
+      $('modalTrailerReplayBtn').classList.remove('hidden');
+    }
+  }
+
+  function startModalTrailer(ytKey) {
+    stopModalTrailer();
+    modalTrailerCurrentKey = ytKey || '';
+    if (!ytKey || state.tvMode || prefersReducedMotion()) return;
+    const wrap = $('modalTrailerWrap');
+    const slot = $('modalTrailerSlot');
+    if (!wrap || !slot) return;
+    modalTrailerMuted = true;
+    if ($('modalTrailerMuteBtn')) $('modalTrailerMuteBtn').textContent = '🔇';
+    if ($('modalTrailerReplayBtn')) $('modalTrailerReplayBtn').classList.add('hidden');
+
+    // Short punchy 35-second preview (start=10&end=45) so trailers never drag on
+    const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytKey)}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&start=10&end=45&playsinline=1&iv_load_policy=3&enablejsapi=1`;
+    const ifr = document.createElement('iframe');
+    ifr.id = 'modalTrailerIframe';
+    ifr.src = src;
+    ifr.allow = 'autoplay; encrypted-media';
+    ifr.setAttribute('tabindex', '-1');
+    slot.appendChild(ifr);
+    wrap.classList.remove('hidden');
+    requestAnimationFrame(() => wrap.classList.add('is-playing'));
+
+    // Auto-stop and gracefully return to cover after 36 seconds
+    modalTrailerStopTimer = setTimeout(() => {
+      stopModalTrailer();
+    }, 36000);
+  }
+
+  $('modalTrailerMuteBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const ifr = $('modalTrailerIframe');
+    if (!ifr || !ifr.contentWindow) return;
+    modalTrailerMuted = !modalTrailerMuted;
+    $('modalTrailerMuteBtn').textContent = modalTrailerMuted ? '🔇' : '🔊';
+    try {
+      ifr.contentWindow.postMessage(JSON.stringify({
+        event: 'command',
+        func: modalTrailerMuted ? 'mute' : 'unMute',
+        args: ''
+      }), '*');
+    } catch {}
+  });
+  $('modalTrailerStopBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    stopModalTrailer();
+  });
+  $('modalTrailerReplayBtn')?.addEventListener('click', () => {
+    if (modalTrailerCurrentKey) startModalTrailer(modalTrailerCurrentKey);
+  });
+
+  // Personal 1-10 Rating Bar in Movie Showcase Modal
+  function renderModalUserRating(movie) {
+    const starsBox = $('modalRatingStars');
+    const valEl = $('modalRatingScoreVal');
+    if (!starsBox || !movie) return;
+    const key = movieKey(movie);
+    const saved = state.ratings?.[key]?.score || 0;
+    if (valEl) valEl.textContent = saved ? `${saved} / 10` : '—';
+    starsBox.innerHTML = '';
+    for (let i = 1; i <= 10; i++) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `rating-dot-btn ${saved >= i ? 'active' : ''}`;
+      b.textContent = String(i);
+      b.addEventListener('click', async () => {
+        if (!(await ensureAuthenticated())) return;
+        const nextScore = saved === i ? 0 : i;
+        try {
+          const res = await api('/api/user/rating', {
+            method: 'POST',
+            body: JSON.stringify({ movie: state.selectedMovie || movie, score: nextScore })
+          });
+          if (res?.ratings) state.ratings = res.ratings;
+          renderModalUserRating(state.selectedMovie || movie);
+          showToast(nextScore ? `Оценка сохранена: ${nextScore}/10` : 'Оценка удалена');
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+      starsBox.appendChild(b);
+    }
+  }
+
+  // Similar Movies inside Showcase Modal
+  function renderModalSimilar(list) {
+    const wrap = $('modalSimilarWrap');
+    const grid = $('modalSimilarGrid');
+    if (!wrap || !grid) return;
+    const items = Array.isArray(list) ? list.filter(x => x && x.id && x.poster) : [];
+    if (!items.length) {
+      wrap.classList.add('hidden');
+      grid.innerHTML = '';
+      return;
+    }
+    wrap.classList.remove('hidden');
+    grid.innerHTML = '';
+    items.forEach(item => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'modal-sim-card';
+      btn.innerHTML = `<img src="${esc(item.poster)}" alt="${esc(item.title)}" loading="lazy" /><span>${esc(item.title)}</span>`;
+      btn.addEventListener('click', () => openMovieModal(item));
+      grid.appendChild(btn);
+    });
+  }
+
+  // Account-Synced Continue Watching Strip (Laptop <-> Phone <-> Smart TV)
+  function renderContinueWatchingStrip() {
+    const wrap = $('continueWatchingWrap');
+    const strip = $('continueWatchingStrip');
+    if (!wrap || !strip) return;
+
+    const mergedMap = new Map();
+    const historyByKey = new Map();
+    for (const h of (Array.isArray(state.history) ? state.history : [])) {
+      if (h?.movie?.id) historyByKey.set(movieKey(h.movie), h);
+    }
+
+    const addEntry = (key, prog) => {
+      if (!prog || (prog.currentTime || 0) < 15) return;
+      if (prog.duration > 0 && prog.currentTime >= prog.duration * 0.96) return;
+      const hist = historyByKey.get(key);
+      const movieObj = prog.movie?.id ? prog.movie : (hist?.movie || null);
+      if (!movieObj || !movieObj.id) return;
+      const prev = mergedMap.get(key);
+      if (!prev || (prog.updatedAt || 0) >= (prev.prog.updatedAt || 0)) {
+        mergedMap.set(key, { key, movie: movieObj, prog });
+      }
+    };
+
+    for (const [k, p] of Object.entries(state.progress || {})) addEntry(k, p);
+    for (const [k, p] of Object.entries(loadLocalProgressMap() || {})) addEntry(k, p);
+
+    const items = Array.from(mergedMap.values())
+      .sort((a, b) => (b.prog.updatedAt || 0) - (a.prog.updatedAt || 0))
+      .slice(0, 12);
+
+    if (!items.length) {
+      wrap.classList.add('hidden');
+      strip.innerHTML = '';
+      return;
+    }
+
+    wrap.classList.remove('hidden');
+    strip.innerHTML = '';
+    items.forEach(({ movie, prog }) => {
+      const isTv = movie.type === 'tv' || movie.serial === 1 || prog.season > 0;
+      const pct = prog.duration > 0 ? Math.min(98, Math.max(4, Math.round((prog.currentTime / prog.duration) * 100))) : 25;
+      const badge = formatResumeBadge(prog, isTv);
+      const thumb = movie.backdrop || movie.poster || '';
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'cw-card tv-focusable';
+      card.innerHTML = `
+        <div class="cw-thumb" style="${thumb ? `background-image:url('${esc(thumb)}')` : ''}">
+          <span class="cw-play-dot"><svg viewBox="0 0 24 24" fill="currentColor" style="width:14px;height:14px;"><path d="M8 5v14l11-7z"/></svg></span>
+          <span class="cw-time-badge">${esc(badge)}</span>
+        </div>
+        <div class="cw-progress-track"><div class="cw-progress-fill" style="width:${pct}%"></div></div>
+        <div class="cw-meta">
+          <div class="cw-title">${esc(movie.title || 'Без названия')}</div>
+          <div class="cw-sub">${isTv ? `Сезон ${prog.season || 1}, Серия ${prog.episode || 1}` : 'Продолжить просмотр'}</div>
+        </div>
+      `;
+      card.addEventListener('click', () => openMovieModal(movie));
+      strip.appendChild(card);
+    });
+  }
+
+  $('continueWatchingSyncBtn')?.addEventListener('click', () => syncProgressFromServer(false));
+
+  // Real-time cross-device sync (Laptop <-> Phone <-> Smart TV)
+  socket.on('user:progress_sync', ({ key, entry }) => {
+    if (!key || !entry) return;
+    if (!state.progress) state.progress = {};
+    state.progress[key] = entry;
+    renderContinueWatchingStrip();
+    if (state.selectedMovie && movieKey(state.selectedMovie) === key && !$('movieModal')?.classList.contains('hidden')) {
+      applyMovieAvailabilityUi(state.selectedMovie);
+    }
+  });
+
+  // Real-time Content Update Notifications (new TV episodes & newly available movies)
+  socket.on('user:content_update', (notif) => {
+    if (!notif) return;
+    showToast(`${notif.title || 'Обновление'}: ${notif.body || ''}`);
+    if (typeof showTgTopNotif === 'function') {
+      showTgTopNotif({
+        id: notif.id || ('upd_' + Date.now()),
+        avatar: '🎬',
+        title: notif.title || 'Новое обновление',
+        body: notif.body || '',
+        onClick: () => {
+          if (notif.movie) openMovieModal(notif.movie);
+        }
+      });
+    }
+  });
+
+  // Flush exact progress immediately on pause or page hide, and pull fresh progress when returning to tab
+  $('mainVideo')?.addEventListener('pause', () => {
+    saveWatchState(true);
+    flushProgressToServer(true);
+  });
+  window.addEventListener('pagehide', () => {
+    saveWatchState(true);
+    flushProgressToServer(true);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      saveWatchState(true);
+      flushProgressToServer(true);
+    } else if (state.user) {
+      syncProgressFromServer(true);
+    }
+  });
+
+  // Smart Curated Collections Bar (including Secret Easter Egg Shelf)
+  function selectSmartCollection(cat) {
+    if (!cat) return;
+    state.searchQuery = '';
+    if ($('globalSearchInput')) $('globalSearchInput').value = '';
+    state.category = cat;
+    document.querySelectorAll('#categoryBar .cat-pill').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('#smartCollectionsBar .smart-pill').forEach(b => {
+      b.classList.toggle('active', b.dataset.cat === cat);
+    });
+    if (state.currentView !== 'explore') switchView('explore');
+    loadCatalog(true);
+  }
+
+  document.querySelectorAll('#smartCollectionsBar .smart-pill').forEach(btn => {
+    btn.addEventListener('click', () => selectSmartCollection(btn.dataset.cat));
+  });
+  document.querySelectorAll('#categoryBar .cat-pill').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#smartCollectionsBar .smart-pill').forEach(p => p.classList.remove('active'));
+    });
+  });
+  if (localStorage.getItem('oulo_easter_unlocked') === '1') {
+    $('secretCollectionPill')?.classList.remove('hidden');
+  }
+
+  // Cinema Profile Tab Loader
+  async function loadCinemaProfile() {
+    if (!state.user) return;
+    try {
+      const data = await api('/api/user/cinema-profile');
+      const cp = data?.profile;
+      if (!cp) return;
+      if ($('cinemaProfileRank')) $('cinemaProfileRank').textContent = cp.rank || 'Зритель';
+      if ($('cinemaEasterBadge')) $('cinemaEasterBadge').classList.toggle('hidden', !cp.easterUnlocked);
+      if ($('cpMoviesCount')) $('cpMoviesCount').textContent = String(cp.stats?.moviesWatched || 0);
+      if ($('cpEpisodesCount')) $('cpEpisodesCount').textContent = String(cp.stats?.episodesWatched || 0);
+      if ($('cpWatchHours')) $('cpWatchHours').textContent = formatWatchTime(cp.stats?.watchSeconds || 0);
+      if ($('cpAvgRating')) $('cpAvgRating').textContent = cp.avgRating ? `★ ${cp.avgRating}` : '—';
+
+      const gList = $('cpGenresList');
+      if (gList) {
+        if (!cp.topGenres || !cp.topGenres.length) {
+          gList.innerHTML = '<div class="cp-empty-hint">Смотрите фильмы и ставьте оценки, чтобы собрать статистику жанров</div>';
+        } else {
+          const maxC = Math.max(1, cp.topGenres[0].count || 1);
+          gList.innerHTML = cp.topGenres.map(g => {
+            const pct = Math.max(12, Math.round((g.count / maxC) * 100));
+            return `<div class="cp-genre-row"><div class="cp-genre-head"><span>${esc(g.name)}</span><span>${g.count}</span></div><div class="cp-genre-bar"><div class="cp-genre-fill" style="width:${pct}%"></div></div></div>`;
+          }).join('');
+        }
+      }
+
+      const rList = $('cpRatingsList');
+      if (rList) {
+        if (!cp.recentRatings || !cp.recentRatings.length) {
+          rList.innerHTML = '<div class="cp-empty-hint">Оцените любой фильм в его карточке от 1 до 10</div>';
+        } else {
+          rList.innerHTML = '';
+          cp.recentRatings.forEach(item => {
+            if (!item?.movie) return;
+            const row = document.createElement('div');
+            row.className = 'cp-rating-item';
+            row.innerHTML = `
+              ${item.movie.poster ? `<img src="${esc(item.movie.poster)}" alt="" />` : ''}
+              <span class="cp-rating-title">${esc(item.movie.title || 'Без названия')}</span>
+              <span class="cp-rating-score">★ ${item.score}/10</span>
+            `;
+            row.addEventListener('click', () => {
+              closeModal('authModal');
+              openMovieModal(item.movie);
+            });
+            rList.appendChild(row);
+          });
+        }
+      }
+    } catch {}
+  }
+
+  // Smart PWA Auto-Install Prompt (beforeinstallprompt + iOS Safari fallback)
+  let deferredPwaPrompt = null;
+  const isStandalonePwa = window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator.standalone === true;
+  const isIosDevice = /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+
+  async function triggerPwaInstall() {
+    if (deferredPwaPrompt) {
+      deferredPwaPrompt.prompt();
+      try {
+        const choice = await deferredPwaPrompt.userChoice;
+        if (choice?.outcome === 'accepted') {
+          showToast('oulo установлен как приложение!');
+        }
+      } catch {}
+      deferredPwaPrompt = null;
+      $('pwaInstallBanner')?.classList.add('hidden');
+      return;
+    }
+    if (isIosDevice && !isStandalonePwa) {
+      showToast('На iPhone/iPad: нажмите «Поделиться» (□↑) → «На экран «Домой»»');
+    } else if (isStandalonePwa) {
+      showToast('Приложение уже установлено');
+    } else {
+      showToast('Нажмите иконку установки в адресной строке браузера');
+    }
+  }
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPwaPrompt = e;
+    const dismissedAt = Number(localStorage.getItem('oulo_pwa_dismissed_at') || 0);
+    if (!isStandalonePwa && !state.tvMode && (Date.now() - dismissedAt > 3 * 86400000)) {
+      setTimeout(() => {
+        if (deferredPwaPrompt) $('pwaInstallBanner')?.classList.remove('hidden');
+      }, 2800);
+    }
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredPwaPrompt = null;
+    $('pwaInstallBanner')?.classList.add('hidden');
+    if ($('settingsInstallPwaBtn')) $('settingsInstallPwaBtn').textContent = 'Установлено ✓';
+  });
+
+  if (isIosDevice && !isStandalonePwa && !state.tvMode) {
+    const dismissedAt = Number(localStorage.getItem('oulo_pwa_dismissed_at') || 0);
+    if (Date.now() - dismissedAt > 7 * 86400000) {
+      setTimeout(() => {
+        if ($('pwaInstallBannerSub')) $('pwaInstallBannerSub').textContent = 'Нажмите «Поделиться» (□↑) → «На экран «Домой»»';
+        $('pwaInstallBanner')?.classList.remove('hidden');
+      }, 5000);
+    }
+  }
+
+  $('pwaInstallNowBtn')?.addEventListener('click', triggerPwaInstall);
+  $('settingsInstallPwaBtn')?.addEventListener('click', triggerPwaInstall);
+  $('pwaInstallDismissBtn')?.addEventListener('click', () => {
+    $('pwaInstallBanner')?.classList.add('hidden');
+    try { localStorage.setItem('oulo_pwa_dismissed_at', String(Date.now())); } catch {}
+  });
 
   boot();
 })();

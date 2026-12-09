@@ -11,7 +11,10 @@ const z01 = require('./src/z01');
 const rezka = require('./src/rezka');
 const kinogo = require('./src/kinogo');
 const filmcehennemi = require('./src/filmcehennemi');
+const filmpalast = require('./src/filmpalast');
+const vidsrc = require('./src/vidsrc');
 const origsubs = require('./src/origsubs');
+const availability = require('./src/availability');
 const webPush = require('./src/push');
 const {
   getOrCreateLocalSecret,
@@ -588,7 +591,8 @@ app.post('/api/auth/register', authLimiter, (req, res) => {
       ...result,
       bookmarks: db.getBookmarks(result.user.id),
       history: db.getWatchHistory(result.user.id),
-      progress: db.getUserProgress(result.user.id)
+      progress: db.getUserProgress(result.user.id),
+      ratings: db.getUserRatings(result.user.id)
     });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -603,7 +607,8 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
       ...result,
       bookmarks: db.getBookmarks(result.user.id),
       history: db.getWatchHistory(result.user.id),
-      progress: db.getUserProgress(result.user.id)
+      progress: db.getUserProgress(result.user.id),
+      ratings: db.getUserRatings(result.user.id)
     });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -642,7 +647,8 @@ app.get('/api/auth/me', (req, res) => {
     token,
     bookmarks: db.getBookmarks(user.id),
     history: db.getWatchHistory(user.id),
-    progress: db.getUserProgress(user.id)
+    progress: db.getUserProgress(user.id),
+    ratings: db.getUserRatings(user.id)
   });
 });
 
@@ -1002,9 +1008,70 @@ app.post('/api/history', authMiddleware, (req, res) => {
   });
 });
 
+app.get('/api/user/progress', authMiddleware, (req, res) => {
+  res.json({
+    progress: db.getUserProgress(req.user.id),
+    history: db.getWatchHistory(req.user.id),
+    ratings: db.getUserRatings(req.user.id)
+  });
+});
+
 app.post('/api/user/progress', authMiddleware, (req, res) => {
   const entry = db.updatePlaybackProgress(req.user.id, req.body || {});
+  // Broadcast live progress update to this user's other open devices (laptop <-> phone <-> Smart TV)
+  const sockets = userSockets.get(req.user.id);
+  if (sockets && entry && req.body?.movieId) {
+    const compKey = String(req.body.movieId).includes(':')
+      ? String(req.body.movieId)
+      : `${req.body.movieType === 'tv' ? 'tv' : 'movie'}:${req.body.movieId}`;
+    for (const sid of sockets) {
+      io.to(sid).emit('user:progress_sync', { key: compKey, entry });
+    }
+  }
   res.json({ progress: entry });
+});
+
+app.post('/api/user/rating', authMiddleware, (req, res) => {
+  try {
+    const ratings = db.setMovieRating(req.user.id, req.body || {});
+    res.json({ ratings });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+app.get('/api/user/cinema-profile', authMiddleware, (req, res) => {
+  res.json({ profile: db.getCinemaProfile(req.user.id) });
+});
+
+app.post('/api/user/easter-unlock', authMiddleware, (req, res) => {
+  db.unlockUserEasterEgg(req.user.id);
+  res.json({ ok: true, profile: db.getCinemaProfile(req.user.id) });
+});
+
+app.get('/api/availability/status', (req, res) => {
+  res.json(availability.getStatus());
+});
+
+app.post('/api/availability/report', (req, res) => {
+  const { movie, lang = 'ru', available, source = '' } = req.body || {};
+  if (!movie || !movie.id || typeof available !== 'boolean') {
+    return res.status(400).json({ error: 'Invalid payload' });
+  }
+  const rec = availability.recordAvailability(movie, lang, available, source);
+  res.json({ ok: true, record: rec });
+});
+
+app.post('/api/admin/availability-scan', adminMiddleware, (req, res) => {
+  const force = req.body?.force !== false;
+  const maxPerLang = Math.min(60, Math.max(8, parseInt(req.body?.maxPerLang || '36', 10) || 36));
+  availability.runWeeklyAvailabilityScan({
+    deps: { z01, filmcehennemi, filmpalast, vidsrc, origsubs },
+    onBecameAvailable: notifyTitleBecameAvailable,
+    force,
+    maxPerLang
+  }).catch(() => {});
+  res.json({ ok: true, started: true, status: availability.getStatus() });
 });
 
 // ================= ADMIN PANEL & USER MANAGEMENT ROUTES =================
@@ -1931,7 +1998,7 @@ app.get('/api/rooms/:code', authMiddleware, (req, res) => {
 
 app.post('/api/rooms', authMiddleware, (req, res) => {
   hydrateRoomsFromDb();
-  const { name, isPublic = true, hostOnlyControl = false, media = null, playback = null } = req.body || {};
+  const { name, isPublic = false, hostOnlyControl = false, media = null, playback = null } = req.body || {};
   const initTime = playback && typeof playback.currentTime === 'number' && !isNaN(playback.currentTime)
     ? Math.max(0, playback.currentTime)
     : 0;
@@ -3065,6 +3132,83 @@ app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
+function notifyTitleBecameAvailable(movie, lang, sourceLabel) {
+  if (!movie || !movie.id) return;
+  const type = movie.type === 'tv' || movie.serial === 1 ? 'tv' : 'movie';
+  const compKey = `${type}:${movie.id}`;
+  const subscribers = db.getUsersWhoBookmarked(compKey);
+  for (const uid of subscribers) {
+    const title = movie.title || movie.name || 'Фильм';
+    const notif = {
+      id: 'avail_' + crypto.randomBytes(5).toString('hex'),
+      type: 'content_update',
+      title: `🎬 Доступно к просмотру: ${title}`,
+      body: `Появилось в источнике ${sourceLabel || 'oulo'} (${String(lang || 'ru').toUpperCase()})`,
+      movie,
+      createdAt: Date.now()
+    };
+    db.pushUserNotification(uid, notif);
+    const sockets = userSockets.get(uid);
+    if (sockets) {
+      for (const sid of sockets) io.to(sid).emit('user:content_update', notif);
+    }
+    sendPushToUser(uid, {
+      title: notif.title,
+      body: notif.body,
+      tag: `avail_${compKey}`,
+      url: lang && lang !== 'ru' ? `/${lang}/` : '/'
+    }).catch(() => {});
+  }
+}
+
+async function checkBookmarkedTvUpdates() {
+  try {
+    const shows = db.getAllBookmarkedTvShows();
+    if (!shows.length) return;
+    for (const item of shows.slice(0, 40)) {
+      const latest = await z01.getTvLastAiredEpisode(item.movie.id, 'ru');
+      if (!latest || !latest.season || !latest.episode) continue;
+      const prev = db.getEpisodeTracker(item.key);
+      if (prev && (latest.season > prev.lastSeason || (latest.season === prev.lastSeason && latest.episode > prev.lastEpisode))) {
+        const showTitle = latest.title || item.movie.title || 'Сериал';
+        const epTag = `S${String(latest.season).padStart(2, '0')}E${String(latest.episode).padStart(2, '0')}`;
+        for (const uid of item.userIds) {
+          const notif = {
+            id: 'ep_' + crypto.randomBytes(5).toString('hex'),
+            type: 'new_episode',
+            title: `🆕 Новая серия: ${showTitle}`,
+            body: `Вышла серия ${epTag} — уже можно посмотреть!`,
+            movie: item.movie,
+            season: latest.season,
+            episode: latest.episode,
+            createdAt: Date.now()
+          };
+          db.pushUserNotification(uid, notif);
+          const sockets = userSockets.get(uid);
+          if (sockets) {
+            for (const sid of sockets) io.to(sid).emit('user:content_update', notif);
+          }
+          sendPushToUser(uid, {
+            title: notif.title,
+            body: notif.body,
+            tag: `ep_${item.key}_${epTag}`,
+            url: '/'
+          }).catch(() => {});
+        }
+      }
+      db.updateEpisodeTracker(item.key, {
+        lastSeason: latest.season,
+        lastEpisode: latest.episode,
+        lastAirDate: latest.airDate,
+        title: latest.title || item.movie.title || ''
+      });
+      await new Promise(r => setTimeout(r, 350));
+    }
+  } catch (err) {
+    console.warn('[EpisodeWatcher] check error:', err.message);
+  }
+}
+
 const PORT = process.env.PORT || 3000;
 db.initCloudDb().finally(() => {
   hydrateRoomsFromDb();
@@ -3078,6 +3222,17 @@ db.initCloudDb().finally(() => {
         z01.getCatalogFeed('popular_tv', 1)
       ]).catch(() => {});
     }, 1500);
+
+    // Start Weekly Per-Language Availability Cron Job (moves unavailable titles to "Скоро" per language)
+    availability.startWeeklyScheduler(
+      { z01, filmcehennemi, filmpalast, vidsrc, origsubs },
+      notifyTitleBecameAvailable
+    );
+
+    // Start New Episode Update Watcher (checks bookmarked TV shows every 6h)
+    setTimeout(() => checkBookmarkedTvUpdates().catch(() => {}), 3 * 60 * 1000).unref();
+    const epTimer = setInterval(() => checkBookmarkedTvUpdates().catch(() => {}), 6 * 60 * 60 * 1000);
+    if (epTimer.unref) epTimer.unref();
   });
 });
 

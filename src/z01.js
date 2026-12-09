@@ -5,6 +5,7 @@ const filmcehennemi = require('./filmcehennemi');
 const filmpalast = require('./filmpalast');
 const vidsrc = require('./vidsrc');
 const origsubs = require('./origsubs');
+const availability = require('./availability');
 const { assertSafePublicUrl, safeFetchPublic } = require('./netsec');
 
 const TMDB_KEY = '4ef0d7355d9ffb5151e987764708ce96';
@@ -428,6 +429,73 @@ async function getCatalogFeed(category = 'trending', page = 1, lang = 'ru') {
       forceType = 'movie';
       break;
     }
+    case 'smart_evening':
+      data = await fetchTmdb('discover/movie', {
+        page: p,
+        language: tmdbLang,
+        sort_by: 'popularity.desc',
+        'vote_average.gte': '7.2',
+        'vote_count.gte': '600',
+        'with_runtime.gte': '85',
+        'with_runtime.lte': '138'
+      });
+      forceType = 'movie';
+      break;
+    case 'smart_mind':
+      data = await fetchTmdb('discover/movie', {
+        page: p,
+        language: tmdbLang,
+        with_genres: '878,9648,53',
+        sort_by: 'vote_average.desc',
+        'vote_count.gte': '800'
+      });
+      forceType = 'movie';
+      break;
+    case 'smart_cozy':
+      data = await fetchTmdb('discover/movie', {
+        page: p,
+        language: tmdbLang,
+        with_genres: '35,10751,12',
+        sort_by: 'popularity.desc',
+        'vote_average.gte': '7.1',
+        'vote_count.gte': '500'
+      });
+      forceType = 'movie';
+      break;
+    case 'smart_cyber':
+      data = await fetchTmdb('discover/movie', {
+        page: p,
+        language: tmdbLang,
+        with_genres: '878,28',
+        sort_by: 'popularity.desc',
+        'vote_average.gte': '6.8',
+        'vote_count.gte': '500'
+      });
+      forceType = 'movie';
+      break;
+    case 'smart_short':
+      data = await fetchTmdb('discover/movie', {
+        page: p,
+        language: tmdbLang,
+        sort_by: 'popularity.desc',
+        'with_runtime.lte': '100',
+        'with_runtime.gte': '65',
+        'vote_average.gte': '7.0',
+        'vote_count.gte': '400'
+      });
+      forceType = 'movie';
+      break;
+    case 'smart_secret':
+      // Secret Cult Cinema & Director's Cut shelf unlocked via #brandLogo Easter Egg!
+      data = await fetchTmdb('discover/movie', {
+        page: p,
+        language: tmdbLang,
+        sort_by: 'vote_average.desc',
+        'vote_average.gte': '8.0',
+        'vote_count.gte': '1500'
+      });
+      forceType = 'movie';
+      break;
     case 'trending':
     default:
       data = await fetchTmdb('trending/all/week', { page: p, language: tmdbLang });
@@ -438,6 +506,10 @@ async function getCatalogFeed(category = 'trending', page = 1, lang = 'ru') {
     .filter(x => x.media_type !== 'person' && (x.poster_path || x.backdrop_path))
     .map(x => {
       const card = normalizeCard(x, forceType);
+      if (availability.isMarkedUnavailable(card, prefLang)) {
+        card.is_upcoming = true;
+        card.unavailable_on_lang = true;
+      }
       const cachedLogo = getCached(logoCache, `${card.type}:${card.id}:${prefLang}`, LOGO_CACHE_TTL);
       if (cachedLogo && cachedLogo.url) {
         card.logo = cachedLogo.url;
@@ -446,8 +518,18 @@ async function getCatalogFeed(category = 'trending', page = 1, lang = 'ru') {
       return card;
     });
 
-  // Exclude unreleased "Скоро / Yakında" titles from the Trending feed (they live in the dedicated Upcoming tab)
-  if (!category || category === 'trending') {
+  // On the Upcoming ("Скоро") tab, also surface titles marked unavailable by the weekly per-language cron check
+  if (category === 'upcoming' && Number(p) === 1) {
+    const langUnavail = availability.getUnavailableCardsForLang(prefLang);
+    if (langUnavail.length > 0) {
+      const existingKeys = new Set(results.map(r => `${r.type}:${r.id}`));
+      const extra = langUnavail.filter(c => !existingKeys.has(`${c.type}:${c.id}`));
+      results = [...extra, ...results];
+    }
+  }
+
+  // Exclude unreleased or language-unavailable "Скоро" titles from Trending & Smart collections
+  if (!category || category === 'trending' || String(category).startsWith('smart_')) {
     results = results.filter(card => !card.is_upcoming);
   }
 
@@ -593,13 +675,20 @@ async function searchCatalog(query, page = 1, lang = 'ru') {
   });
 
   // Run Russian е/ё equivalent variants in parallel (only for Russian queries)
-  const allYoVariants = prefLang === 'tr' ? [] : generateYoQueryVariants(q);
+  const allYoVariants = prefLang !== 'ru' ? [] : generateYoQueryVariants(q);
   const yoVariants = pageNum === 1 ? allYoVariants : allYoVariants.slice(0, 1);
   if (yoVariants.length === 0) {
     const data = await primaryPromise;
     const results = (data.results || [])
       .filter(x => (x.media_type === 'movie' || x.media_type === 'tv') && (x.poster_path || x.backdrop_path || x.title || x.name))
-      .map(x => normalizeCard(x));
+      .map(x => {
+        const card = normalizeCard(x);
+        if (availability.isMarkedUnavailable(card, prefLang)) {
+          card.is_upcoming = true;
+          card.unavailable_on_lang = true;
+        }
+        return card;
+      });
     return {
       page: data.page || pageNum,
       total_pages: data.total_pages || 1,
@@ -626,6 +715,10 @@ async function searchCatalog(query, page = 1, lang = 'ru') {
       .filter(x => (x.media_type === 'movie' || x.media_type === 'tv') && (x.poster_path || x.backdrop_path || x.title || x.name));
     for (const raw of list) {
       const card = normalizeCard(raw);
+      if (availability.isMarkedUnavailable(card, prefLang)) {
+        card.is_upcoming = true;
+        card.unavailable_on_lang = true;
+      }
       const key = `${card.type}:${card.id}`;
       if (!seen.has(key)) {
         seen.set(key, { card, pop: Number(raw.popularity) || 0, votes: Number(raw.vote_count) || 0 });
@@ -695,16 +788,36 @@ async function resolveExternalIds(movie) {
   return setCached(z01Cache, cacheKey, { imdb_id, kinopoisk_id });
 }
 
+function pickBestYouTubeTrailer(videosObj) {
+  const list = Array.isArray(videosObj?.results) ? videosObj.results : [];
+  const yt = list.filter(v => v && v.site === 'YouTube' && typeof v.key === 'string' && /^[a-zA-Z0-9_-]{6,20}$/.test(v.key));
+  if (!yt.length) return '';
+  const score = (v) => {
+    let s = 0;
+    if (v.official) s += 30;
+    if (v.type === 'Teaser') s += 26; // Prefer punchy shorter Teasers when available
+    else if (v.type === 'Trailer') s += 22;
+    else if (v.type === 'Clip') s += 10;
+    return s;
+  };
+  yt.sort((a, b) => score(b) - score(a));
+  return yt[0]?.key || '';
+}
+
 async function getCatalogDetails(id, type = 'movie', lang = 'ru') {
   const prefLang = normalizeLang(lang);
   const isTv = type === 'tv' || type === '1' || type === 'serial';
   const endpoint = isTv ? `tv/${id}` : `movie/${id}`;
   const raw = await fetchTmdb(endpoint, {
     language: tmdbLanguageFor(prefLang),
-    append_to_response: 'external_ids,images',
+    append_to_response: 'external_ids,images,videos,recommendations',
     include_image_language: tmdbImageLangsFor(prefLang)
   });
   const card = normalizeCard(raw, isTv ? 'tv' : 'movie');
+  if (availability.isMarkedUnavailable(card, prefLang)) {
+    card.is_upcoming = true;
+    card.unavailable_on_lang = true;
+  }
   const pickedLogo = pickBestLogo(raw?.images, prefLang);
   const logoKey = `${isTv ? 'tv' : 'movie'}:${id}:${prefLang}`;
   setCached(logoCache, logoKey, pickedLogo || { url: '', lang: '' });
@@ -712,10 +825,52 @@ async function getCatalogDetails(id, type = 'movie', lang = 'ru') {
     card.logo = pickedLogo.url;
     card.logo_lang = pickedLogo.lang || '';
   }
+
+  // Pick localized YouTube trailer, falling back to en-US trailer if none in local language
+  let trailerKey = pickBestYouTubeTrailer(raw?.videos);
+  if (!trailerKey && prefLang !== 'en') {
+    try {
+      const enVids = await fetchTmdb(`${endpoint}/videos`, { language: 'en-US' });
+      trailerKey = pickBestYouTubeTrailer(enVids);
+    } catch {}
+  }
+  if (trailerKey) card.trailerKey = trailerKey;
+
+  // Similar / Recommended titles for in-modal discovery
+  const recRaw = Array.isArray(raw?.recommendations?.results) ? raw.recommendations.results : [];
+  card.similar = recRaw
+    .filter(x => x && x.id && (x.poster_path || x.backdrop_path))
+    .slice(0, 8)
+    .map(x => {
+      const c = normalizeCard(x, isTv ? 'tv' : 'movie');
+      if (availability.isMarkedUnavailable(c, prefLang)) {
+        c.is_upcoming = true;
+        c.unavailable_on_lang = true;
+      }
+      return c;
+    });
+
   const ext = await resolveExternalIds(card);
   if (ext.imdb_id) card.imdb_id = ext.imdb_id;
   if (ext.kinopoisk_id) card.kinopoisk_id = ext.kinopoisk_id;
   return card;
+}
+
+async function getTvLastAiredEpisode(tvId, lang = 'ru') {
+  try {
+    const raw = await fetchTmdb(`tv/${tvId}`, { language: tmdbLanguageFor(lang) });
+    const ep = raw?.last_episode_to_air;
+    if (!ep || !ep.season_number || !ep.episode_number) return null;
+    return {
+      title: raw.name || raw.original_name || '',
+      season: Number(ep.season_number) || 0,
+      episode: Number(ep.episode_number) || 0,
+      airDate: String(ep.air_date || ''),
+      status: String(raw.status || '')
+    };
+  } catch {
+    return null;
+  }
 }
 
 function buildZ01Params(movie, uid) {
@@ -2518,6 +2673,7 @@ module.exports = {
   getCatalogFeed,
   searchCatalog,
   getCatalogDetails,
+  getTvLastAiredEpisode,
   getMovieLogo,
   getZ01Sources,
   queryZ01Balancer,
