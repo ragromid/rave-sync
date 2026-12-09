@@ -2912,12 +2912,6 @@ app.all('/api/*', (req, res) => {
   res.status(404).json({ error: 'API маршрут не найден' });
 });
 
-// Turkish localized SPA route (/tr and /tr/*)
-app.get('/tr', (req, res) => {
-  const qs = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
-  return res.redirect(302, `/tr/${qs}`);
-});
-
 function renderLocalizedIndexHtml(isTr) {
   const tpl = getIndexHtmlTemplate();
   if (!tpl || !isTr) return tpl;
@@ -2926,7 +2920,7 @@ function renderLocalizedIndexHtml(isTr) {
     .replace('<title>oulo — совместный просмотр</title>', '<title>oulo — birlikte izle</title>');
 }
 
-// SPA fallback
+// SPA fallback (serves localized Turkish HTML on /tr and /tr/* with zero redirects)
 app.get('*', (req, res) => {
   if (/^\/tr(\/|$)/i.test(req.path)) {
     const html = renderLocalizedIndexHtml(true);
