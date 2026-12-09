@@ -15,6 +15,7 @@
     'oulo — совместный просмотр': 'oulo — birlikte izle',
     'В комнату': 'Odaya Dön',
     'Войти': 'Giriş Yap',
+    'Войти →': 'Katıl →',
     'Включить уведомления oulo?': 'oulo bildirimleri açılsın mı?',
     'Получайте мгновенные уведомления о сообщениях друзей, фото и приглашениях в комнаты': 'Arkadaş mesajları, fotoğraflar ve oda davetleri için anlık bildirim alın',
     'Разрешить': 'İzin Ver',
@@ -402,7 +403,7 @@
       el.classList.contains('dm-msg-text') ||
       el.classList.contains('poster-title') ||
       el.classList.contains('hero-peek-title') ||
-      el.classList.contains('user-row-name') ||
+      (el.classList.contains('user-row-name') && el.textContent.trim() !== 'Друг') ||
       el.classList.contains('chat-msg-author')
     )) return true;
     if (el.id === 'roomTitleText' && el.textContent.trim() !== 'Комната') return true;
