@@ -248,8 +248,11 @@ async function fetchExternalSubtitles(imdbId, season = 0, episode = 0, prefLang 
   const normPref = normalizeSubLang(prefLang);
   const primaryIso3 = normPref === 'tr' ? 'tur' : (normPref === 'de' ? 'ger' : (normPref === 'en' ? 'eng' : 'rus'));
 
-  const [primaryRest, engRest, osv3] = await Promise.all([
+  const [primaryRest, ruExtraRest, engRest, osv3] = await Promise.all([
     fetchOpenSubtitlesRest(cleanImdb, season, episode, primaryIso3).catch(() => []),
+    normPref === 'de'
+      ? fetchOpenSubtitlesRest(cleanImdb, season, episode, 'rus').catch(() => [])
+      : Promise.resolve([]),
     primaryIso3 === 'eng'
       ? Promise.resolve([])
       : fetchOpenSubtitlesRest(cleanImdb, season, episode, 'eng').catch(() => []),
@@ -266,15 +269,19 @@ async function fetchExternalSubtitles(imdbId, season = 0, episode = 0, prefLang 
     }
   };
 
-  // Order: scored BluRay/WEB-DL OpenSubtitles REST first -> OSv3 fallback -> English CC -> secondary language
+  // Order: scored BluRay/WEB-DL OpenSubtitles REST first -> OSv3 fallback -> Russian (on DE) -> English CC -> other
   const osv3Pref = osv3.filter(s => s.lang === normPref);
+  const osv3Ru = osv3.filter(s => s.lang === 'ru');
   const osv3Eng = osv3.filter(s => s.lang === 'en');
-  const osv3Other = osv3.filter(s => s.lang !== normPref && s.lang !== 'en');
+  const osv3Other = osv3.filter(s => s.lang !== normPref && s.lang !== 'en' && s.lang !== 'ru');
 
   pushUnique(primaryRest);
   pushUnique(osv3Pref);
+  pushUnique(ruExtraRest);
+  if (normPref === 'de') pushUnique(osv3Ru);
   pushUnique(engRest.slice(0, 1));
   pushUnique(osv3Eng);
+  if (normPref !== 'de') pushUnique(osv3Ru);
   pushUnique(osv3Other);
 
   return combined;

@@ -1632,7 +1632,13 @@ async function handleFilmpalastBalancerQuery({ url, movie }) {
     const reqSeason = parseInt(parsed.searchParams.get('season') || '0', 10) || 0;
     const reqSub = parsed.searchParams.get('sub') || '';
 
-    const data = await filmpalast.getFilmpalastDetails(movie);
+    const ext = movie ? await resolveExternalIds(movie) : {};
+    const enriched = {
+      ...(movie || {}),
+      imdb_id: movie?.imdb_id || ext.imdb_id || ''
+    };
+
+    const data = await filmpalast.getFilmpalastDetails(enriched);
     if (!data) {
       return {
         error: `«${movie?.title || movie?.name || 'Video'}» wurde auf FilmPalast nicht gefunden. Wählen Sie eine andere Quelle.`,
@@ -1645,7 +1651,8 @@ async function handleFilmpalastBalancerQuery({ url, movie }) {
 
     const deVoices = [
       { id: 'de', title: 'Deutsch (HD)', sub: '' },
-      { id: 'de_sub', title: 'Deutsch + Untertitel', sub: 'de' }
+      { id: 'de_sub', title: 'Deutsch + Deutsche Untertitel', sub: 'de' },
+      { id: 'de_ru', title: 'Deutsch + Russische Untertitel (RU)', sub: 'ru' }
     ];
     const activeVoice = deVoices.find(v => v.sub === reqSub) || deVoices[0];
 
@@ -1679,6 +1686,9 @@ async function handleFilmpalastBalancerQuery({ url, movie }) {
         const epNum = parseInt(ep.episode, 10) || (idx + 1);
         const q = new URLSearchParams();
         q.set('page', ep.url || '');
+        q.set('season', String(activeSeasonNum));
+        q.set('episode', String(epNum));
+        if (enriched.imdb_id) q.set('imdb', enriched.imdb_id);
         if (activeVoice.sub) q.set('sub', activeVoice.sub);
         return {
           index: idx,
@@ -1699,8 +1709,12 @@ async function handleFilmpalastBalancerQuery({ url, movie }) {
       return { videos, seasons, voices, similars: [] };
     }
 
-    // Movie on FilmPalast
+    // Movie on FilmPalast (always enrich with German + Russian + English subtitles)
     const st = data.stream;
+    const extSubs = enriched.imdb_id
+      ? await origsubs.fetchExternalSubtitles(enriched.imdb_id, 0, 0, 'de').catch(() => [])
+      : [];
+    const mergedSubs = origsubs.mergeSubtitles(st.subtitles || [], extSubs, 'de');
     const topQ = (st.qualities && st.qualities[0]) || '1080p';
     const videos = deVoices.map((v, idx) => ({
       index: idx,
@@ -1714,7 +1728,7 @@ async function handleFilmpalastBalancerQuery({ url, movie }) {
       defaultSubtitle: v.sub,
       headers: st.headers || null,
       qualities: { [topQ]: st.masterUrl },
-      subtitles: st.subtitles || [],
+      subtitles: mergedSubs,
       streamType: st.streamType || 'hls'
     }));
     return { videos, seasons: [], voices: [], similars: [] };
@@ -1733,10 +1747,16 @@ async function handleFilmpalastStreamResolve({ url }) {
   const parsed = new URL(url.replace('filmpalast://', 'http://filmpalast.local/'));
   const epUrl = parsed.searchParams.get('page') || '';
   const subPref = parsed.searchParams.get('sub') || '';
+  const imdbId = parsed.searchParams.get('imdb') || '';
+  const season = parseInt(parsed.searchParams.get('season') || '0', 10) || 0;
+  const episode = parseInt(parsed.searchParams.get('episode') || '0', 10) || 0;
   if (!epUrl || !/^https?:\/\//i.test(epUrl)) {
     throw new Error('Ungültiger FilmPalast-Link');
   }
-  const st = await filmpalast.resolvePageStream(epUrl);
+  const [st, extSubs] = await Promise.all([
+    filmpalast.resolvePageStream(epUrl),
+    imdbId ? origsubs.fetchExternalSubtitles(imdbId, season, episode, 'de').catch(() => []) : Promise.resolve([])
+  ]);
   if (!st || !st.masterUrl) {
     throw new Error('Stream auf FilmPalast nicht gefunden');
   }
@@ -1747,7 +1767,7 @@ async function handleFilmpalastStreamResolve({ url }) {
     defaultSubtitle: subPref,
     headers: st.headers || null,
     qualities: { [topQ]: st.masterUrl },
-    subtitles: st.subtitles || []
+    subtitles: origsubs.mergeSubtitles(st.subtitles || [], extSubs, subPref === 'ru' ? 'ru' : 'de')
   };
 }
 
@@ -2004,6 +2024,7 @@ function buildOrigSubsChoices(prefLang) {
   if (prefLang === 'de') {
     return [
       { id: 'de', title: 'Original + Deutsche Untertitel', sub: 'de' },
+      { id: 'ru', title: 'Original + Russische Untertitel (RU)', sub: 'ru' },
       { id: 'en', title: 'Original + English CC', sub: 'en' },
       { id: 'off', title: 'Original (Ohne Untertitel)', sub: '' }
     ];

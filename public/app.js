@@ -4364,8 +4364,8 @@
     let defaultPref = media.defaultSubtitle || '';
     if (!defaultPref) {
       if (/t[uü]rk[cç]e altyaz/i.test(media.voiceName || '')) defaultPref = 'tr';
+      else if (/русские субтитры|russische untertitel/i.test(media.voiceName || '')) defaultPref = 'ru';
       else if (/deutsche untertitel|\+ untertitel/i.test(media.voiceName || '')) defaultPref = 'de';
-      else if (/русские субтитры/i.test(media.voiceName || '')) defaultPref = 'ru';
       else if (/english cc|\+ cc subtitles/i.test(media.voiceName || '')) defaultPref = 'en';
     }
 
