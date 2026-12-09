@@ -1754,21 +1754,26 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
     }
 
     // Binary stream (MP4, TS segment, AAC, WebVTT, etc.) with proper backpressure via stream.pipeline
-    res.status(upstream.status);
-    const forwardHeaders = ['content-type', 'content-length', 'content-range', 'accept-ranges'];
-    for (const h of forwardHeaders) {
-      const val = upstream.headers.get(h);
-      if (val) res.setHeader(h, val);
-    }
     const contentLenNum = parseInt(upstream.headers.get('content-length') || '0', 10) || 0;
     const isSmallChunk = contentLenNum > 0 && contentLenNum <= 25 * 1024 * 1024;
     const isCacheableSegment =
-      upstream.status === 200 &&
+      (upstream.status === 200 || upstream.status === 206) &&
       !req.headers.range &&
       (
         /\.(ts|m4s|aac|m4a|vtt|key)(\?|$)/i.test(finalTargetUrl) ||
         (isSmallChunk && !/\.mp4(\?|$)/i.test(finalTargetUrl))
       );
+
+    // If client did not send a Range header and upstream returned a complete small HLS segment with 206, normalize to 200 so Nginx caches it across all room viewers
+    const outStatus = (isCacheableSegment && upstream.status === 206) ? 200 : upstream.status;
+    res.status(outStatus);
+    const forwardHeaders = outStatus === 200
+      ? ['content-type', 'content-length', 'accept-ranges']
+      : ['content-type', 'content-length', 'content-range', 'accept-ranges'];
+    for (const h of forwardHeaders) {
+      const val = upstream.headers.get(h);
+      if (val) res.setHeader(h, val);
+    }
     if (isCacheableSegment) {
       res.setHeader('Cache-Control', 'public, max-age=180');
     } else if (upstream.status === 200 && !req.headers.range && /\.(ts|m4s|aac|vtt)(\?|$)/i.test(finalTargetUrl)) {
