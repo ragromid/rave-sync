@@ -401,6 +401,17 @@ async function getCatalogFeed(category = 'trending', page = 1, lang = 'ru') {
       });
       forceType = 'movie';
       break;
+    case 'upcoming': {
+      const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+      data = await fetchTmdb('discover/movie', {
+        page: p,
+        language: tmdbLang,
+        'primary_release_date.gte': tomorrow,
+        sort_by: 'popularity.desc'
+      });
+      forceType = 'movie';
+      break;
+    }
     case 'trending':
     default:
       data = await fetchTmdb('trending/all/week', { page: p, language: tmdbLang });
@@ -737,6 +748,26 @@ async function getZ01Sources(movie, lang = 'ru') {
   if (cached) return cached;
 
   const uid = 'rave' + crypto.randomBytes(4).toString('hex');
+
+  // Turkish (/tr/) version uses ONLY FilmCehennemi (fast direct path, skips Russian Z01 balancers completely!)
+  if (prefLang === 'tr') {
+    const trOnlyResult = {
+      movie: enrichedMovie,
+      uid,
+      sources: [
+        {
+          key: 'filmcehennemi',
+          name: 'FilmCehennemi',
+          fullName: 'FilmCehennemi (TR / EN)',
+          badge: 'FHD',
+          url: 'filmcehennemi://details',
+          show: true
+        }
+      ]
+    };
+    return setCached(z01Cache, cacheKey, trOnlyResult);
+  }
+
   const params = buildZ01Params(enrichedMovie, uid);
 
   let onlineList = [];

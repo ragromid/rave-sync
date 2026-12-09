@@ -2087,12 +2087,12 @@
             }
             loadCatalog(true);
           });
-        } else if (!state.searchQuery && state.page === 1) {
+        } else if (!state.searchQuery && state.page === 1 && state.category !== 'upcoming') {
           const availableItems = items.filter(m => m && !isMovieUnavailable(m));
           const withWideArt = availableItems.filter(m => m.has_backdrop !== false && m.backdrop && m.backdrop_path);
           const withAnyArt = availableItems.filter(m => m.backdrop || m.poster);
           const spotlight = (withWideArt.length >= 3 ? withWideArt : (withAnyArt.length ? withAnyArt : availableItems)).slice(0, 5);
-          setHeroSlides(spotlight);
+          if (spotlight.length > 0) setHeroSlides(spotlight);
         }
       }
       renderPosterCards(items, $('catalogGrid'), false);

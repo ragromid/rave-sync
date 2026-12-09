@@ -37,6 +37,7 @@
     'Мультфильмы': 'Animasyon',
     'Топ фильмов': 'En İyi Filmler',
     'Топ сериалов': 'En İyi Diziler',
+    'Скоро': 'Yakında',
     'Показать ещё': 'Daha Fazla Göster',
     'По коду': 'Kod ile Katıl',
     'Своя ссылка': 'Özel Bağlantı',
