@@ -175,7 +175,7 @@ app.use((req, res, next) => {
 
 const authLimiter = createRateLimiter({ windowMs: 60000, max: 25, message: 'Слишком много попыток входа. Попробуйте через минуту.' });
 const adminLoginLimiter = createRateLimiter({ windowMs: 60000, max: 10, message: 'Слишком много попыток входа в админ-панель.' });
-const proxyLimiter = createRateLimiter({ windowMs: 60000, max: 400, message: 'Превышен лимит запросов к видеопрокси.' });
+const proxyLimiter = createRateLimiter({ windowMs: 60000, max: 2500, message: 'Превышен лимит запросов к видеопрокси.' });
 
 // Dynamic OpenGraph social preview for shared room links (Telegram / Discord / VK)
 const fs = require('fs');
@@ -1739,6 +1739,7 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
           .join('\n');
 
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+        res.setHeader('Cache-Control', 'public, max-age=15');
         return res.status(200).send(rewritten);
       }
 
@@ -1746,6 +1747,9 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       res.status(upstream.status);
       if (contentType) res.setHeader('Content-Type', contentType);
       res.setHeader('Content-Length', String(buf.length));
+      if (upstream.status === 200 && !req.headers.range && buf.length <= 25 * 1024 * 1024) {
+        res.setHeader('Cache-Control', 'public, max-age=180');
+      }
       return res.end(buf);
     }
 
@@ -1756,8 +1760,21 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       const val = upstream.headers.get(h);
       if (val) res.setHeader(h, val);
     }
-    if (/\.(ts|m4s|mp4|aac|vtt)(\?|$)/i.test(finalTargetUrl)) {
+    const contentLenNum = parseInt(upstream.headers.get('content-length') || '0', 10) || 0;
+    const isSmallChunk = contentLenNum > 0 && contentLenNum <= 25 * 1024 * 1024;
+    const isCacheableSegment =
+      upstream.status === 200 &&
+      !req.headers.range &&
+      (
+        /\.(ts|m4s|aac|m4a|vtt|key)(\?|$)/i.test(finalTargetUrl) ||
+        (isSmallChunk && !/\.mp4(\?|$)/i.test(finalTargetUrl))
+      );
+    if (isCacheableSegment) {
+      res.setHeader('Cache-Control', 'public, max-age=180');
+    } else if (upstream.status === 200 && !req.headers.range && /\.(ts|m4s|aac|vtt)(\?|$)/i.test(finalTargetUrl)) {
       res.setHeader('Cache-Control', 'public, max-age=3600, immutable');
+    } else {
+      res.setHeader('Cache-Control', 'no-store');
     }
 
     if (!upstream.body) return res.end();
