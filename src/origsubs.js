@@ -27,7 +27,7 @@ function setCached(key, data) {
 }
 
 // Spam/ad cue lines injected by free subtitle portals
-const SUB_AD_LINE_RE = /opensubtitles\.(?:org|com)|getray\.app|advertise your product|support us and become vip|устали искать субтитры|ray создает их мгновенно|subscene\.com|yifysubtitles|addic7ed\.com|titlovi\.com|turkcealtyazi\.org|alt(?:yazi)?\.org/i;
+const SUB_AD_LINE_RE = /opensubtitles\.(?:org|com)|(?:get|try)ray\.app|advertise your product|support us and become vip|устали искать субтитры|ray создает их мгновенно|нажмите воспроизведение\.?\s*субтитры появятся|200\+\s*языков\.?\s*одно приложение|press play\.?\s*subtitles appear|subscene\.com|yifysubtitles|addic7ed\.com|titlovi\.com|turkcealtyazi\.org|alt(?:yazi)?\.org/i;
 
 function normalizeEncodingName(enc, langHint = '') {
   const s = String(enc || '').toLowerCase().trim();
@@ -251,15 +251,15 @@ async function fetchExternalSubtitles(imdbId, season = 0, episode = 0, prefLang 
     }
   };
 
-  // Order: preferred UI language first -> English CC -> secondary language
+  // Order: scored BluRay/WEB-DL OpenSubtitles REST first -> OSv3 fallback -> English CC -> secondary language
   const osv3Pref = osv3.filter(s => s.lang === normPref);
   const osv3Eng = osv3.filter(s => s.lang === 'en');
   const osv3Other = osv3.filter(s => s.lang !== normPref && s.lang !== 'en');
 
-  pushUnique(osv3Pref);
   pushUnique(primaryRest);
-  pushUnique(osv3Eng);
+  pushUnique(osv3Pref);
   pushUnique(engRest.slice(0, 1));
+  pushUnique(osv3Eng);
   pushUnique(osv3Other);
 
   return combined;
