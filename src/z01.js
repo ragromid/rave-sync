@@ -1763,8 +1763,109 @@ async function handleVidsrcBalancerQuery({ url, movie }) {
       imdb_id: movie?.imdb_id || ext.imdb_id || ''
     };
 
-    const data = await vidsrc.getVidsrcDetails(enriched);
+    const isTv = !!(enriched.serial === 1 || enriched.type === 'tv' || (enriched.name && !enriched.title));
+    let data = await vidsrc.getVidsrcDetails(enriched);
+    // Verify TV stream availability on VidSrc before committing (guards against upstream 403 rate-limits)
+    if (data && data.isSeries) {
+      const firstS = data.seasons?.[0]?.season || 1;
+      const probe = await vidsrc.resolveTvEpisodeStream(data.tmdbId, firstS, 1).catch(() => null);
+      if (!probe || !probe.masterUrl) data = null;
+    }
+
+    // Seamless fallback to verified 1080p English original-audio stream if VidSrc is rate-limited
     if (!data) {
+      const fb = await origsubs.discoverOriginalSource(enriched, 'en');
+      if (fb) {
+        const enVoices = [
+          { id: 'en', title: 'English (HD)', sub: '' },
+          { id: 'en_cc', title: 'English + CC Subtitles', sub: 'en' }
+        ];
+        const activeVoice = (reqSubParam !== null ? enVoices.find(v => v.sub === reqSubParam) : null) || enVoices[0];
+
+        if (fb.isSeries && Array.isArray(fb.seasons) && fb.seasons.length > 0) {
+          const sortedSeasons = [...fb.seasons].sort((a, b) => Number(a.season) - Number(b.season));
+          const activeSeasonObj = sortedSeasons.find(s => Number(s.season) === reqSeason) || sortedSeasons[0];
+          const activeSeasonNum = Number(activeSeasonObj.season) || 1;
+          const voices = enVoices.map((v, idx) => ({
+            index: idx,
+            title: v.title,
+            rawTitle: v.title,
+            kind: v.sub ? 'sub' : 'orig',
+            groupTitle: 'English',
+            url: `vidsrc://episodes?season=${activeSeasonNum}&sub=${encodeURIComponent(v.sub)}`,
+            active: v.id === activeVoice.id
+          }));
+          const seasons = sortedSeasons.map((s, idx) => {
+            const sNum = Number(s.season) || (idx + 1);
+            return {
+              index: idx,
+              title: `Сезон ${sNum}`,
+              season: sNum,
+              url: `vidsrc://episodes?season=${sNum}&sub=${encodeURIComponent(activeVoice.sub)}`,
+              active: sNum === activeSeasonNum
+            };
+          });
+          const videos = (activeSeasonObj.episodes || []).map((ep, idx) => {
+            const epNum = parseInt(ep.episode, 10) || (idx + 1);
+            const q = new URLSearchParams();
+            q.set('provider', fb.provider);
+            q.set('lang', 'en');
+            q.set('sub', activeVoice.sub);
+            q.set('season', String(activeSeasonNum));
+            q.set('episode', String(epNum));
+            if (fb.imdbId) q.set('imdb', fb.imdbId);
+            if (fb.provider === 'filmcehennemi') {
+              q.set('page', ep.url || '');
+              q.set('audio', String(fb.audioIdx ?? 0));
+            } else if (fb.provider === 'rezka') {
+              q.set('rezka_id', String(fb.rezkaId || ''));
+              q.set('tr', String(fb.translatorId || '238'));
+              q.set('movie_url', fb.movieUrl || '');
+            } else if (fb.provider === 'kinogo') {
+              q.set('hls', ep.hls || '');
+              q.set('audio', String(fb.audioIdx ?? 0));
+              q.set('ref', fb.headers?.Referer || 'https://kinogo.uk/');
+            }
+            return {
+              index: idx,
+              title: `Серия ${epNum}`,
+              voice_name: activeVoice.title,
+              season: activeSeasonNum,
+              episode: epNum,
+              quality: '1080p',
+              method: 'call',
+              url: `origsubs://play?${q.toString()}`,
+              defaultSubtitle: activeVoice.sub,
+              qualities: {},
+              subtitles: [],
+              streamType: 'hls'
+            };
+          });
+          return { videos, seasons, voices, similars: [] };
+        } else if (!fb.isSeries && fb.stream?.url) {
+          const st = fb.stream;
+          const qualitiesMap = (st.qualitiesMap && Object.keys(st.qualitiesMap).length > 0)
+            ? st.qualitiesMap
+            : { [(Array.isArray(st.qualities) && st.qualities[0]) || '1080p']: st.url };
+          const topQ = Object.keys(qualitiesMap)[0] || '1080p';
+          const videos = enVoices.map((v, idx) => ({
+            index: idx,
+            title: v.title,
+            voice_name: v.title,
+            season: 0,
+            episode: 0,
+            quality: topQ,
+            method: 'play',
+            url: st.url,
+            defaultSubtitle: v.sub,
+            headers: st.headers || null,
+            qualities: { ...qualitiesMap },
+            subtitles: st.subtitles || [],
+            streamType: st.streamType || 'hls'
+          }));
+          return { videos, seasons: [], voices: [], similars: [] };
+        }
+      }
       return {
         error: `«${movie?.title || movie?.name || 'Video'}» was not found on VidSrc. Please try another source.`,
         videos: [],

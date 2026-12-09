@@ -144,8 +144,22 @@ function normalizeVidsrcPayload(payload) {
   };
 }
 
+async function verifyHlsPlayable(url, headers = {}) {
+  try {
+    const { response } = await safeFetchPublic(url, {
+      headers: { 'User-Agent': UA, ...headers },
+      signal: AbortSignal.timeout(4500)
+    }, { allowHttp: false, maxRedirects: 3 });
+    if (!response.ok) return false;
+    const text = await response.text();
+    return text.includes('#EXTM3U');
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Resolves a Movie stream in English via VidSrc (by TMDB ID).
+ * Resolves a Movie stream in English via VidSrc (by TMDB ID), verified playable (200 #EXTM3U).
  */
 async function resolveMovieStream(tmdbId) {
   const id = String(tmdbId || '').trim();
@@ -162,13 +176,15 @@ async function resolveMovieStream(tmdbId) {
       payload = await callServerAction(`/movies/${id}`, actions.movie, [id, '', provider]).catch(() => null);
     }
     const stream = normalizeVidsrcPayload(payload);
-    if (stream) return setCached(cacheKey, stream);
+    if (stream && await verifyHlsPlayable(stream.masterUrl, stream.headers)) {
+      return setCached(cacheKey, stream);
+    }
   }
   return null;
 }
 
 /**
- * Resolves a TV Episode stream in English via VidSrc (by TMDB ID, season, episode).
+ * Resolves a TV Episode stream in English via VidSrc (by TMDB ID, season, episode), verified playable.
  */
 async function resolveTvEpisodeStream(tmdbId, season, episode) {
   const id = String(tmdbId || '').trim();
@@ -187,7 +203,9 @@ async function resolveTvEpisodeStream(tmdbId, season, episode) {
       payload = await callServerAction(`/tv/${id}/${s}/${e}`, actions.tv, [id, s, e, '', provider]).catch(() => null);
     }
     const stream = normalizeVidsrcPayload(payload);
-    if (stream) return setCached(cacheKey, stream);
+    if (stream && await verifyHlsPlayable(stream.masterUrl, stream.headers)) {
+      return setCached(cacheKey, stream);
+    }
   }
   return null;
 }

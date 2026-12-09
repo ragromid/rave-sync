@@ -34,7 +34,7 @@ function setCached(key, data) {
 }
 
 // Spam/ad cue lines injected by free subtitle portals
-const SUB_AD_LINE_RE = /opensubtitles\.(?:org|com)|(?:get|try)ray\.app|advertise your product|support us and become vip|устали искать субтитры|ray создает их мгновенно|нажмите воспроизведение\.?\s*субтитры появятся|200\+\s*языков\.?\s*одно приложение|press play\.?\s*subtitles appear|subscene\.com|yifysubtitles|addic7ed\.com|titlovi\.com|turkcealtyazi\.org|alt(?:yazi)?\.org/i;
+const SUB_AD_LINE_RE = /opensubtitles\.(?:org|com)|(?:get|try)ray\.app|osdb\.link|watch online movies and series for free|advertise your product|support us and become vip|устали искать субтитры|ray создает их мгновенно|нажмите воспроизведение\.?\s*субтитры появятся|200\+\s*языков\.?\s*одно приложение|press play\.?\s*subtitles appear|subscene\.com|yifysubtitles|addic7ed\.com|titlovi\.com|turkcealtyazi\.org|alt(?:yazi)?\.org/i;
 
 function normalizeEncodingName(enc, langHint = '') {
   const s = String(enc || '').toLowerCase().trim();
@@ -325,10 +325,10 @@ function findRezkaOriginalTranslator(translators) {
 
 /**
  * Discovers an Original-Audio stream source for a movie or TV series across:
- * 1) VidSrc (TMDB-native English/Original 1080p HLS)
- * 2) FilmCehennemi Original (EN) 1080p HLS
- * 3) HDRezka Original (+субтитры) 1080p/720p
- * 4) KinoGo Original audio track
+ * 1) FilmCehennemi Original (EN) 1080p HLS (zero rate limits, fast IMDb search)
+ * 2) HDRezka Original (+субтитры) 1080p/720p
+ * 3) KinoGo Original audio track
+ * 4) VidSrc (TMDB-native English/Original 1080p HLS, verified playable)
  */
 async function discoverOriginalSource(movie, prefLang = 'ru') {
   const normPref = normalizeSubLang(prefLang);
@@ -339,37 +339,7 @@ async function discoverOriginalSource(movie, prefLang = 'ru') {
   const isTv = !!(movie?.serial === 1 || movie?.type === 'tv' || movie?.name);
   const imdbId = String(movie?.imdb_id || '').trim();
 
-  // --- Engine 1: VidSrc Original Audio (TMDB-native 1080p HLS) ---
-  try {
-    const vsData = await vidsrc.getVidsrcDetails(movie);
-    if (vsData) {
-      if (vsData.isSeries && Array.isArray(vsData.seasons) && vsData.seasons.length > 0) {
-        return setCached(cacheKey, {
-          provider: 'vidsrc',
-          isSeries: true,
-          imdbId,
-          tmdbId: vsData.tmdbId,
-          seasons: vsData.seasons
-        });
-      } else if (!vsData.isSeries && vsData.stream?.masterUrl) {
-        const extSubs = imdbId ? await fetchExternalSubtitles(imdbId, 0, 0, normPref) : [];
-        return setCached(cacheKey, {
-          provider: 'vidsrc',
-          isSeries: false,
-          imdbId,
-          stream: {
-            url: vsData.stream.masterUrl,
-            streamType: 'hls',
-            headers: vsData.stream.headers || null,
-            qualities: vsData.stream.qualities || ['1080p'],
-            subtitles: mergeSubtitles(vsData.stream.subtitles || [], extSubs, normPref)
-          }
-        });
-      }
-    }
-  } catch {}
-
-  // --- Engine 2: FilmCehennemi Original Audio Track (1080p HLS, fast IMDb search) ---
+  // --- Engine 1: FilmCehennemi Original Audio Track (1080p HLS, fast IMDb search) ---
   try {
     const fcData = await filmcehennemi.getFilmcehennemiDetails(movie);
     if (fcData) {
@@ -525,6 +495,40 @@ async function discoverOriginalSource(movie, prefLang = 'ru') {
             }
           });
         }
+      }
+    }
+  } catch {}
+
+  // --- Engine 4: VidSrc Original Audio (verified playable 1080p HLS fallback) ---
+  try {
+    const vsData = await vidsrc.getVidsrcDetails(movie);
+    if (vsData) {
+      if (vsData.isSeries && Array.isArray(vsData.seasons) && vsData.seasons.length > 0) {
+        // Verify S1E1 is playable before committing to VidSrc for TV
+        const probeEp = await vidsrc.resolveTvEpisodeStream(vsData.tmdbId, vsData.seasons[0].season || 1, 1);
+        if (probeEp && probeEp.masterUrl) {
+          return setCached(cacheKey, {
+            provider: 'vidsrc',
+            isSeries: true,
+            imdbId,
+            tmdbId: vsData.tmdbId,
+            seasons: vsData.seasons
+          });
+        }
+      } else if (!vsData.isSeries && vsData.stream?.masterUrl) {
+        const extSubs = imdbId ? await fetchExternalSubtitles(imdbId, 0, 0, normPref) : [];
+        return setCached(cacheKey, {
+          provider: 'vidsrc',
+          isSeries: false,
+          imdbId,
+          stream: {
+            url: vsData.stream.masterUrl,
+            streamType: 'hls',
+            headers: vsData.stream.headers || null,
+            qualities: vsData.stream.qualities || ['1080p'],
+            subtitles: mergeSubtitles(vsData.stream.subtitles || [], extSubs, normPref)
+          }
+        });
       }
     }
   } catch {}
