@@ -14,7 +14,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://imagetmdb.com" crossorigin />
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
-  <link rel="stylesheet" href="/styles.css?v=20261209_oulo_76" />
+  <link rel="stylesheet" href="/styles.css?v=20261209_oulo_77" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -43,6 +43,12 @@
       </form>
 
       <div class="topbar-actions">
+        <!-- Language Switcher (RU <-> /tr/) -->
+        <div class="lang-switch" id="langSwitcher" role="group" aria-label="Язык / Dil">
+          <button type="button" class="lang-btn active" data-lang="ru" title="Русский">RU</button>
+          <button type="button" class="lang-btn" data-lang="tr" title="Türkçe">TR</button>
+        </div>
+
         <!-- Active room mini-pill when browsing catalog while in a room -->
         <button id="returnToRoomBtn" class="pill-btn accent pulse hidden" title="Вернуться в комнату">
           <span>🔴</span><span class="hide-sm">&nbsp;В комнату</span>
@@ -1444,8 +1450,14 @@
         new Function('var a={b:1}; return a?.b ?? 0;')();
         modern = typeof Object.entries === 'function' && typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
+      var isTr = /^\/tr(\/|$)/i.test(window.location.pathname || '/');
+      if (isTr) {
+        var trScript = document.createElement('script');
+        trScript.src = '/tr.js?v=20261209_oulo_77';
+        document.body.appendChild(trScript);
+      }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261209_oulo_76';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261209_oulo_77';
       document.body.appendChild(s);
     })();
   </script>

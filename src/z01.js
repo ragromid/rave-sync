@@ -29,16 +29,25 @@ const logoInFlight = new Map();
 const CACHE_TTL = 5 * 60 * 1000;
 const LOGO_CACHE_TTL = 6 * 60 * 60 * 1000;
 
-function pickBestLogo(imagesObj) {
+function normalizeLang(lang) {
+  return String(lang || '').toLowerCase() === 'tr' ? 'tr' : 'ru';
+}
+
+function tmdbLanguageFor(lang) {
+  return normalizeLang(lang) === 'tr' ? 'tr-TR' : 'ru-RU';
+}
+
+function pickBestLogo(imagesObj, lang = 'ru') {
   const logos = Array.isArray(imagesObj?.logos) ? imagesObj.logos : [];
   if (logos.length === 0) return null;
 
   const valid = logos.filter(l => l && typeof l.file_path === 'string' && l.file_path.startsWith('/'));
   if (valid.length === 0) return null;
 
-  // Prefer Russian official title logo -> English -> language-neutral -> any
+  const prefLang = normalizeLang(lang);
+  // Prefer active UI language official title logo -> English -> language-neutral -> any
   const tiers = [
-    valid.filter(l => l.iso_639_1 === 'ru'),
+    valid.filter(l => l.iso_639_1 === prefLang),
     valid.filter(l => l.iso_639_1 === 'en'),
     valid.filter(l => !l.iso_639_1),
     valid
@@ -69,10 +78,11 @@ function pickBestLogo(imagesObj) {
   };
 }
 
-async function getMovieLogo(id, type = 'movie') {
+async function getMovieLogo(id, type = 'movie', lang = 'ru') {
   if (!id) return null;
+  const prefLang = normalizeLang(lang);
   const isTv = type === 'tv' || type === '1' || type === 'serial';
-  const cacheKey = `${isTv ? 'tv' : 'movie'}:${id}`;
+  const cacheKey = `${isTv ? 'tv' : 'movie'}:${id}:${prefLang}`;
   const cached = getCached(logoCache, cacheKey, LOGO_CACHE_TTL);
   if (cached !== null) return cached;
   if (logoInFlight.has(cacheKey)) return logoInFlight.get(cacheKey);
@@ -82,7 +92,7 @@ async function getMovieLogo(id, type = 'movie') {
       const endpoint = isTv ? `tv/${id}/images` : `movie/${id}/images`;
       const qs = new URLSearchParams({
         api_key: TMDB_KEY,
-        include_image_language: 'ru,en,null'
+        include_image_language: prefLang === 'tr' ? 'tr,en,null' : 'ru,en,null'
       }).toString();
       let data = null;
       for (const base of TMDB_MIRRORS) {
@@ -97,7 +107,7 @@ async function getMovieLogo(id, type = 'movie') {
           }
         } catch {}
       }
-      const picked = pickBestLogo(data);
+      const picked = pickBestLogo(data, prefLang);
       return setCached(logoCache, cacheKey, picked || { url: '', lang: '' });
     } catch {
       return setCached(logoCache, cacheKey, { url: '', lang: '' });
@@ -348,31 +358,34 @@ async function fetchTmdb(endpoint, queryParams = {}) {
   throw lastErr || new Error('Failed to fetch TMDB');
 }
 
-async function getCatalogFeed(category = 'trending', page = 1) {
+async function getCatalogFeed(category = 'trending', page = 1, lang = 'ru') {
   const p = String(page || 1);
+  const prefLang = normalizeLang(lang);
+  const tmdbLang = tmdbLanguageFor(prefLang);
   let data;
   let forceType = null;
 
   switch (category) {
     case 'popular_movies':
-      data = await fetchTmdb('movie/popular', { page: p });
+      data = await fetchTmdb('movie/popular', { page: p, language: tmdbLang });
       forceType = 'movie';
       break;
     case 'popular_tv':
-      data = await fetchTmdb('tv/popular', { page: p });
+      data = await fetchTmdb('tv/popular', { page: p, language: tmdbLang });
       forceType = 'tv';
       break;
     case 'top_movies':
-      data = await fetchTmdb('movie/top_rated', { page: p });
+      data = await fetchTmdb('movie/top_rated', { page: p, language: tmdbLang });
       forceType = 'movie';
       break;
     case 'top_tv':
-      data = await fetchTmdb('tv/top_rated', { page: p });
+      data = await fetchTmdb('tv/top_rated', { page: p, language: tmdbLang });
       forceType = 'tv';
       break;
     case 'anime':
       data = await fetchTmdb('discover/tv', {
         page: p,
+        language: tmdbLang,
         with_genres: '16',
         with_original_language: 'ja',
         sort_by: 'popularity.desc'
@@ -382,6 +395,7 @@ async function getCatalogFeed(category = 'trending', page = 1) {
     case 'cartoons':
       data = await fetchTmdb('discover/movie', {
         page: p,
+        language: tmdbLang,
         with_genres: '16',
         sort_by: 'popularity.desc'
       });
@@ -389,7 +403,7 @@ async function getCatalogFeed(category = 'trending', page = 1) {
       break;
     case 'trending':
     default:
-      data = await fetchTmdb('trending/all/week', { page: p });
+      data = await fetchTmdb('trending/all/week', { page: p, language: tmdbLang });
       break;
   }
 
@@ -397,7 +411,7 @@ async function getCatalogFeed(category = 'trending', page = 1) {
     .filter(x => x.media_type !== 'person' && (x.poster_path || x.backdrop_path))
     .map(x => {
       const card = normalizeCard(x, forceType);
-      const cachedLogo = getCached(logoCache, `${card.type}:${card.id}`, LOGO_CACHE_TTL);
+      const cachedLogo = getCached(logoCache, `${card.type}:${card.id}:${prefLang}`, LOGO_CACHE_TTL);
       if (cachedLogo && cachedLogo.url) {
         card.logo = cachedLogo.url;
         card.logo_lang = cachedLogo.lang || '';
@@ -413,7 +427,7 @@ async function getCatalogFeed(category = 'trending', page = 1) {
     if (heroCandidates.length > 0) {
       await Promise.race([
         Promise.all(heroCandidates.map(async (m) => {
-          const info = await getMovieLogo(m.id, m.type);
+          const info = await getMovieLogo(m.id, m.type, prefLang);
           if (info && info.url) {
             m.logo = info.url;
             m.logo_lang = info.lang || '';
@@ -425,7 +439,7 @@ async function getCatalogFeed(category = 'trending', page = 1) {
     // Fire-and-forget warm rest of first screen cards in server RAM so hover/click is ~1ms
     const restToWarm = results.filter(m => !m.logo).slice(0, 14);
     if (restToWarm.length > 0) {
-      Promise.allSettled(restToWarm.map(m => getMovieLogo(m.id, m.type))).catch(() => {});
+      Promise.allSettled(restToWarm.map(m => getMovieLogo(m.id, m.type, prefLang))).catch(() => {});
     }
   }
 
@@ -532,19 +546,22 @@ function scoreSearchResult(card, normQuery) {
   return s;
 }
 
-async function searchCatalog(query, page = 1) {
+async function searchCatalog(query, page = 1, lang = 'ru') {
   const q = String(query || '').trim();
   if (!q) return { page: 1, total_pages: 1, results: [] };
   const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const prefLang = normalizeLang(lang);
+  const tmdbLang = tmdbLanguageFor(prefLang);
 
   const primaryPromise = fetchTmdb('search/multi', {
     query: q,
     page: String(pageNum),
+    language: tmdbLang,
     include_adult: 'false'
   });
 
-  // Run Russian е/ё equivalent variants in parallel (up to 4 on page 1, top 1 on page 2+ for consistent pagination)
-  const allYoVariants = generateYoQueryVariants(q);
+  // Run Russian е/ё equivalent variants in parallel (only for Russian queries)
+  const allYoVariants = prefLang === 'tr' ? [] : generateYoQueryVariants(q);
   const yoVariants = pageNum === 1 ? allYoVariants : allYoVariants.slice(0, 1);
   if (yoVariants.length === 0) {
     const data = await primaryPromise;
@@ -646,16 +663,18 @@ async function resolveExternalIds(movie) {
   return setCached(z01Cache, cacheKey, { imdb_id, kinopoisk_id });
 }
 
-async function getCatalogDetails(id, type = 'movie') {
+async function getCatalogDetails(id, type = 'movie', lang = 'ru') {
+  const prefLang = normalizeLang(lang);
   const isTv = type === 'tv' || type === '1' || type === 'serial';
   const endpoint = isTv ? `tv/${id}` : `movie/${id}`;
   const raw = await fetchTmdb(endpoint, {
+    language: tmdbLanguageFor(prefLang),
     append_to_response: 'external_ids,images',
-    include_image_language: 'ru,en,null'
+    include_image_language: prefLang === 'tr' ? 'tr,en,null' : 'ru,en,null'
   });
   const card = normalizeCard(raw, isTv ? 'tv' : 'movie');
-  const pickedLogo = pickBestLogo(raw?.images);
-  const logoKey = `${isTv ? 'tv' : 'movie'}:${id}`;
+  const pickedLogo = pickBestLogo(raw?.images, prefLang);
+  const logoKey = `${isTv ? 'tv' : 'movie'}:${id}:${prefLang}`;
   setCached(logoCache, logoKey, pickedLogo || { url: '', lang: '' });
   if (pickedLogo && pickedLogo.url) {
     card.logo = pickedLogo.url;
@@ -704,7 +723,8 @@ function appendAccountParams(rawUrl, uid) {
 }
 
 // Step 1: Discover active Z01 balancers for a movie/series
-async function getZ01Sources(movie) {
+async function getZ01Sources(movie, lang = 'ru') {
+  const prefLang = normalizeLang(lang);
   const ext = await resolveExternalIds(movie);
   const enrichedMovie = {
     ...movie,
@@ -712,7 +732,7 @@ async function getZ01Sources(movie) {
     kinopoisk_id: movie.kinopoisk_id || ext.kinopoisk_id || ''
   };
 
-  const cacheKey = `sources_${enrichedMovie.serial || 0}_${enrichedMovie.id}_${enrichedMovie.clarification || 0}_${enrichedMovie.title}`;
+  const cacheKey = `sources_${prefLang}_${enrichedMovie.serial || 0}_${enrichedMovie.id}_${enrichedMovie.clarification || 0}_${enrichedMovie.title}`;
   const cached = getCached(z01Cache, cacheKey, 4 * 60 * 1000);
   if (cached) return cached;
 
@@ -789,32 +809,36 @@ async function getZ01Sources(movie) {
   });
 
   // Native HDRezka, KinoGo (ad-free direct HLS), and FilmCehennemi (TR/EN 1080p) inside the unified source list
-  sources.unshift(
-    {
-      key: 'hdrezka',
-      name: 'HDRezka',
-      fullName: 'HDRezka',
-      badge: 'FHD',
-      url: 'rezka://details',
-      show: true
-    },
-    {
-      key: 'kinogo',
-      name: 'KinoGo',
-      fullName: 'KinoGo (без рекламы)',
-      badge: 'AD-FREE',
-      url: 'kinogo://details',
-      show: true
-    },
-    {
-      key: 'filmcehennemi',
-      name: 'FilmCehennemi',
-      fullName: 'FilmCehennemi (TR / EN)',
-      badge: 'FHD',
-      url: 'filmcehennemi://details',
-      show: true
-    }
-  );
+  // On Turkish (/tr/) version, prioritize FilmCehennemi first!
+  const fcSource = {
+    key: 'filmcehennemi',
+    name: 'FilmCehennemi',
+    fullName: 'FilmCehennemi (TR / EN)',
+    badge: 'FHD',
+    url: 'filmcehennemi://details',
+    show: true
+  };
+  const rezkaSource = {
+    key: 'hdrezka',
+    name: 'HDRezka',
+    fullName: 'HDRezka',
+    badge: 'FHD',
+    url: 'rezka://details',
+    show: true
+  };
+  const kinogoSource = {
+    key: 'kinogo',
+    name: 'KinoGo',
+    fullName: prefLang === 'tr' ? 'KinoGo (Reklamsız)' : 'KinoGo (без рекламы)',
+    badge: 'AD-FREE',
+    url: 'kinogo://details',
+    show: true
+  };
+  if (prefLang === 'tr') {
+    sources.unshift(fcSource, rezkaSource, kinogoSource);
+  } else {
+    sources.unshift(rezkaSource, kinogoSource, fcSource);
+  }
 
   const result = {
     movie: enrichedMovie,

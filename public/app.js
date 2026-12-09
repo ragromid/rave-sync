@@ -1049,22 +1049,51 @@
   }
 
   // ================= VIEW NAVIGATION & SPA ROUTER =================
+  const OULO_LANG = /^\/tr(\/|$)/i.test(window.location.pathname || '/') ? 'tr' : 'ru';
+  const LANG_PREFIX = OULO_LANG === 'tr' ? '/tr' : '';
   const VALID_VIEWS = new Set(['explore', 'rooms', 'friends', 'saved', 'room']);
+
+  function stripLangPrefix(rawPath) {
+    const p = String(rawPath || '/');
+    if (/^\/tr(\/|$)/i.test(p)) {
+      const rest = p.slice(3);
+      return rest || '/';
+    }
+    return p;
+  }
+
+  // Bind topbar RU / TR language switcher (preserves current view / room code)
+  (function initLangSwitcher() {
+    const sw = $('langSwitcher');
+    if (!sw) return;
+    sw.querySelectorAll('.lang-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.lang === OULO_LANG);
+      btn.addEventListener('click', () => {
+        const targetLang = btn.dataset.lang === 'tr' ? 'tr' : 'ru';
+        if (targetLang === OULO_LANG) return;
+        const basePath = stripLangPrefix(window.location.pathname || '/');
+        const nextPath = targetLang === 'tr'
+          ? (basePath === '/' ? '/tr/' : `/tr${basePath}`)
+          : (basePath || '/');
+        window.location.href = nextPath + (window.location.search || '') + (window.location.hash || '');
+      });
+    });
+  })();
 
   function buildUrlForView(viewName) {
     const url = new URL(window.location.href);
     url.searchParams.delete('view');
     url.searchParams.delete('tab');
     if (viewName === 'room' && state.room?.code) {
-      url.pathname = `/room/${encodeURIComponent(state.room.code)}`;
+      url.pathname = `${LANG_PREFIX}/room/${encodeURIComponent(state.room.code)}`;
       url.searchParams.delete('room');
     } else {
       url.searchParams.delete('room');
-      if (viewName === 'explore') url.pathname = '/';
-      else if (viewName === 'rooms') url.pathname = '/rooms';
-      else if (viewName === 'friends') url.pathname = '/friends';
-      else if (viewName === 'saved') url.pathname = '/saved';
-      else url.pathname = '/';
+      if (viewName === 'explore') url.pathname = LANG_PREFIX ? `${LANG_PREFIX}/` : '/';
+      else if (viewName === 'rooms') url.pathname = `${LANG_PREFIX}/rooms`;
+      else if (viewName === 'friends') url.pathname = `${LANG_PREFIX}/friends`;
+      else if (viewName === 'saved') url.pathname = `${LANG_PREFIX}/saved`;
+      else url.pathname = LANG_PREFIX ? `${LANG_PREFIX}/` : '/';
     }
     return url.pathname + url.search + url.hash;
   }
@@ -1280,7 +1309,7 @@
   })();
 
   window.addEventListener('popstate', () => {
-    const path = window.location.pathname || '/';
+    const path = stripLangPrefix(window.location.pathname || '/');
     const roomMatch = path.match(/^\/room\/([A-Za-z0-9]+)/i);
     const params = new URLSearchParams(window.location.search);
     const qRoom = params.get('room');
@@ -2024,9 +2053,9 @@
     try {
       let data;
       if (state.searchQuery) {
-        data = await api(`/api/catalog/search?q=${encodeURIComponent(state.searchQuery)}&page=${state.page}`);
+        data = await api(`/api/catalog/search?q=${encodeURIComponent(state.searchQuery)}&page=${state.page}&lang=${OULO_LANG}`);
       } else {
-        data = await api(`/api/catalog/feed?category=${encodeURIComponent(state.category)}&page=${state.page}`);
+        data = await api(`/api/catalog/feed?category=${encodeURIComponent(state.category)}&page=${state.page}&lang=${OULO_LANG}`);
       }
       if (reqId !== catalogReqSeq) return;
 
@@ -2328,7 +2357,7 @@
     if (movieLogoCache.has(key)) return movieLogoCache.get(key);
     if (movieLogoInFlight.has(key)) return movieLogoInFlight.get(key);
 
-    const p = api(`/api/catalog/logo?id=${encodeURIComponent(movie.id)}&type=${encodeURIComponent(movie.type || 'movie')}`)
+    const p = api(`/api/catalog/logo?id=${encodeURIComponent(movie.id)}&type=${encodeURIComponent(movie.type || 'movie')}&lang=${OULO_LANG}`)
       .then((data) => {
         const entry = { logo: data?.logo || '', logo_lang: data?.logo_lang || '' };
         movieLogoCache.set(key, entry);
@@ -2391,10 +2420,10 @@
 
       const titleStr = String(movie?.title || '').trim();
       const origStr = String(movie?.original_title || '').trim();
-      const hasCyrillicTitle = /[а-яё]/i.test(titleStr);
-      const isRussianLogo = logoLang === 'ru';
+      const isNativeLogo = logoLang === OULO_LANG;
+      const titleMatchesOrig = !!(origStr && titleStr.toLowerCase() === origStr.toLowerCase());
 
-      if (isRussianLogo || !hasCyrillicTitle || (origStr && titleStr.toLowerCase() === origStr.toLowerCase())) {
+      if (isNativeLogo || titleMatchesOrig || (OULO_LANG === 'ru' && !/[а-яё]/i.test(titleStr))) {
         titleEl.classList.add('hidden');
         titleEl.classList.remove('is-logo-caption');
       } else {
@@ -2966,7 +2995,7 @@
 
       // Enrich details in background (imdb_id, kinopoisk_id, runtime, genres, high-res backdrop)
       try {
-        const det = await api(`/api/catalog/details?id=${encodeURIComponent(movie.id)}&type=${encodeURIComponent(movie.type || 'movie')}`);
+        const det = await api(`/api/catalog/details?id=${encodeURIComponent(movie.id)}&type=${encodeURIComponent(movie.type || 'movie')}&lang=${OULO_LANG}`);
         if (det.movie && state.selectedMovie && String(state.selectedMovie.id) === String(movie.id)) {
           state.selectedMovie = det.movie;
           if (det.movie.logo) {
@@ -3582,7 +3611,7 @@
         method: 'POST',
         timeoutMs: 25000,
         signal,
-        body: JSON.stringify({ movie })
+        body: JSON.stringify({ movie, lang: OULO_LANG })
       });
       if (isZ01Stale(seq)) return;
       state.z01.movie = data.movie || movie;
@@ -9355,9 +9384,9 @@
       }, 1200);
     }
 
-    // Parse SPA pathname & URL query deep-links (?dm=, ?view=, ?room=, ?tab=chat, /room/:code)
+    // Parse SPA pathname & URL query deep-links (?dm=, ?view=, ?room=, ?tab=chat, /room/:code, /tr/room/:code)
     const params = new URLSearchParams(window.location.search);
-    const path = window.location.pathname || '/';
+    const path = stripLangPrefix(window.location.pathname || '/');
     const pathRoomMatch = path.match(/^\/room\/([A-Za-z0-9]+)/i);
     const dmFriendId = params.get('dm');
     const targetView = params.get('view') || (path === '/rooms' ? 'rooms' : path === '/friends' ? 'friends' : path === '/saved' ? 'saved' : '');

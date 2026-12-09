@@ -1233,8 +1233,8 @@ app.delete('/api/admin/rooms', adminMiddleware, (req, res) => {
 
 app.get('/api/catalog/feed', async (req, res) => {
   try {
-    const { category = 'trending', page = 1 } = req.query;
-    const data = await z01.getCatalogFeed(category, page);
+    const { category = 'trending', page = 1, lang = 'ru' } = req.query;
+    const data = await z01.getCatalogFeed(category, page, lang);
     res.json(data);
   } catch (e) {
     res.status(500).json({ error: e.message || 'Ошибка загрузки каталога' });
@@ -1243,8 +1243,8 @@ app.get('/api/catalog/feed', async (req, res) => {
 
 app.get('/api/catalog/search', async (req, res) => {
   try {
-    const { q = '', page = 1 } = req.query;
-    const data = await z01.searchCatalog(q, page);
+    const { q = '', page = 1, lang = 'ru' } = req.query;
+    const data = await z01.searchCatalog(q, page, lang);
     res.json(data);
   } catch (e) {
     res.status(500).json({ error: e.message || 'Ошибка поиска' });
@@ -1253,9 +1253,9 @@ app.get('/api/catalog/search', async (req, res) => {
 
 app.get('/api/catalog/details', async (req, res) => {
   try {
-    const { id, type = 'movie' } = req.query;
+    const { id, type = 'movie', lang = 'ru' } = req.query;
     if (!id) return res.status(400).json({ error: 'Missing id' });
-    const card = await z01.getCatalogDetails(id, type);
+    const card = await z01.getCatalogDetails(id, type, lang);
     res.json({ movie: card });
   } catch (e) {
     res.status(500).json({ error: e.message || 'Ошибка получения деталей' });
@@ -1264,9 +1264,9 @@ app.get('/api/catalog/details', async (req, res) => {
 
 app.get('/api/catalog/logo', async (req, res) => {
   try {
-    const { id, type = 'movie' } = req.query;
+    const { id, type = 'movie', lang = 'ru' } = req.query;
     if (!id) return res.status(400).json({ error: 'Missing id' });
-    const info = await z01.getMovieLogo(id, type);
+    const info = await z01.getMovieLogo(id, type, lang);
     res.json({ logo: info?.url || '', logo_lang: info?.lang || '' });
   } catch {
     res.json({ logo: '', logo_lang: '' });
@@ -1275,9 +1275,9 @@ app.get('/api/catalog/logo', async (req, res) => {
 
 app.post('/api/z01/sources', async (req, res) => {
   try {
-    const { movie } = req.body || {};
+    const { movie, lang = 'ru' } = req.body || {};
     if (!movie) return res.status(400).json({ error: 'Missing movie object' });
-    const data = await z01.getZ01Sources(movie);
+    const data = await z01.getZ01Sources(movie, lang);
     res.json(data);
   } catch (e) {
     res.status(500).json({ error: e.message || 'Не удалось получить источники Z01' });
@@ -2912,8 +2912,30 @@ app.all('/api/*', (req, res) => {
   res.status(404).json({ error: 'API маршрут не найден' });
 });
 
+// Turkish localized SPA route (/tr and /tr/*)
+app.get('/tr', (req, res) => {
+  const qs = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+  return res.redirect(302, `/tr/${qs}`);
+});
+
+function renderLocalizedIndexHtml(isTr) {
+  const tpl = getIndexHtmlTemplate();
+  if (!tpl || !isTr) return tpl;
+  return tpl
+    .replace('<html lang="ru">', '<html lang="tr">')
+    .replace('<title>oulo — совместный просмотр</title>', '<title>oulo — birlikte izle</title>');
+}
+
 // SPA fallback
 app.get('*', (req, res) => {
+  if (/^\/tr(\/|$)/i.test(req.path)) {
+    const html = renderLocalizedIndexHtml(true);
+    if (html) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      return res.status(200).send(html);
+    }
+  }
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 

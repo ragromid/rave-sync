@@ -7711,6 +7711,58 @@ body.in-room-view.dynamic-accent-on .oulo-cursor[data-mode="text"] .oulo-cursor-
   }
 }
 
+/* ================= LANGUAGE SWITCHER (RU / TR) ================= */
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  flex-shrink: 0;
+  transition: opacity 0.24s ease, background-color 0.24s ease, border-color 0.24s ease;
+}
+.lang-btn {
+  height: 26px;
+  min-width: 30px;
+  padding: 0 8px;
+  border-radius: 99px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.52);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+.lang-btn:hover {
+  color: rgba(255, 255, 255, 0.9);
+}
+.lang-btn.active {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+body.in-room-view .lang-switch {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.055);
+  opacity: 0.56;
+}
+body.in-room-view .lang-switch:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+@media (max-width: 480px) {
+  .lang-btn {
+    height: 24px;
+    min-width: 26px;
+    padding: 0 6px;
+    font-size: 0.68rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
