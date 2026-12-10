@@ -8232,6 +8232,9 @@ video::cue {
 .cw-card {
   position: relative;
   flex: 0 0 218px;
+  width: 218px;
+  min-width: 218px;
+  max-width: 218px;
   background: #101319;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 14px;
@@ -8514,6 +8517,10 @@ video::cue {
 }
 .modal-sim-card {
   flex: 0 0 108px;
+  width: 108px;
+  min-width: 108px;
+  max-width: 108px;
+  overflow: hidden;
   background: transparent;
   border: none;
   padding: 0;
@@ -8532,6 +8539,8 @@ video::cue {
 }
 .modal-sim-card span {
   display: block;
+  width: 100%;
+  max-width: 108px;
   margin-top: 5px;
   font-size: 0.74rem;
   font-weight: 600;
