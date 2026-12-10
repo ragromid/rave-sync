@@ -3,6 +3,7 @@ const http = require('http');
 const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const { spawn } = require('child_process');
 const { Readable, pipeline } = require('stream');
 const { Server } = require('socket.io');
 
@@ -2069,6 +2070,251 @@ app.post('/api/m3u/parse', async (req, res) => {
     });
   } catch (e) {
     res.status(400).json({ error: e.message || 'Не удалось разобрать M3U' });
+  }
+});
+
+// ================= 4D CINEMA FX WEBVTT ANALYZER & METADATA TRACK API =================
+const FX_CACHE_DIR = path.join(__dirname, 'data', 'fx-cache');
+try { fs.mkdirSync(FX_CACHE_DIR, { recursive: true }); } catch {}
+
+const fxJobs = new Map(); // hash -> { status: 'analyzing'|'ready'|'error', startedAt, cueCount, duration, error }
+const MAX_CONCURRENT_FX_JOBS = 2;
+const fxAnalyzeLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 10 });
+
+function fxKeyToHash(rawKey) {
+  const clean = String(rawKey || '').trim().slice(0, 512);
+  if (!clean) return '';
+  return crypto.createHash('sha256').update(clean).digest('hex').slice(0, 24);
+}
+
+function getFxCachePath(hash) {
+  return path.join(FX_CACHE_DIR, `${hash}.vtt`);
+}
+
+function countVttCues(vttText) {
+  const matches = String(vttText || '').match(/\d{2}:\d{2}:\d{2}\.\d{3}\s+-->\s+\d{2}:\d{2}:\d{2}\.\d{3}/g);
+  return matches ? matches.length : 0;
+}
+
+function formatVttTimestamp(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  const msTotal = Math.round(s * 1000);
+  const hrs = Math.floor(msTotal / 3600000);
+  const rem1 = msTotal % 3600000;
+  const mins = Math.floor(rem1 / 60000);
+  const rem2 = rem1 % 60000;
+  const secs = Math.floor(rem2 / 1000);
+  const ms = rem2 % 1000;
+  const pad2 = (n) => (n < 10 ? '0' + n : String(n));
+  const pad3 = (n) => (n < 10 ? '00' + n : (n < 100 ? '0' + n : String(n)));
+  return `${pad2(hrs)}:${pad2(mins)}:${pad2(secs)}.${pad3(ms)}`;
+}
+
+function convertJsonToWebVtt(items) {
+  const list = Array.isArray(items) ? items : [];
+  const lines = ['WEBVTT', `NOTE oulo-fx custom cues=${list.length}`, ''];
+  for (const item of list.slice(0, 2000)) {
+    if (!item || typeof item !== 'object') continue;
+    const start = Number(item.start ?? item.time ?? item.t ?? 0);
+    if (!Number.isFinite(start) || start < 0) continue;
+    const end = Number.isFinite(Number(item.end)) ? Math.max(start + 0.18, Number(item.end)) : start + 0.5;
+    const type = String(item.type || item.event || 'bass').slice(0, 24);
+    const intensity = Math.max(0.1, Math.min(1, Number(item.intensity ?? 0.8) || 0.8));
+    const rgb = Array.isArray(item.rgb) && item.rgb.length === 3
+      ? item.rgb.map(v => Math.max(0, Math.min(255, Math.round(Number(v) || 0))))
+      : [255, 128, 40];
+    const payload = { type, intensity: Math.round(intensity * 100) / 100, rgb };
+    if (item.haptic) payload.haptic = String(item.haptic).slice(0, 24);
+    lines.push(`${formatVttTimestamp(start)} --> ${formatVttTimestamp(end)}`);
+    lines.push(JSON.stringify(payload));
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+function unwrapStreamUrlForAnalyzer(rawUrl, fallbackRef = '') {
+  let targetUrl = String(rawUrl || '').trim();
+  let referer = String(fallbackRef || '').trim();
+  if (!targetUrl) return { url: '', referer };
+  if (targetUrl.startsWith('/api/stream-proxy')) {
+    try {
+      const parsed = new URL(targetUrl, 'http://localhost');
+      const inner = parsed.searchParams.get('url');
+      const ref = parsed.searchParams.get('ref');
+      if (inner) targetUrl = inner;
+      if (ref && !referer) referer = ref;
+    } catch {}
+  } else if (/^https?:\/\/[^/]+\/api\/stream-proxy/i.test(targetUrl)) {
+    try {
+      const parsed = new URL(targetUrl);
+      const inner = parsed.searchParams.get('url');
+      const ref = parsed.searchParams.get('ref');
+      if (inner) targetUrl = inner;
+      if (ref && !referer) referer = ref;
+    } catch {}
+  }
+  return { url: targetUrl, referer };
+}
+
+app.get('/api/fx/track/:hash.vtt', (req, res) => {
+  const hash = String(req.params.hash || '').replace(/[^a-f0-9]/gi, '').slice(0, 24);
+  if (!hash) return res.status(400).send('Invalid track key');
+  const filePath = getFxCachePath(hash);
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).send('FX track not found');
+  }
+  res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  fs.createReadStream(filePath).pipe(res);
+});
+
+app.get('/api/fx/status', (req, res) => {
+  const hash = fxKeyToHash(req.query.key || '');
+  if (!hash) return res.status(400).json({ error: 'key required' });
+  const filePath = getFxCachePath(hash);
+  if (fs.existsSync(filePath)) {
+    let cueCount = fxJobs.get(hash)?.cueCount;
+    if (typeof cueCount !== 'number') {
+      try { cueCount = countVttCues(fs.readFileSync(filePath, 'utf8')); } catch { cueCount = 0; }
+    }
+    return res.json({
+      status: 'ready',
+      hash,
+      vttUrl: `/api/fx/track/${hash}.vtt`,
+      cueCount
+    });
+  }
+  const job = fxJobs.get(hash);
+  if (job && job.status === 'analyzing') {
+    return res.json({ status: 'analyzing', hash, startedAt: job.startedAt });
+  }
+  if (job && job.status === 'error') {
+    return res.json({ status: 'error', hash, error: job.error || 'Analysis failed' });
+  }
+  return res.json({ status: 'none', hash });
+});
+
+app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
+  try {
+    const rawKey = String(req.body?.key || '').trim();
+    const rawStream = String(req.body?.streamUrl || '').trim();
+    const rawReferer = String(req.body?.referer || '').trim();
+    const skipVideo = !!req.body?.skipVideo;
+    const hash = fxKeyToHash(rawKey || rawStream);
+    if (!hash || !rawStream) {
+      return res.status(400).json({ error: 'Укажите key и streamUrl' });
+    }
+
+    const filePath = getFxCachePath(hash);
+    if (fs.existsSync(filePath)) {
+      let cueCount = fxJobs.get(hash)?.cueCount;
+      if (typeof cueCount !== 'number') {
+        try { cueCount = countVttCues(fs.readFileSync(filePath, 'utf8')); } catch { cueCount = 0; }
+      }
+      return res.json({ status: 'ready', hash, vttUrl: `/api/fx/track/${hash}.vtt`, cueCount });
+    }
+
+    const existing = fxJobs.get(hash);
+    if (existing && existing.status === 'analyzing') {
+      return res.json({ status: 'analyzing', hash, startedAt: existing.startedAt });
+    }
+
+    let runningCount = 0;
+    for (const j of fxJobs.values()) {
+      if (j.status === 'analyzing') runningCount++;
+    }
+    if (runningCount >= MAX_CONCURRENT_FX_JOBS) {
+      return res.status(429).json({ error: 'Анализатор занят другим фильмом, попробуйте через минуту' });
+    }
+
+    const { url: targetUrl, referer } = unwrapStreamUrlForAnalyzer(rawStream, rawReferer);
+    await assertSafePublicUrl(targetUrl, { allowHttp: true });
+
+    const scriptPath = path.join(__dirname, 'scripts', 'analyze_fx.py');
+    if (!fs.existsSync(scriptPath)) {
+      return res.status(500).json({ error: 'Скрипт анализатора не найден' });
+    }
+
+    fxJobs.set(hash, { status: 'analyzing', startedAt: Date.now(), cueCount: 0 });
+    const pyArgs = [scriptPath, '--url', targetUrl, '--out', filePath];
+    if (referer) pyArgs.push('--referer', referer);
+    if (skipVideo) pyArgs.push('--skip-video');
+
+    const pyCmd = process.platform === 'win32' ? 'python' : 'python3';
+    const child = spawn(pyCmd, pyArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
+    child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+
+    const hardKill = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch {}
+    }, 125000);
+
+    child.on('error', (err) => {
+      clearTimeout(hardKill);
+      fxJobs.set(hash, { status: 'error', error: err.message || 'spawn_error' });
+    });
+
+    child.on('close', (code) => {
+      clearTimeout(hardKill);
+      if (code === 0 && fs.existsSync(filePath)) {
+        let cueCount = 0;
+        let duration = 0;
+        try {
+          const parsed = JSON.parse(stdout.trim().split('\n').pop() || '{}');
+          cueCount = Number(parsed.cueCount) || 0;
+          duration = Number(parsed.duration) || 0;
+        } catch {
+          try { cueCount = countVttCues(fs.readFileSync(filePath, 'utf8')); } catch {}
+        }
+        fxJobs.set(hash, { status: 'ready', cueCount, duration, finishedAt: Date.now() });
+      } else {
+        const errText = (stdout || stderr || `exit_${code}`).trim().slice(0, 220);
+        fxJobs.set(hash, { status: 'error', error: errText });
+      }
+    });
+
+    return res.json({ status: 'analyzing', hash });
+  } catch (e) {
+    res.status(400).json({ error: e.message || 'Не удалось запустить анализ FX' });
+  }
+});
+
+app.post('/api/fx/upload', (req, res) => {
+  try {
+    const rawKey = String(req.body?.key || '').trim();
+    const hash = fxKeyToHash(rawKey);
+    if (!hash) return res.status(400).json({ error: 'key required' });
+
+    let vttText = '';
+    if (typeof req.body?.vtt === 'string' && req.body.vtt.trim()) {
+      vttText = req.body.vtt.trim();
+      if (!/^WEBVTT\b/i.test(vttText)) {
+        vttText = 'WEBVTT\n\n' + vttText;
+      }
+    } else if (Array.isArray(req.body?.json)) {
+      vttText = convertJsonToWebVtt(req.body.json);
+    } else {
+      return res.status(400).json({ error: 'Передайте WebVTT (.vtt) или JSON таймингов' });
+    }
+
+    if (vttText.length > 2 * 1024 * 1024) {
+      return res.status(413).json({ error: 'Файл FX слишком большой (макс. 2 МБ)' });
+    }
+
+    const cueCount = countVttCues(vttText);
+    if (cueCount === 0) {
+      return res.status(400).json({ error: 'В файле не найдено валидных WebVTT-таймингов' });
+    }
+
+    const filePath = getFxCachePath(hash);
+    fs.writeFileSync(filePath, vttText, 'utf8');
+    fxJobs.set(hash, { status: 'ready', cueCount, finishedAt: Date.now() });
+    return res.json({ ok: true, hash, vttUrl: `/api/fx/track/${hash}.vtt`, cueCount });
+  } catch (e) {
+    res.status(400).json({ error: e.message || 'Не удалось сохранить FX-трек' });
   }
 });
 

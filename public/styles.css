@@ -7634,6 +7634,122 @@ body.in-room-view[data-pic-preset="oled"] .yt-cinematics-canvas-full.active {
 .cinema-preset-pills.cols-3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.cinema-preset-pills.disabled-row {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+/* 4D FX Engine: Timeline Cue Markers + Room Settings Controls */
+.tv-fx-markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.tv-fx-dot {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-1px);
+  border-radius: 2px;
+  opacity: 0.72;
+}
+.tv-fx-dot.fx-explosion {
+  background: #ff7a2f;
+  width: 3px;
+  opacity: 0.9;
+}
+.tv-fx-dot.fx-flash {
+  background: #d8ecff;
+  opacity: 0.85;
+}
+.tv-fx-dot.fx-gunshot {
+  background: #ffd166;
+  opacity: 0.75;
+}
+
+.fx-action-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  margin-top: 8px;
+}
+.fx-action-row .pill-btn {
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  padding: 0 8px;
+  height: 32px;
+  font-size: 0.74rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.smarthome-config-box {
+  width: 100%;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.smarthome-config-box.hidden {
+  display: none;
+}
+.fx-field-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.68);
+  margin-top: 2px;
+}
+.fx-text-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(6, 8, 12, 0.72);
+  color: #f3f5f8;
+  font-size: 0.8rem;
+  outline: none;
+  transition: border-color 0.2s ease;
+}
+.fx-text-input:focus {
+  border-color: rgba(var(--scene-accent-rgb), 0.55);
+}
+.fx-inline-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.76rem;
+  color: rgba(255, 255, 255, 0.78);
+  cursor: pointer;
+  margin: 2px 0;
+}
+.fx-inline-check input[type="checkbox"] {
+  accent-color: var(--scene-accent, var(--accent));
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+.fx-smarthome-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+.fx-hint-text {
+  font-size: 0.7rem;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.52);
+  flex: 1;
+}
 .cinema-preset-pill {
   height: 32px;
   padding: 0 8px;

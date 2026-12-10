@@ -6,4 +6,5 @@ data/database.json
 data/*.bak
 data/.app_secret
 data/.admin_key
+data/fx-cache/
 scratch/

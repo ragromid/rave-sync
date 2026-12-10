@@ -5215,6 +5215,7 @@
 
   function destroyPlayers() {
     clearPlayerSubtitles();
+    if (window.__ouloFxEngine) window.__ouloFxEngine.clearTrack();
     state.loadedStreamKey = '';
     if (state.hls) {
       try { state.hls.destroy(); } catch {}
@@ -5246,6 +5247,7 @@
 
     setPlayerOverlay(false, false, '');
     const video = $('mainVideo');
+    if (window.__ouloFxEngine) window.__ouloFxEngine.onMediaChanged(media);
     video.controls = window.innerWidth <= 900 && !state.tvMode;
     video.volume = audioBoostGain ? 1.0 : Math.min(1, currentVolumeMultiplier);
     video.muted = currentVolumeMultiplier === 0;
@@ -10165,15 +10167,43 @@
         canvas.style.transform = `scale(${scale.toFixed(4)})`;
         canvas.style.opacity = op.toFixed(3);
 
-        // Optional subtle tactile vibration on mobile peak bass hits (rate-limited)
-        if (targetPunch > 0.72 && now - lastHapticAt > 680 && window.innerWidth <= 900 && typeof navigator.vibrate === 'function') {
+        // Feed live bass hits into unified 4D FX router (Smartphone Vibration + WLED + HA) when no WebVTT track is active
+        if (targetPunch > 0.58 && now - lastHapticAt > 480) {
           lastHapticAt = now;
-          try { navigator.vibrate(18); } catch {}
+          if (window.__ouloFxEngine && !window.__ouloFxEngine.hasActiveVttTrack()) {
+            const isExplosion = targetPunch > 0.80;
+            window.__ouloFxEngine.dispatchLiveCue({
+              type: isExplosion ? 'explosion' : 'bass',
+              intensity: Math.round(targetPunch * 100) / 100,
+              haptic: isExplosion ? 'explosion' : 'bass'
+            });
+          }
         }
       } else {
         resetBassPulseVisual();
       }
     }
+
+    // Allow WebVTT <track kind="metadata"> cues to emit an instant Ambilight shockwave
+    let fxPulseTimer = null;
+    window.__ouloTriggerAmbientFxPulse = (intensity = 0.8) => {
+      if (!isAmbientAllowed() || !hasPaintedFrame) return;
+      const p = Math.max(0.2, Math.min(1, Number(intensity) || 0.75));
+      visualPunch = Math.max(visualPunch, p);
+      if (!wasBassPulsing) {
+        wasBassPulsing = true;
+        canvas.classList.add('bass-pulsing');
+      }
+      const scale = 1 + p * 0.062;
+      const baseOp = document.body.dataset.picPreset === 'oled' ? 0.44 : 0.78;
+      const op = Math.min(1, baseOp + p * 0.24);
+      canvas.style.transform = `scale(${scale.toFixed(4)})`;
+      canvas.style.opacity = op.toFixed(3);
+      clearTimeout(fxPulseTimer);
+      fxPulseTimer = setTimeout(() => {
+        if (!bassRaf) resetBassPulseVisual();
+      }, 280);
+    };
 
     function startBassReactiveLoop() {
       if (!isAmbientAllowed() || !bassAmbientEnabled || mainVideo.paused || mainVideo.ended) {
@@ -10488,6 +10518,7 @@
       const onColor = relLum > 0.46 ? '#0A0D12' : '#F4F6FA';
       rootStyle.setProperty('--scene-accent', `rgb(${r}, ${g}, ${b})`);
       rootStyle.setProperty('--scene-accent-hover', `rgb(${hr}, ${hg}, ${hb})`);
+      if (window.__ouloFxEngine) window.__ouloFxEngine.syncSceneColor([r, g, b]);
       rootStyle.setProperty('--scene-accent-rgb', `${r}, ${g}, ${b}`);
       rootStyle.setProperty('--scene-accent-on', onColor);
     }
@@ -10861,6 +10892,626 @@
     applyPicturePreset(activePicPreset, false);
     syncDynamicAccentUi();
     syncCinemaTheaterUi();
+  })();
+
+  // ================= 4D CINEMA FX ENGINE (HTML5 <track kind="metadata"> WebVTT + WLED + HOME ASSISTANT + WEB VIBRATION) =================
+  (function initCinema4dFxEngine() {
+    const statusSub = $('fxTrackStatusSub');
+    const analyzeBtn = $('fxAnalyzeBtn');
+    const uploadBtn = $('fxUploadBtn');
+    const fileInput = $('fxFileInput');
+    const testBtn = $('fxTestBtn');
+    const markersBox = $('tvFxMarkers');
+
+    const hapticToggle = $('roomHapticToggle');
+    const hapticStrengthGroup = $('roomHapticStrengthGroup');
+
+    const smartHomeToggle = $('roomSmartHomeToggle');
+    const smartHomeBox = $('smartHomeConfigBox');
+    const wledInput = $('wledEndpointInput');
+    const wledAmbientCheck = $('wledAmbientSyncToggle');
+    const haWebhookInput = $('haWebhookInput');
+    const haTokenInput = $('haTokenInput');
+    const smartHomeHint = $('smartHomeHintText');
+    const smartHomeTestBtn = $('smartHomeTestBtn');
+
+    let hapticEnabled = localStorage.getItem('oulo_fx_haptic') !== '0';
+    let hapticLevel = localStorage.getItem('oulo_fx_haptic_level') || 'medium';
+    if (!['light', 'medium', 'strong'].includes(hapticLevel)) hapticLevel = 'medium';
+
+    let smartHomeEnabled = localStorage.getItem('oulo_smarthome_enabled') === '1';
+    let wledEndpoint = localStorage.getItem('oulo_wled_url') || '';
+    let wledAmbientSync = localStorage.getItem('oulo_wled_ambient') !== '0';
+    let haWebhookUrl = localStorage.getItem('oulo_ha_webhook') || '';
+    let haBearerToken = localStorage.getItem('oulo_ha_token') || '';
+
+    let activeTrackEl = null;
+    let activeBlobUrl = '';
+    let activeFxKey = '';
+    let activeMediaRef = null;
+    let activeCueCount = 0;
+    let pollTimer = null;
+    let firedCueKeys = new Set();
+    let lastSceneRgb = [142, 154, 170];
+    let lastWledSentRgb = [-999, -999, -999];
+    let lastWledSceneAt = 0;
+    let lastWledFxReturnTimer = null;
+    let lastHaFxAt = 0;
+    let lastHapticFxAt = 0;
+
+    function tr(s) {
+      return typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s;
+    }
+
+    function setStatusText(text) {
+      if (statusSub) statusSub.textContent = tr(text);
+    }
+
+    function computeFxKey(media) {
+      if (!media) return '';
+      if (media.youtubeId || media.streamType === 'youtube') return '';
+      const tmdbId = media.tmdbId || media.kpId || '';
+      if (tmdbId) {
+        const s = media.season ? `:s${media.season}` : '';
+        const e = media.episode ? `:e${media.episode}` : '';
+        return `media:${tmdbId}${s}${e}`;
+      }
+      const url = String(media.rawUrl || media.streamUrl || media.recommendedUrl || '').split('?')[0].trim();
+      return url ? `url:${url.slice(0, 260)}` : '';
+    }
+
+    function clearTrack() {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+      firedCueKeys.clear();
+      activeCueCount = 0;
+      if (activeTrackEl) {
+        try { activeTrackEl.remove(); } catch {}
+        activeTrackEl = null;
+      }
+      if (activeBlobUrl) {
+        try { URL.revokeObjectURL(activeBlobUrl); } catch {}
+        activeBlobUrl = '';
+      }
+      if (markersBox) markersBox.innerHTML = '';
+    }
+
+    // --- 1. SMARTPHONE WEB VIBRATION API (NO GAMEPAD) ---
+    function triggerSmartphoneHaptic(cue) {
+      if (!hapticEnabled) return;
+      if (typeof navigator.vibrate !== 'function') return;
+      const now = Date.now();
+      if (now - lastHapticFxAt < 280) return;
+
+      const mult = hapticLevel === 'strong' ? 1.45 : (hapticLevel === 'light' ? 0.65 : 1.0);
+      const intensity = Math.max(0.35, Math.min(1, Number(cue?.intensity) || 0.75));
+      const kind = String(cue?.haptic || cue?.type || 'bass').toLowerCase();
+
+      let basePattern = null;
+      if (kind === 'explosion') basePattern = [45, 24, 92, 28, 52];
+      else if (kind === 'gunshot') basePattern = [24, 18, 18];
+      else if (kind === 'thunder') basePattern = [36, 28, 74, 36, 40];
+      else if (kind === 'flash') basePattern = [18];
+      else if (kind === 'bass') basePattern = [32];
+      if (!basePattern) return;
+
+      const scaled = basePattern.map((ms, idx) => {
+        if (idx % 2 === 1) return ms; // keep pauses crisp
+        return Math.max(10, Math.min(220, Math.round(ms * mult * (0.65 + intensity * 0.45))));
+      });
+      lastHapticFxAt = now;
+      try { navigator.vibrate(scaled); } catch {}
+    }
+
+    // --- 2. SMART HOME LIGHTING: WLED JSON API + HOME ASSISTANT WEBHOOK (NO PHILIPS HUE) ---
+    function normalizeWledStateUrl(raw) {
+      let s = String(raw || '').trim();
+      if (!s) return '';
+      if (!/^https?:\/\//i.test(s)) s = 'http://' + s;
+      s = s.replace(/\/+$/, '');
+      if (!/\/json\/state$/i.test(s)) s += '/json/state';
+      return s;
+    }
+
+    function updateSmartHomeHint() {
+      if (!smartHomeHint) return;
+      const wledUrl = normalizeWledStateUrl(wledEndpoint);
+      if (window.location.protocol === 'https:' && wledUrl.startsWith('http://')) {
+        smartHomeHint.textContent = tr('Совет: для локального http:// WLED разрешите «Небезопасный контент» в настройках сайта Chrome или используйте HTTPS / Home Assistant');
+      } else {
+        smartHomeHint.textContent = tr('Настройки сохраняются локально в браузере');
+      }
+    }
+
+    function sendToWled(payload) {
+      const url = normalizeWledStateUrl(wledEndpoint);
+      if (!url) return false;
+      try {
+        // text/plain + no-cors avoids CORS preflight failures on local LAN WLED ESP8266/ESP32 controllers
+        fetch(url, {
+          method: 'POST',
+          mode: 'no-cors',
+          keepalive: true,
+          headers: { 'Content-Type': 'text/plain' },
+          body: JSON.stringify(payload)
+        }).catch(() => {});
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function sendToHomeAssistant(eventPayload) {
+      const url = String(haWebhookUrl || '').trim();
+      if (!url || !/^https?:\/\//i.test(url)) return false;
+      const bodyStr = JSON.stringify(eventPayload);
+      const token = String(haBearerToken || '').trim();
+      try {
+        if (token) {
+          fetch(url, {
+            method: 'POST',
+            mode: 'cors',
+            keepalive: true,
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: bodyStr
+          }).catch(() => {});
+        } else {
+          fetch(url, {
+            method: 'POST',
+            mode: 'cors',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json' },
+            body: bodyStr
+          }).catch(() => {
+            // Fallback to no-cors simple request if HA webhook lacks CORS headers
+            fetch(url, {
+              method: 'POST',
+              mode: 'no-cors',
+              keepalive: true,
+              headers: { 'Content-Type': 'text/plain' },
+              body: bodyStr
+            }).catch(() => {});
+          });
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function dispatchSmartHomeCue(cue) {
+      if (!smartHomeEnabled) return;
+      const type = String(cue?.type || 'bass').toLowerCase();
+      const intensity = Math.max(0.15, Math.min(1, Number(cue?.intensity) || 0.75));
+      const rgb = Array.isArray(cue?.rgb) && cue.rgb.length === 3
+        ? cue.rgb.map(v => Math.max(0, Math.min(255, Math.round(Number(v) || 0))))
+        : lastSceneRgb;
+      const bri = Math.max(35, Math.min(255, Math.round(115 + intensity * 140)));
+
+      if (wledEndpoint) {
+        if (type === 'explosion' || type === 'flash' || type === 'gunshot' || type === 'bass') {
+          sendToWled({
+            on: true,
+            bri,
+            transition: type === 'flash' || type === 'gunshot' ? 0 : 1,
+            seg: [{ col: [rgb] }]
+          });
+          clearTimeout(lastWledFxReturnTimer);
+          lastWledFxReturnTimer = setTimeout(() => {
+            if (!smartHomeEnabled || !wledEndpoint) return;
+            sendToWled({
+              on: true,
+              bri: 135,
+              transition: 6,
+              seg: [{ col: [lastSceneRgb] }]
+            });
+          }, type === 'explosion' ? 420 : 260);
+        } else if (type === 'scene') {
+          sendToWled({
+            on: true,
+            bri: 140,
+            transition: 5,
+            seg: [{ col: [rgb] }]
+          });
+        }
+      }
+
+      if (haWebhookUrl) {
+        const now = Date.now();
+        const minGap = type === 'scene' ? 1200 : 280;
+        if (now - lastHaFxAt >= minGap) {
+          lastHaFxAt = now;
+          sendToHomeAssistant({
+            source: 'oulo',
+            event: type,
+            intensity: Math.round(intensity * 100) / 100,
+            rgb,
+            brightness: bri,
+            transition: type === 'scene' ? 0.6 : 0.12,
+            title: state.room?.media?.title || state.room?.name || '',
+            timecode: Number.isFinite(mainVideo.currentTime) ? Math.round(mainVideo.currentTime * 100) / 100 : 0
+          });
+        }
+      }
+    }
+
+    function syncSceneColor(rgb) {
+      if (!Array.isArray(rgb) || rgb.length !== 3) return;
+      lastSceneRgb = [rgb[0], rgb[1], rgb[2]];
+      if (!smartHomeEnabled || !wledAmbientSync || !wledEndpoint) return;
+      if (state.currentView !== 'room' || mainVideo.paused || mainVideo.ended) return;
+      const now = Date.now();
+      if (now - lastWledSceneAt < 480) return;
+      const diff = Math.abs(rgb[0] - lastWledSentRgb[0]) + Math.abs(rgb[1] - lastWledSentRgb[1]) + Math.abs(rgb[2] - lastWledSentRgb[2]);
+      if (diff < 18) return;
+      lastWledSceneAt = now;
+      lastWledSentRgb = [rgb[0], rgb[1], rgb[2]];
+      sendToWled({
+        on: true,
+        bri: 145,
+        transition: 5,
+        seg: [{ col: [lastSceneRgb] }]
+      });
+    }
+
+    // --- 3. UNIFIED FX ROUTER ---
+    function dispatchCinemaFxCue(cue, fromVtt = true) {
+      if (!cue || typeof cue !== 'object') return;
+      const type = String(cue.type || 'bass').toLowerCase();
+      const intensity = Math.max(0.15, Math.min(1, Number(cue.intensity) || 0.75));
+      if (!Array.isArray(cue.rgb) || cue.rgb.length !== 3) {
+        cue = { ...cue, rgb: lastSceneRgb };
+      }
+
+      // 1) Ambilight visual shockwave for WebVTT cues (live bass already pulses canvas directly)
+      if (fromVtt && (type === 'explosion' || type === 'flash' || type === 'gunshot' || type === 'bass')) {
+        if (typeof window.__ouloTriggerAmbientFxPulse === 'function') {
+          window.__ouloTriggerAmbientFxPulse(intensity);
+        }
+      }
+      // 2) Smartphone Web Vibration API
+      triggerSmartphoneHaptic(cue);
+      // 3) Smart Home (WLED / Home Assistant)
+      dispatchSmartHomeCue(cue);
+    }
+
+    // --- 4. HTML5 <track kind="metadata"> + WebVTT cuechange SYNC ---
+    function renderFxTimelineMarkers(textTrack) {
+      if (!markersBox || !textTrack || !textTrack.cues) return;
+      const dur = Number(mainVideo.duration) || 0;
+      if (!Number.isFinite(dur) || dur <= 1) return;
+      markersBox.innerHTML = '';
+      const cues = textTrack.cues;
+      const frag = document.createDocumentFragment();
+      let rendered = 0;
+      for (let i = 0; i < cues.length && rendered < 160; i++) {
+        let data = null;
+        try { data = JSON.parse(cues[i].text); } catch { continue; }
+        const t = String(data?.type || '');
+        if (t !== 'explosion' && t !== 'flash' && t !== 'gunshot') continue;
+        const pct = Math.max(0, Math.min(100, (cues[i].startTime / dur) * 100));
+        const dot = document.createElement('span');
+        dot.className = `tv-fx-dot fx-${t}`;
+        dot.style.left = `${pct.toFixed(2)}%`;
+        frag.appendChild(dot);
+        rendered++;
+      }
+      markersBox.appendChild(frag);
+    }
+
+    function mountFxMetadataTrack(vttSrc, cueCountHint = 0) {
+      if (!mainVideo || !vttSrc) return;
+      if (activeTrackEl) {
+        try { activeTrackEl.remove(); } catch {}
+        activeTrackEl = null;
+      }
+      firedCueKeys.clear();
+
+      const trackEl = document.createElement('track');
+      trackEl.id = 'ouloFxTrack';
+      trackEl.kind = 'metadata';
+      trackEl.label = 'oulo 4D FX';
+      trackEl.srclang = 'en';
+      trackEl.src = vttSrc;
+      trackEl.default = false;
+      mainVideo.appendChild(trackEl);
+      activeTrackEl = trackEl;
+
+      const bindTrack = () => {
+        const tt = trackEl.track;
+        if (!tt) return;
+        // 'hidden' is required by HTML5 spec so metadata tracks fire cuechange without rendering text on video
+        tt.mode = 'hidden';
+        const total = tt.cues ? tt.cues.length : cueCountHint;
+        activeCueCount = total || cueCountHint;
+        if (activeCueCount > 0) {
+          setStatusText(`WebVTT активен: ${activeCueCount} эффектов`);
+          renderFxTimelineMarkers(tt);
+        }
+        tt.oncuechange = () => {
+          if (mainVideo.paused || mainVideo.ended) return;
+          const active = tt.activeCues;
+          if (!active || !active.length) return;
+          for (let i = 0; i < active.length; i++) {
+            const c = active[i];
+            const key = `${c.startTime.toFixed(2)}:${c.text}`;
+            if (firedCueKeys.has(key)) continue;
+            firedCueKeys.add(key);
+            if (firedCueKeys.size > 250) firedCueKeys.clear();
+            try {
+              const payload = JSON.parse(c.text);
+              dispatchCinemaFxCue(payload, true);
+            } catch {}
+          }
+        };
+      };
+
+      trackEl.addEventListener('load', bindTrack, { once: true });
+      bindTrack();
+    }
+
+    mainVideo.addEventListener('seeked', () => {
+      firedCueKeys.clear();
+    });
+    mainVideo.addEventListener('loadedmetadata', () => {
+      if (activeTrackEl && activeTrackEl.track) {
+        renderFxTimelineMarkers(activeTrackEl.track);
+      }
+    });
+
+    // --- 5. SERVER AUTO-ANALYZER & POLLING ---
+    async function checkServerFxStatus(key, autoPoll = false) {
+      if (!key) return;
+      try {
+        const res = await fetch(`/api/fx/status?key=${encodeURIComponent(key)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (activeFxKey !== key) return;
+        if (data.status === 'ready' && data.vttUrl) {
+          clearTimeout(pollTimer);
+          pollTimer = null;
+          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
+          mountFxMetadataTrack(data.vttUrl, data.cueCount || 0);
+          if (autoPoll) {
+            showToast(`4D-разметка готова: ${data.cueCount || 0} эффектов`);
+          }
+        } else if (data.status === 'analyzing') {
+          setStatusText('Анализируем аудио и сцены на сервере...');
+          if (analyzeBtn) { analyzeBtn.disabled = true; analyzeBtn.textContent = tr('Анализ...'); }
+          pollTimer = setTimeout(() => checkServerFxStatus(key, true), 3000);
+        } else if (data.status === 'error') {
+          clearTimeout(pollTimer);
+          pollTimer = null;
+          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
+          setStatusText('Живой анализ · авто-разметка недоступна для этого потока');
+        } else {
+          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
+          setStatusText('Живой анализ · нажмите «Авто-разметка» для точных таймингов');
+        }
+      } catch {}
+    }
+
+    async function triggerServerFxAnalyze() {
+      const media = activeMediaRef || state.room?.media;
+      const key = computeFxKey(media);
+      const streamUrl = media ? pickStreamUrl(media) : '';
+      if (!key || !streamUrl || media?.youtubeId || media?.streamType === 'youtube') {
+        showToast('Авто-разметка доступна для фильмов и сериалов (MP4 / HLS)');
+        return;
+      }
+      activeFxKey = key;
+      if (analyzeBtn) { analyzeBtn.disabled = true; analyzeBtn.textContent = tr('Анализ...'); }
+      setStatusText('Запускаем серверный анализ (аудио + сцены)...');
+      try {
+        const res = await fetch('/api/fx/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            key,
+            streamUrl,
+            referer: media.referer || '',
+            title: media.title || ''
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
+          setStatusText('Живой анализ · нажмите «Авто-разметка» для точных таймингов');
+          showToast(data.error || 'Не удалось запустить анализ FX');
+          return;
+        }
+        if (data.status === 'ready' && data.vttUrl) {
+          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
+          mountFxMetadataTrack(data.vttUrl, data.cueCount || 0);
+          showToast(`4D-разметка загружена: ${data.cueCount || 0} эффектов`);
+        } else {
+          showToast('Сервер анализирует фильм — эффекты подключатся автоматически');
+          pollTimer = setTimeout(() => checkServerFxStatus(key, true), 3000);
+        }
+      } catch {
+        if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
+        showToast('Ошибка связи с сервером анализа');
+      }
+    }
+
+    function clientJsonToWebVtt(arr) {
+      const fmt = (sec) => {
+        const ms = Math.max(0, Math.round((Number(sec) || 0) * 1000));
+        const h = String(Math.floor(ms / 3600000)).padStart(2, '0');
+        const m = String(Math.floor((ms % 3600000) / 60000)).padStart(2, '0');
+        const s = String(Math.floor((ms % 60000) / 1000)).padStart(2, '0');
+        const f = String(ms % 1000).padStart(3, '0');
+        return `${h}:${m}:${s}.${f}`;
+      };
+      const out = ['WEBVTT', ''];
+      for (const it of arr) {
+        if (!it || typeof it !== 'object') continue;
+        const st = Number(it.start ?? it.time ?? it.t ?? 0);
+        if (!Number.isFinite(st) || st < 0) continue;
+        const en = Number.isFinite(Number(it.end)) ? Math.max(st + 0.18, Number(it.end)) : st + 0.5;
+        out.push(`${fmt(st)} --> ${fmt(en)}`);
+        out.push(JSON.stringify({
+          type: it.type || it.event || 'bass',
+          intensity: Number(it.intensity ?? 0.8) || 0.8,
+          rgb: Array.isArray(it.rgb) && it.rgb.length === 3 ? it.rgb : [255, 128, 40],
+          ...(it.haptic ? { haptic: it.haptic } : {})
+        }));
+        out.push('');
+      }
+      return out.join('\n');
+    }
+
+    // --- 6. UI WIRING ---
+    function syncUi() {
+      if (hapticToggle) hapticToggle.checked = hapticEnabled;
+      if (hapticStrengthGroup) {
+        hapticStrengthGroup.classList.toggle('disabled-row', !hapticEnabled);
+        hapticStrengthGroup.querySelectorAll('[data-haptic-level]').forEach(btn => {
+          const act = btn.dataset.hapticLevel === hapticLevel;
+          btn.classList.toggle('active', act);
+          btn.setAttribute('aria-checked', act ? 'true' : 'false');
+        });
+      }
+      if (smartHomeToggle) smartHomeToggle.checked = smartHomeEnabled;
+      if (smartHomeBox) smartHomeBox.classList.toggle('hidden', !smartHomeEnabled);
+      if (wledInput && wledInput.value !== wledEndpoint) wledInput.value = wledEndpoint;
+      if (wledAmbientCheck) wledAmbientCheck.checked = wledAmbientSync;
+      if (haWebhookInput && haWebhookInput.value !== haWebhookUrl) haWebhookInput.value = haWebhookUrl;
+      if (haTokenInput && haTokenInput.value !== haBearerToken) haTokenInput.value = haBearerToken;
+      updateSmartHomeHint();
+    }
+
+    analyzeBtn?.addEventListener('click', triggerServerFxAnalyze);
+
+    uploadBtn?.addEventListener('click', () => {
+      fileInput?.click();
+    });
+
+    fileInput?.addEventListener('change', async () => {
+      const file = fileInput.files && fileInput.files[0];
+      fileInput.value = '';
+      if (!file) return;
+      try {
+        let text = await file.text();
+        let isJson = /\.json$/i.test(file.name) || text.trim().startsWith('[');
+        let parsedArr = null;
+        if (isJson) {
+          parsedArr = JSON.parse(text);
+          if (!Array.isArray(parsedArr)) throw new Error('JSON должен быть массивом событий');
+          text = clientJsonToWebVtt(parsedArr);
+        } else if (!/^WEBVTT\b/i.test(text.trim())) {
+          text = 'WEBVTT\n\n' + text.trim();
+        }
+        if (activeBlobUrl) { try { URL.revokeObjectURL(activeBlobUrl); } catch {} }
+        const blob = new Blob([text], { type: 'text/vtt;charset=utf-8' });
+        activeBlobUrl = URL.createObjectURL(blob);
+        const matches = text.match(/\d{2}:\d{2}:\d{2}\.\d{3}\s+-->\s+\d{2}:\d{2}:\d{2}\.\d{3}/g);
+        const count = matches ? matches.length : 0;
+        mountFxMetadataTrack(activeBlobUrl, count);
+        showToast(`Загружен FX-трек: ${count} эффектов`);
+
+        // Persist to server cache if movie has a key
+        const key = activeFxKey || computeFxKey(state.room?.media);
+        if (key && count > 0) {
+          fetch('/api/fx/upload', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(parsedArr ? { key, json: parsedArr } : { key, vtt: text })
+          }).catch(() => {});
+        }
+      } catch (err) {
+        showToast(err.message || 'Неверный формат .vtt или .json');
+      }
+    });
+
+    function runFxTestCue(label = 'Тест 4D-эффекта: взрыв') {
+      const testCue = {
+        type: 'explosion',
+        intensity: 0.96,
+        rgb: [255, 108, 28],
+        haptic: 'explosion'
+      };
+      dispatchCinemaFxCue(testCue, true);
+      showToast(label);
+    }
+
+    testBtn?.addEventListener('click', () => runFxTestCue('Тест 4D-эффекта: взрыв + вибрация + свет'));
+    smartHomeTestBtn?.addEventListener('click', () => {
+      if (!wledEndpoint && !haWebhookUrl) {
+        showToast('Укажите IP WLED или Home Assistant Webhook URL');
+        return;
+      }
+      const prev = smartHomeEnabled;
+      smartHomeEnabled = true;
+      dispatchSmartHomeCue({ type: 'explosion', intensity: 0.95, rgb: [255, 96, 24] });
+      smartHomeEnabled = prev;
+      showToast('Тестовая вспышка отправлена на умный свет');
+    });
+
+    hapticToggle?.addEventListener('change', () => {
+      hapticEnabled = !!hapticToggle.checked;
+      try { localStorage.setItem('oulo_fx_haptic', hapticEnabled ? '1' : '0'); } catch {}
+      syncUi();
+      if (hapticEnabled) triggerSmartphoneHaptic({ type: 'gunshot', intensity: 0.8 });
+      showToast(hapticEnabled ? 'Вибрация смартфона включена' : 'Вибрация смартфона выключена');
+    });
+
+    hapticStrengthGroup?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-haptic-level]');
+      if (!btn) return;
+      hapticLevel = btn.dataset.hapticLevel || 'medium';
+      try { localStorage.setItem('oulo_fx_haptic_level', hapticLevel); } catch {}
+      syncUi();
+      if (hapticEnabled) triggerSmartphoneHaptic({ type: 'explosion', intensity: 0.85 });
+    });
+
+    smartHomeToggle?.addEventListener('change', () => {
+      smartHomeEnabled = !!smartHomeToggle.checked;
+      try { localStorage.setItem('oulo_smarthome_enabled', smartHomeEnabled ? '1' : '0'); } catch {}
+      syncUi();
+      showToast(smartHomeEnabled ? 'Умный свет (WLED / HA) включён' : 'Умный свет выключен');
+    });
+
+    wledInput?.addEventListener('input', () => {
+      wledEndpoint = wledInput.value.trim();
+      try { localStorage.setItem('oulo_wled_url', wledEndpoint); } catch {}
+      updateSmartHomeHint();
+    });
+    wledAmbientCheck?.addEventListener('change', () => {
+      wledAmbientSync = !!wledAmbientCheck.checked;
+      try { localStorage.setItem('oulo_wled_ambient', wledAmbientSync ? '1' : '0'); } catch {}
+    });
+    haWebhookInput?.addEventListener('input', () => {
+      haWebhookUrl = haWebhookInput.value.trim();
+      try { localStorage.setItem('oulo_ha_webhook', haWebhookUrl); } catch {}
+    });
+    haTokenInput?.addEventListener('input', () => {
+      haBearerToken = haTokenInput.value.trim();
+      try { localStorage.setItem('oulo_ha_token', haBearerToken); } catch {}
+    });
+
+    window.__ouloFxEngine = {
+      clearTrack,
+      hasActiveVttTrack: () => !!(activeTrackEl && activeCueCount > 0),
+      dispatchLiveCue: (cue) => dispatchCinemaFxCue(cue, false),
+      syncSceneColor,
+      onMediaChanged: (media) => {
+        clearTrack();
+        activeMediaRef = media || null;
+        activeFxKey = computeFxKey(media);
+        if (!activeFxKey) {
+          setStatusText('Доступно для фильмов и сериалов (MP4 / HLS)');
+          return;
+        }
+        setStatusText('Живой анализ · проверяем кэш WebVTT...');
+        checkServerFxStatus(activeFxKey, false);
+      }
+    };
+
+    syncUi();
   })();
 
   // ================= CUSTOM MORPHING CINEMA CURSOR (0MS DIRECT GPU COMPOSITOR, ZERO REFLOWS) =================
