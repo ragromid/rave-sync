@@ -9864,7 +9864,7 @@
     function resolveCursorMode(el) {
       if (!el || el.nodeType !== 1) return 'default';
       if (el.closest(':disabled, .upcoming-locked, [aria-disabled="true"]')) return 'disabled';
-      if (el.closest('#tvTimelineBar, .tv-timeline-bar, #tvVolumeSlider, .tv-vol-slider-wrap')) return 'timeline';
+      if (el.closest('#tvTimelineBar, .tv-timeline-bar, #tvVolumeSlider, .tv-vol-slider-wrap, .oulo-hscroll-bar, .oulo-hscroll-track, .oulo-hscroll-thumb')) return 'timeline';
       if (el.closest('input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]), textarea, [contenteditable="true"]')) return 'text';
       if (el.closest('.hero-peek')) return 'card';
       if (el.closest('button, a, .brand, label.switch-ui, .switch-slider, select, [role="button"], .z01-seg, .z01-opt, .ep-btn, .side-tab, .m-rtab, .cat-pill, .nav-item, .user-chip, .cinema-preset-pill, .dm-friend-meta, .user-row, .cw-card, .modal-sim-card')) return 'pointer';
@@ -10288,16 +10288,96 @@
     } catch {}
   });
 
-  // Smooth horizontal mouse-wheel glide on sliders
-  ['continueWatchingStrip', 'modalSimilarGrid'].forEach(id => {
+  // Smooth horizontal mouse-wheel glide + custom DOM scrollbar (zero native OS scrollbar cursor leak!)
+  ['continueWatchingStrip', 'liveRoomsStrip', 'modalSimilarGrid'].forEach(id => {
     const el = $(id);
     if (!el) return;
+
     el.addEventListener('wheel', (e) => {
       if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && el.scrollWidth > el.clientWidth) {
         e.preventDefault();
         el.scrollLeft += e.deltaY * 1.15;
       }
     }, { passive: false });
+
+    const bar = document.createElement('div');
+    bar.className = 'oulo-hscroll-bar is-hidden';
+    bar.setAttribute('aria-hidden', 'true');
+    bar.innerHTML = '<div class="oulo-hscroll-track"><div class="oulo-hscroll-thumb"></div></div>';
+    el.insertAdjacentElement('afterend', bar);
+    const track = bar.firstElementChild;
+    const thumb = track.firstElementChild;
+
+    let thumbW = 48;
+    let maxThumbX = 0;
+    let maxScroll = 0;
+
+    const syncBar = () => {
+      const sw = el.scrollWidth;
+      const cw = el.clientWidth;
+      maxScroll = Math.max(0, sw - cw);
+      if (maxScroll <= 2 || cw <= 0) {
+        bar.classList.add('is-hidden');
+        return;
+      }
+      bar.classList.remove('is-hidden');
+      const tw = track.clientWidth || cw;
+      thumbW = Math.max(44, Math.min(tw - 8, Math.round((cw / sw) * tw)));
+      maxThumbX = Math.max(0, tw - thumbW);
+      const ratio = maxScroll > 0 ? Math.max(0, Math.min(1, el.scrollLeft / maxScroll)) : 0;
+      thumb.style.width = `${thumbW}px`;
+      thumb.style.transform = `translate3d(${Math.round(ratio * maxThumbX)}px, 0, 0)`;
+    };
+
+    el.addEventListener('scroll', syncBar, { passive: true });
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(syncBar).observe(el);
+    }
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(() => requestAnimationFrame(syncBar)).observe(el, { childList: true });
+    }
+    window.addEventListener('resize', syncBar, { passive: true });
+
+    let dragging = false;
+    let dragStartX = 0;
+    let dragStartScroll = 0;
+
+    bar.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      syncBar();
+      if (maxScroll <= 0 || maxThumbX <= 0) return;
+      const trackRect = track.getBoundingClientRect();
+      const thumbRect = thumb.getBoundingClientRect();
+      const clickedThumb = e.clientX >= thumbRect.left && e.clientX <= thumbRect.right;
+      if (!clickedThumb) {
+        const targetX = Math.max(0, Math.min(maxThumbX, e.clientX - trackRect.left - thumbW / 2));
+        el.scrollLeft = (targetX / maxThumbX) * maxScroll;
+        syncBar();
+      }
+      dragging = true;
+      dragStartX = e.clientX;
+      dragStartScroll = el.scrollLeft;
+      bar.classList.add('is-dragging');
+      try { bar.setPointerCapture(e.pointerId); } catch {}
+    });
+
+    bar.addEventListener('pointermove', (e) => {
+      if (!dragging || maxThumbX <= 0) return;
+      e.preventDefault();
+      const dx = e.clientX - dragStartX;
+      el.scrollLeft = dragStartScroll + (dx / maxThumbX) * maxScroll;
+    });
+
+    const endDrag = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      bar.classList.remove('is-dragging');
+      try { bar.releasePointerCapture(e.pointerId); } catch {}
+    };
+    bar.addEventListener('pointerup', endDrag);
+    bar.addEventListener('pointercancel', endDrag);
+    requestAnimationFrame(syncBar);
   });
 
   function renderModalUserRating() {}

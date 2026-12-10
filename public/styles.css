@@ -7728,6 +7728,9 @@ body.in-room-view[data-pic-preset="oled"] .yt-cinematics-canvas-full.active {
   body.custom-cursor-active .tv-volume-control,
   body.custom-cursor-active .tv-vol-slider-wrap,
   body.custom-cursor-active .tv-timeline-bar,
+  body.custom-cursor-active .oulo-hscroll-bar,
+  body.custom-cursor-active .oulo-hscroll-track,
+  body.custom-cursor-active .oulo-hscroll-thumb,
   body.custom-cursor-active .continue-watching-strip,
   body.custom-cursor-active .modal-similar-grid,
   body.custom-cursor-active .rooms-horizontal,
@@ -8169,39 +8172,62 @@ video::cue {
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x pan-y;
-  padding: 4px 2px 12px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  padding: 4px 2px 6px;
+  scrollbar-width: none;
 }
 .continue-watching-strip::-webkit-scrollbar,
 .modal-similar-grid::-webkit-scrollbar,
 .rooms-horizontal::-webkit-scrollbar {
-  height: 5px;
-}
-.continue-watching-strip::-webkit-scrollbar-track,
-.modal-similar-grid::-webkit-scrollbar-track,
-.rooms-horizontal::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.04);
-  border-radius: 99px;
-}
-.continue-watching-strip::-webkit-scrollbar-thumb,
-.modal-similar-grid::-webkit-scrollbar-thumb,
-.rooms-horizontal::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
-  border-radius: 99px;
-  transition: background-color 0.2s ease;
-}
-.continue-watching-strip::-webkit-scrollbar-thumb:hover,
-.modal-similar-grid::-webkit-scrollbar-thumb:hover,
-.rooms-horizontal::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 230, 118, 0.52);
-}
-.continue-watching-strip::-webkit-scrollbar-button,
-.modal-similar-grid::-webkit-scrollbar-button,
-.rooms-horizontal::-webkit-scrollbar-button {
   display: none;
   width: 0;
   height: 0;
+}
+
+/* Custom DOM Horizontal Slider Bar (never leaks native OS scrollbar cursor!) */
+.oulo-hscroll-bar {
+  position: relative;
+  width: 100%;
+  padding: 5px 0 6px;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+.oulo-hscroll-bar.is-hidden {
+  display: none;
+}
+.oulo-hscroll-track {
+  position: relative;
+  width: 100%;
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+  transition: height 0.14s ease, background-color 0.16s ease;
+}
+.oulo-hscroll-bar:hover .oulo-hscroll-track,
+.oulo-hscroll-bar.is-dragging .oulo-hscroll-track {
+  height: 6px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.oulo-hscroll-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: 24%;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.18);
+  will-change: transform;
+  transition: background-color 0.16s ease;
+}
+.oulo-hscroll-bar:hover .oulo-hscroll-thumb,
+.oulo-hscroll-bar.is-dragging .oulo-hscroll-thumb {
+  background: rgba(0, 230, 118, 0.56);
+}
+@media (hover: none), (pointer: coarse) {
+  .oulo-hscroll-bar {
+    display: none !important;
+  }
 }
 .cw-card {
   position: relative;
@@ -8483,9 +8509,8 @@ video::cue {
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x pan-y;
-  padding-bottom: 10px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  padding-bottom: 4px;
+  scrollbar-width: none;
 }
 .modal-sim-card {
   flex: 0 0 108px;
