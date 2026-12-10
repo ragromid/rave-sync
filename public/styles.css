@@ -7713,6 +7713,8 @@ body.in-room-view[data-pic-preset="oled"] .yt-cinematics-canvas-full.active {
 /* ================= CUSTOM MORPHING CINEMA CURSOR (0MS DIRECT GPU COMPOSITOR, ZERO REFLOWS) ================= */
 @media (hover: hover) and (pointer: fine) {
   body.custom-cursor-active,
+  body.custom-cursor-active .brand,
+  body.custom-cursor-active .brand *,
   body.custom-cursor-active a,
   body.custom-cursor-active button,
   body.custom-cursor-active input,
@@ -7722,14 +7724,32 @@ body.in-room-view[data-pic-preset="oled"] .yt-cinematics-canvas-full.active {
   body.custom-cursor-active video,
   body.custom-cursor-active [role="button"],
   body.custom-cursor-active [role="slider"],
+  body.custom-cursor-active .switch-slider,
+  body.custom-cursor-active .tv-volume-control,
+  body.custom-cursor-active .tv-vol-slider-wrap,
+  body.custom-cursor-active .tv-timeline-bar,
+  body.custom-cursor-active .continue-watching-strip,
+  body.custom-cursor-active .modal-similar-grid,
+  body.custom-cursor-active .rooms-horizontal,
+  body.custom-cursor-active .category-bar,
+  body.custom-cursor-active .taste-shared-strip,
+  body.custom-cursor-active .cw-card,
+  body.custom-cursor-active .modal-sim-card,
+  body.custom-cursor-active .hero-peek,
   body.custom-cursor-active .poster-card,
   body.custom-cursor-active .room-card,
   body.custom-cursor-active .z01-seg,
   body.custom-cursor-active .z01-opt,
   body.custom-cursor-active .ep-btn,
-  body.custom-cursor-active .tv-timeline-bar,
   body.custom-cursor-active .user-row,
-  body.custom-cursor-active .dm-friend-meta {
+  body.custom-cursor-active .user-row-left,
+  body.custom-cursor-active .dm-friend-meta,
+  body.custom-cursor-active .chat-bubble,
+  body.custom-cursor-active .chat-img,
+  body.custom-cursor-active .chat-reply-quote,
+  body.custom-cursor-active .taste-shared-chip,
+  body.custom-cursor-active .cinema-preset-pill,
+  body.custom-cursor-active [style*="cursor"] {
     cursor: none !important;
   }
 }

@@ -9867,7 +9867,7 @@
       if (el.closest('#tvTimelineBar, .tv-timeline-bar, #tvVolumeSlider, .tv-vol-slider-wrap')) return 'timeline';
       if (el.closest('input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]), textarea, [contenteditable="true"]')) return 'text';
       if (el.closest('.hero-peek')) return 'card';
-      if (el.closest('button, a, label.switch-ui, select, [role="button"], .z01-seg, .z01-opt, .ep-btn, .side-tab, .m-rtab, .cat-pill, .nav-item, .user-chip, .cinema-preset-pill, .dm-friend-meta, .user-row')) return 'pointer';
+      if (el.closest('button, a, .brand, label.switch-ui, .switch-slider, select, [role="button"], .z01-seg, .z01-opt, .ep-btn, .side-tab, .m-rtab, .cat-pill, .nav-item, .user-chip, .cinema-preset-pill, .dm-friend-meta, .user-row, .cw-card, .modal-sim-card')) return 'pointer';
       if (el.closest('.poster-card, .room-card')) return 'card';
       if (el.closest('#playerWrapper') && !el.closest('.tv-player-osd, .player-overlay, .next-ep-prompt, .unmute-sync-btn') && state.loadedStreamKey) {
         return mainVideo && mainVideo.paused ? 'video-play' : 'video-pause';
