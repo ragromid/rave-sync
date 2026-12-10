@@ -1272,6 +1272,27 @@
     return true;
   }
 
+  // Detect if a touch target lives inside any horizontally scrollable slider/strip so workspace/modal swipes never hijack it
+  function isInsideHorizontalScroller(target, stopAt) {
+    if (!target || typeof target.closest !== 'function') return false;
+    if (target.closest('.category-bar, .rooms-horizontal, .continue-watching-strip, .continue-watching-section, .modal-similar-grid, .modal-similar-wrap, .taste-shared-strip, .z01-episodes-strip, .hero-banner, .profile-tabs, .tg-reaction-strip, [role="slider"], input, textarea, select')) {
+      return true;
+    }
+    let el = target;
+    while (el && el !== stopAt && el !== document.body && el !== document.documentElement) {
+      if (el.scrollWidth > el.clientWidth + 2) {
+        try {
+          const ox = window.getComputedStyle(el).overflowX;
+          if (ox === 'auto' || ox === 'scroll' || ox === 'overlay') {
+            return true;
+          }
+        } catch {}
+      }
+      el = el.parentElement;
+    }
+    return false;
+  }
+
   // Touch swipe between workspaces (Windows Virtual Desktop feel on mobile & touch)
   (function setupWorkspaceSwipe() {
     const vc = $('viewContainer');
@@ -1289,9 +1310,7 @@
       if (!WORKSPACE_VIEWS.includes(state.currentView)) return true;
       if (document.body.classList.contains('in-friends-chat')) return true;
       if (document.querySelector('.modal-backdrop:not(.hidden)')) return true;
-      if (target.closest('.category-bar, .rooms-horizontal, .z01-episodes-strip, .hero-banner, input, textarea, select')) {
-        return true;
-      }
+      if (isInsideHorizontalScroller(target, vc)) return true;
       return false;
     }
 
@@ -3144,6 +3163,7 @@
     modal.addEventListener('touchstart', (e) => {
       if (state.tvMode || !e.touches || e.touches.length !== 1) return;
       if (state.movieBrowseList.length <= 1) return;
+      if (isInsideHorizontalScroller(e.target, modal)) return;
       if (snapTimer) {
         clearTimeout(snapTimer);
         snapTimer = null;
