@@ -6127,6 +6127,7 @@
   let audioWetGain = null;
   let audioWidenerGain = null;
   let audioSubAnalyser = null;
+  let audioFullAnalyser = null;
   let audioResumeHooked = false;
 
   const savedVolRaw = parseFloat(localStorage.getItem('oulo_volume_multiplier') || '1.0');
@@ -6298,7 +6299,9 @@
 
       audioBoostSource = audioBoostCtx.createMediaElementSource(mainVideo);
 
-      // 1. Sub-bass analysis tap (95Hz lowpass -> AnalyserNode) for Audio-Reactive Ambilight
+      // 1. Dual-band analysis taps for Audio-Reactive Ambilight:
+      //    a) Sub-bass (95Hz lowpass -> audioSubAnalyser) for explosions & bass punch
+      //    b) Warm broadband (1800Hz lowpass -> audioFullAnalyser) for subtle, organic glow reaction to music & sound
       const subLowpass = audioBoostCtx.createBiquadFilter();
       subLowpass.type = 'lowpass';
       subLowpass.frequency.setValueAtTime(95, audioBoostCtx.currentTime);
@@ -6308,6 +6311,16 @@
       audioSubAnalyser.smoothingTimeConstant = 0.5;
       audioBoostSource.connect(subLowpass);
       subLowpass.connect(audioSubAnalyser);
+
+      const warmLowpass = audioBoostCtx.createBiquadFilter();
+      warmLowpass.type = 'lowpass';
+      warmLowpass.frequency.setValueAtTime(1800, audioBoostCtx.currentTime);
+      warmLowpass.Q.setValueAtTime(0.7, audioBoostCtx.currentTime);
+      audioFullAnalyser = audioBoostCtx.createAnalyser();
+      audioFullAnalyser.fftSize = 512;
+      audioFullAnalyser.smoothingTimeConstant = 0.65;
+      audioBoostSource.connect(warmLowpass);
+      warmLowpass.connect(audioFullAnalyser);
 
       // 2. 3-band Cinema EQ
       audioEqLow = audioBoostCtx.createBiquadFilter();
@@ -10106,16 +10119,19 @@
     let ambientEnabled = localStorage.getItem('oulo_ambient_mode') !== '0';
     let cachedWrapRect = null;
 
-    // --- Audio-Reactive Sub-Bass Transient Detector (zero dialogue breathing, pure explosion/bass shockwaves) ---
+    // --- Audio-Reactive Ambilight (subtle broadband sound glow + adaptive sub-bass explosion bloom) ---
     let bassRaf = 0;
     let bassTimeBuf = null;
-    let bassBaseline = 0.06;
+    let fullTimeBuf = null;
+    let bassBaseline = 0.05;
+    let soundGlow = 0;
     let visualPunch = 0;
     let wasBassPulsing = false;
     let lastBassTick = 0;
     let lastHapticAt = 0;
 
     function resetBassPulseVisual() {
+      soundGlow = 0;
       visualPunch = 0;
       if (wasBassPulsing) {
         wasBassPulsing = false;
@@ -10164,7 +10180,7 @@
       }
       audioSubAnalyser.getByteTimeDomainData(bassTimeBuf);
 
-      // Compute sub-bass RMS energy from the 95Hz low-passed waveform (0..1)
+      // 1) Sub-bass RMS energy from the 95Hz low-passed waveform (0..1)
       let sumSq = 0;
       for (let i = 0; i < len; i++) {
         const v = (bassTimeBuf[i] - 128) / 128;
@@ -10172,29 +10188,51 @@
       }
       const rms = Math.sqrt(sumSq / len);
 
-      // Slow adaptive moving baseline: normal dialogue & steady hum sit at baseline -> punch = 0 (ZERO breathing!)
+      // 2) Warm broadband audio RMS (20..1800Hz) for subtle, organic light reaction to sound/music/voices
+      let fullRms = rms;
+      if (audioFullAnalyser) {
+        const flen = audioFullAnalyser.fftSize || 512;
+        if (!fullTimeBuf || fullTimeBuf.length !== flen) {
+          fullTimeBuf = new Uint8Array(flen);
+        }
+        audioFullAnalyser.getByteTimeDomainData(fullTimeBuf);
+        let fSumSq = 0;
+        for (let i = 0; i < flen; i++) {
+          const v = (fullTimeBuf[i] - 128) / 128;
+          fSumSq += v * v;
+        }
+        fullRms = Math.sqrt(fSumSq / flen);
+      }
+
+      // Subtle continuous audio envelope (silky smooth attack/release, no harsh strobe)
+      const targetGlow = Math.min(1, Math.max(0, (fullRms - 0.012) * 3.8));
+      soundGlow += (targetGlow - soundGlow) * (targetGlow > soundGlow ? 0.22 : 0.10);
+      if (soundGlow < 0.005) soundGlow = 0;
+
+      // Adaptive moving baseline for crisp sub-bass impact bloom
       bassBaseline += (rms - bassBaseline) * (rms > bassBaseline ? 0.04 : 0.14);
-      const threshold = Math.max(0.11, bassBaseline * 1.42 + 0.035);
+      const threshold = Math.max(0.075, bassBaseline * 1.32 + 0.022);
       const excess = rms - threshold;
-      const targetPunch = excess > 0 ? Math.min(1, excess * 4.2) : 0;
+      const targetPunch = excess > 0 ? Math.min(1, excess * 4.4) : 0;
 
       // Fast punch attack, silky exponential cinema decay
       if (targetPunch > visualPunch) {
-        visualPunch += (targetPunch - visualPunch) * 0.62;
+        visualPunch += (targetPunch - visualPunch) * 0.58;
       } else {
-        visualPunch *= 0.78;
+        visualPunch *= 0.80;
         if (visualPunch < 0.008) visualPunch = 0;
       }
 
       const allowCanvasPulse = isAmbientAllowed() && bassAmbientEnabled;
-      if (allowCanvasPulse && visualPunch > 0.008) {
+      if (allowCanvasPulse && (soundGlow > 0.006 || visualPunch > 0.008)) {
         if (!wasBassPulsing) {
           wasBassPulsing = true;
           canvas.classList.add('bass-pulsing');
         }
-        const scale = 1 + visualPunch * 0.055;
-        const baseOp = document.body.dataset.picPreset === 'oled' ? 0.44 : 0.78;
-        const op = Math.min(1, baseOp + visualPunch * 0.22);
+        const scale = Math.min(1.068, 1 + soundGlow * 0.024 + visualPunch * 0.042);
+        const isOled = document.body.dataset.picPreset === 'oled';
+        const baseOp = isOled ? 0.44 : (canvas.classList.contains('mobile-css-blur') ? 0.86 : 0.76);
+        const op = Math.min(1, Math.max(baseOp - 0.06, baseOp - 0.04 + soundGlow * 0.14 + visualPunch * 0.18));
         canvas.style.transform = `scale(${scale.toFixed(4)})`;
         canvas.style.opacity = op.toFixed(3);
       } else {
