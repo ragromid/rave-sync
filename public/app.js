@@ -9853,20 +9853,6 @@
       cursorEl.dataset.mode = mode;
     }
 
-    let pendingX = 0;
-    let pendingY = 0;
-    let cursorRaf = 0;
-    let pendingHoverTarget = null;
-
-    function flushCursorFrame() {
-      cursorRaf = 0;
-      moverEl.style.transform = `translate3d(${pendingX}px,${pendingY}px,0)`;
-      if (pendingHoverTarget && pendingHoverTarget !== lastHoverTarget) {
-        lastHoverTarget = pendingHoverTarget;
-        applyCursorMode(resolveCursorMode(pendingHoverTarget));
-      }
-    }
-
     function onMove(e) {
       if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') {
         if (active) {
@@ -9879,9 +9865,8 @@
       }
       if (state.tvMode) return;
 
-      pendingX = e.clientX;
-      pendingY = e.clientY;
-      pendingHoverTarget = e.target;
+      // 0ms direct GPU compositor position write (instant tracking, zero rAF frame lag)
+      moverEl.style.transform = `translate3d(${e.clientX}px,${e.clientY}px,0)`;
 
       if (!active) {
         active = true;
@@ -9892,12 +9877,18 @@
         cursorEl.classList.add('is-visible');
       }
 
-      // Coalesce high-rate mouse polling (500-4000Hz) to 1 GPU transform write per display frame
-      if (!cursorRaf) {
-        cursorRaf = requestAnimationFrame(flushCursorFrame);
+      if (e.target !== lastHoverTarget) {
+        lastHoverTarget = e.target;
+        applyCursorMode(resolveCursorMode(e.target));
       }
     }
 
+    if ('onpointerrawupdate' in window) {
+      document.addEventListener('pointerrawupdate', (e) => {
+        if (state.tvMode || (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen')) return;
+        moverEl.style.transform = `translate3d(${e.clientX}px,${e.clientY}px,0)`;
+      }, { passive: true });
+    }
     document.addEventListener('pointermove', onMove, { passive: true });
 
     document.addEventListener('pointerdown', (e) => {

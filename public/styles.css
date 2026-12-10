@@ -7593,24 +7593,22 @@ body.in-room-view.dynamic-accent-on #roomSettingsModal .settings-item-icon {
   border-color: rgba(var(--scene-accent-rgb), 0.34);
 }
 
-/* Cinema Theater: Lights-Out Dimmer (100% compositor-only opacity; zero GPU filter/box-shadow repaints on container hover) */
+/* Cinema Theater: Lights-Out Dimmer (pure opacity only; no will-change layer bloat or GPU filters) */
 @media (min-width: 901px) {
   body.in-room-view .topbar,
   body.in-room-view .nav-rail,
   body.in-room-view .room-topbar,
   body.in-room-view .z01-panel,
   body.in-room-view .room-sidebar {
-    contain: style;
-    will-change: opacity;
-    transition: opacity 0.32s ease, transform 0.26s var(--cinema-ease);
+    transition: opacity 0.3s ease, transform 0.24s var(--cinema-ease);
   }
   body.in-room-view.cinema-lights-dim .topbar,
   body.in-room-view.cinema-lights-dim .nav-rail,
   body.in-room-view.cinema-lights-dim .room-topbar,
   body.in-room-view.cinema-lights-dim .z01-panel,
   body.in-room-view.cinema-lights-dim .room-sidebar {
-    opacity: 0.14;
-    transition: opacity 0.9s ease, transform 0.26s var(--cinema-ease);
+    opacity: 0.16;
+    transition: opacity 0.85s ease, transform 0.24s var(--cinema-ease);
   }
   body.in-room-view.cinema-lights-dim .topbar:hover,
   body.in-room-view.cinema-lights-dim .nav-rail:hover,
@@ -7620,7 +7618,7 @@ body.in-room-view.dynamic-accent-on #roomSettingsModal .settings-item-icon {
   body.in-room-view.cinema-lights-dim .room-sidebar:hover,
   body.in-room-view.cinema-lights-dim .room-sidebar:focus-within {
     opacity: 1;
-    transition: opacity 0.22s ease, transform 0.26s var(--cinema-ease);
+    transition: opacity 0.2s ease, transform 0.24s var(--cinema-ease);
   }
 }
 
@@ -7802,17 +7800,15 @@ body.tv-mode .oulo-cursor {
   color: #F3F5F8;
   transform: scale(0.5);
   will-change: transform, opacity;
-  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
-              border-color 0.35s ease,
-              background-color 0.22s ease,
-              opacity 0.16s ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 0.14s ease;
 }
 body.in-room-view.dynamic-accent-on .oulo-cursor-ring {
   border-color: rgba(var(--scene-accent-rgb), 0.56);
   color: var(--scene-accent);
 }
 
-/* Pinpoint center dot: fixed 8x8 box, ONLY transform & opacity animate */
+/* Pinpoint center dot: fixed 8x8 box, ONLY transform & opacity animate (zero main-thread paint!) */
 .oulo-cursor-dot {
   position: absolute;
   top: -4px;
@@ -7823,9 +7819,8 @@ body.in-room-view.dynamic-accent-on .oulo-cursor-ring {
   background: #F3F5F8;
   transform: scale(0.85);
   will-change: transform, opacity;
-  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
-              background-color 0.25s ease,
-              opacity 0.14s ease;
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 0.12s ease;
 }
 body.in-room-view.dynamic-accent-on .oulo-cursor-dot {
   background: var(--scene-accent);
