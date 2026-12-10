@@ -4672,6 +4672,8 @@
     setPlayerOverlay(false, false, '');
     const video = $('mainVideo');
     video.controls = window.innerWidth <= 900 && !state.tvMode;
+    video.volume = audioBoostGain ? 1.0 : Math.min(1, currentVolumeMultiplier);
+    video.muted = currentVolumeMultiplier === 0;
     state.justLoadedMediaUntil = Date.now() + 2600;
 
     if (media.qualities && Object.keys(media.qualities).length > 0 && (!state.z01.qualities || Object.keys(state.z01.qualities).length === 0)) {
@@ -5429,10 +5431,13 @@
       osdCache.volPct = volPct;
       if ($('tvVolumeLabel')) $('tvVolumeLabel').textContent = volPct;
       const slider = $('tvVolumeSlider');
+      const fill = $('tvVolumeFill');
+      const thumb = $('tvVolumeThumb');
+      const sliderVal = Math.max(0, Math.min(100, displayPctNum));
+      if (fill) fill.style.width = `${sliderVal}%`;
+      if (thumb) thumb.style.left = `${sliderVal}%`;
       if (slider) {
-        const sliderVal = Math.max(0, Math.min(100, displayPctNum));
-        if (Number(slider.value) !== sliderVal) slider.value = String(sliderVal);
-        slider.style.setProperty('--vol-pct', `${sliderVal}%`);
+        slider.setAttribute('aria-valuenow', String(sliderVal));
         slider.classList.toggle('is-boost', !isMuted && effectiveVol > 1.01);
       }
     }
@@ -5563,12 +5568,27 @@
 
     if (nextVol === 0) {
       mainVideo.muted = true;
+      mainVideo.volume = 0;
+      if (audioBoostGain && audioBoostCtx) {
+        audioBoostGain.gain.cancelScheduledValues(audioBoostCtx.currentTime);
+        audioBoostGain.gain.setValueAtTime(0, audioBoostCtx.currentTime);
+      }
+      if (state.ytPlayer && typeof state.ytPlayer.mute === 'function') {
+        try { state.ytPlayer.mute(); state.ytPlayer.setVolume(0); } catch {}
+      }
     } else {
       mainVideo.muted = false;
-      mainVideo.volume = Math.min(1, nextVol);
       if (audioBoostGain && audioBoostCtx) {
         if (audioBoostCtx.state === 'suspended') audioBoostCtx.resume().catch(() => {});
-        audioBoostGain.gain.setTargetAtTime(nextVol, audioBoostCtx.currentTime, 0.05);
+        // Keep native element at 1.0 so Web Audio GainNode controls volume linearly without double attenuation
+        mainVideo.volume = 1.0;
+        audioBoostGain.gain.cancelScheduledValues(audioBoostCtx.currentTime);
+        audioBoostGain.gain.setValueAtTime(nextVol, audioBoostCtx.currentTime);
+      } else {
+        mainVideo.volume = Math.min(1, nextVol);
+      }
+      if (state.ytPlayer && typeof state.ytPlayer.setVolume === 'function') {
+        try { state.ytPlayer.unMute(); state.ytPlayer.setVolume(Math.round(Math.min(1, nextVol) * 100)); } catch {}
       }
     }
 
@@ -5599,11 +5619,25 @@
       try { localStorage.setItem('oulo_volume_multiplier', '1.0'); } catch {}
     }
     if (!mainVideo.muted) {
-      mainVideo.volume = Math.min(1, currentVolumeMultiplier);
       if (audioBoostGain && audioBoostCtx) {
-        audioBoostGain.gain.setTargetAtTime(currentVolumeMultiplier, audioBoostCtx.currentTime, 0.05);
+        mainVideo.volume = 1.0;
+        audioBoostGain.gain.cancelScheduledValues(audioBoostCtx.currentTime);
+        audioBoostGain.gain.setValueAtTime(currentVolumeMultiplier, audioBoostCtx.currentTime);
+      } else {
+        mainVideo.volume = Math.min(1, currentVolumeMultiplier);
+      }
+      if (state.ytPlayer && typeof state.ytPlayer.unMute === 'function') {
+        try { state.ytPlayer.unMute(); state.ytPlayer.setVolume(Math.round(Math.min(1, currentVolumeMultiplier) * 100)); } catch {}
       }
       $('unmuteSyncBtn').classList.add('hidden');
+    } else {
+      if (audioBoostGain && audioBoostCtx) {
+        audioBoostGain.gain.cancelScheduledValues(audioBoostCtx.currentTime);
+        audioBoostGain.gain.setValueAtTime(0, audioBoostCtx.currentTime);
+      }
+      if (state.ytPlayer && typeof state.ytPlayer.mute === 'function') {
+        try { state.ytPlayer.mute(); } catch {}
+      }
     }
     const pct = Math.round(currentVolumeMultiplier * 100);
     showTvCenterFeedback(mainVideo.muted ? '🔇' : '🔊', mainVideo.muted ? 'Без звука' : `Звук ${pct}%`);
@@ -5778,21 +5812,49 @@
   $('tvPrevEpBtn')?.addEventListener('click', (e) => { e.stopPropagation(); switchTvEpisode(-1); });
   $('tvNextEpBtn')?.addEventListener('click', (e) => { e.stopPropagation(); switchTvEpisode(1); });
   $('tvMuteBtn')?.addEventListener('click', (e) => { e.stopPropagation(); toggleTvMute(); });
-  // Smooth inline volume slider + mouse wheel inside OSD
+  // Bulletproof pointer-captured inline volume slider + mouse wheel inside OSD
   const tvVolSlider = $('tvVolumeSlider');
-  if (tvVolSlider) {
-    const applySliderVal = (e, showHud) => {
-      e.stopPropagation();
-      wakeTvOsd();
-      const pct = Math.max(0, Math.min(100, Number(tvVolSlider.value) || 0));
-      setLocalVolume(pct / 100, false, { precise: true, silentHud: !showHud });
+  const tvVolTrack = $('tvVolumeTrack');
+  const tvVolControl = $('tvVolumeControl');
+  if (tvVolSlider && tvVolTrack) {
+    let draggingVol = false;
+    let lastVolHudAt = 0;
+    const applyVolumeFromClientX = (clientX, forceHud = false) => {
+      const rect = tvVolTrack.getBoundingClientRect();
+      if (!rect.width) return;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const now = Date.now();
+      const showHud = forceHud || (now - lastVolHudAt > 90);
+      if (showHud) lastVolHudAt = now;
+      wakeTvOsd(false);
+      setLocalVolume(ratio, false, { precise: true, silentHud: !showHud });
     };
-    tvVolSlider.addEventListener('pointerdown', (e) => { e.stopPropagation(); wakeTvOsd(); });
+    tvVolSlider.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      draggingVol = true;
+      tvVolControl?.classList.add('is-dragging');
+      try { tvVolSlider.setPointerCapture(e.pointerId); } catch {}
+      applyVolumeFromClientX(e.clientX, true);
+    });
+    tvVolSlider.addEventListener('pointermove', (e) => {
+      if (!draggingVol) return;
+      e.preventDefault();
+      e.stopPropagation();
+      applyVolumeFromClientX(e.clientX, false);
+    });
+    const endVolDrag = (e) => {
+      if (!draggingVol) return;
+      draggingVol = false;
+      tvVolControl?.classList.remove('is-dragging');
+      try { tvVolSlider.releasePointerCapture(e.pointerId); } catch {}
+      applyVolumeFromClientX(e.clientX, true);
+    };
+    tvVolSlider.addEventListener('pointerup', endVolDrag);
+    tvVolSlider.addEventListener('pointercancel', endVolDrag);
     tvVolSlider.addEventListener('click', (e) => { e.stopPropagation(); });
-    tvVolSlider.addEventListener('input', (e) => applySliderVal(e, true));
-    tvVolSlider.addEventListener('change', (e) => applySliderVal(e, false));
   }
-  $('tvVolumeControl')?.addEventListener('wheel', (e) => {
+  tvVolControl?.addEventListener('wheel', (e) => {
     e.preventDefault();
     e.stopPropagation();
     wakeTvOsd();
@@ -6284,7 +6346,12 @@
       // - If focused inside TV control buttons row, move focus Left/Right between buttons!
       // - Otherwise (or if focused on timeline/video/body), seek -10s / +10s!
       if (dpadDir === 'left') {
-        if (activeInControls && !isTimelineFocused) {
+        if (document.activeElement === $('tvVolumeSlider')) {
+          e.preventDefault();
+          adjustTvVolume(-0.05);
+          return;
+        }
+        if (state.tvMode && activeInControls && !isTimelineFocused) {
           e.preventDefault();
           const btns = Array.from(controlsRow.querySelectorAll('.tv-ctrl-btn'));
           const idx = btns.indexOf(document.activeElement);
@@ -6298,7 +6365,12 @@
       }
 
       if (dpadDir === 'right') {
-        if (activeInControls && !isTimelineFocused) {
+        if (document.activeElement === $('tvVolumeSlider')) {
+          e.preventDefault();
+          adjustTvVolume(0.05);
+          return;
+        }
+        if (state.tvMode && activeInControls && !isTimelineFocused) {
           e.preventDefault();
           const btns = Array.from(controlsRow.querySelectorAll('.tv-ctrl-btn'));
           const idx = btns.indexOf(document.activeElement);
@@ -6312,27 +6384,28 @@
       }
 
       // Down Arrow in Room:
-      // - Wakes OSD and focuses Play/Pause button
-      // - If already in TV control buttons row, moves down to Z01 panel (voices/episodes)
+      // - In Smart TV mode, navigates D-pad focus; on desktop, always decreases volume smoothly
       if (dpadDir === 'down') {
-        if (osd && osd.classList.contains('hidden')) {
-          e.preventDefault();
-          wakeTvOsd(true);
-          return;
-        }
-        if (isTimelineFocused) {
-          e.preventDefault();
-          $('tvPlayPauseBtn')?.focus();
-          wakeTvOsd();
-          return;
-        }
-        if (activeInControls) {
-          const z01First = document.querySelector('#z01Panel:not(.hidden) button');
-          if (z01First) {
+        if (state.tvMode) {
+          if (osd && osd.classList.contains('hidden')) {
             e.preventDefault();
-            z01First.focus();
-            z01First.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            wakeTvOsd(true);
             return;
+          }
+          if (isTimelineFocused) {
+            e.preventDefault();
+            $('tvPlayPauseBtn')?.focus();
+            wakeTvOsd();
+            return;
+          }
+          if (activeInControls) {
+            const z01First = document.querySelector('#z01Panel:not(.hidden) button');
+            if (z01First) {
+              e.preventDefault();
+              z01First.focus();
+              z01First.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              return;
+            }
           }
         }
         e.preventDefault();
@@ -6341,16 +6414,18 @@
       }
 
       if (dpadDir === 'up') {
-        if (activeInControls) {
-          e.preventDefault();
-          $('tvTimelineBar')?.focus();
-          wakeTvOsd();
-          return;
-        }
-        if (isTimelineFocused) {
-          e.preventDefault();
-          $('leaveRoomBtn')?.focus();
-          return;
+        if (state.tvMode) {
+          if (activeInControls) {
+            e.preventDefault();
+            $('tvTimelineBar')?.focus();
+            wakeTvOsd();
+            return;
+          }
+          if (isTimelineFocused) {
+            e.preventDefault();
+            $('leaveRoomBtn')?.focus();
+            return;
+          }
         }
         e.preventDefault();
         adjustTvVolume(0.1);
@@ -9709,7 +9784,7 @@
     function resolveCursorMode(el) {
       if (!el || el.nodeType !== 1) return 'default';
       if (el.closest(':disabled, .upcoming-locked, [aria-disabled="true"]')) return 'disabled';
-      if (el.closest('#tvTimelineBar, .tv-timeline-bar')) return 'timeline';
+      if (el.closest('#tvTimelineBar, .tv-timeline-bar, #tvVolumeSlider, .tv-vol-slider-wrap')) return 'timeline';
       if (el.closest('input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]), textarea, [contenteditable="true"]')) return 'text';
       if (el.closest('.hero-peek')) return 'card';
       if (el.closest('button, a, label.switch-ui, select, [role="button"], .z01-seg, .z01-opt, .ep-btn, .side-tab, .m-rtab, .cat-pill, .nav-item, .user-chip, .cinema-preset-pill, .dm-friend-meta, .user-row')) return 'pointer';

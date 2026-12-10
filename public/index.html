@@ -14,7 +14,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://imagetmdb.com" crossorigin />
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_87" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_88" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -488,8 +488,11 @@
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
                           </span>
                         </button>
-                        <div class="tv-vol-slider-wrap">
-                          <input type="range" id="tvVolumeSlider" class="tv-vol-slider" min="0" max="100" step="1" value="100" aria-label="Громкость" title="Громкость" />
+                        <div class="tv-vol-slider-wrap" id="tvVolumeSlider" role="slider" tabindex="0" aria-label="Громкость" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" title="Громкость">
+                          <div class="tv-vol-track" id="tvVolumeTrack">
+                            <div class="tv-vol-fill" id="tvVolumeFill"></div>
+                            <div class="tv-vol-thumb" id="tvVolumeThumb"></div>
+                          </div>
                         </div>
                         <span class="tv-vol-pct" id="tvVolumeLabel">100%</span>
                       </div>
@@ -1566,11 +1569,11 @@
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_87';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_88';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_87';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_88';
       document.body.appendChild(s);
     })();
   </script>
