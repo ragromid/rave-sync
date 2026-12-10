@@ -5331,8 +5331,13 @@
     const isHls = media.streamType === 'hls' || /\.m3u8?(\?|$)/i.test(streamUrl);
     const isSameOriginStream = streamUrl.startsWith('/') || streamUrl.startsWith(window.location.origin);
 
-    // Only set crossorigin="anonymous" on same-origin/proxied streams when Web Audio features (boost, 3D audio, or bass ambient) are active so direct non-CORS streams never lose audio!
-    if (isSameOriginStream && (currentVolumeMultiplier > 1.01 || currentAudioMode !== 'standard' || bassAmbientEnabled)) {
+    // Only set crossorigin="anonymous" on same-origin/proxied streams when Web Audio / FX features are active so direct non-CORS streams never lose audio!
+    const fxNeedsCors = currentVolumeMultiplier > 1.01
+      || currentAudioMode !== 'standard'
+      || bassAmbientEnabled
+      || localStorage.getItem('oulo_fx_haptic') !== '0'
+      || localStorage.getItem('oulo_smarthome_enabled') === '1';
+    if (isSameOriginStream && fxNeedsCors) {
       video.setAttribute('crossorigin', 'anonymous');
     } else if (!audioBoostGain) {
       video.removeAttribute('crossorigin');
@@ -6475,20 +6480,23 @@
     applyAudioMode(btn.dataset.audioMode || 'standard', true);
   });
 
-  // Auto-attach unified Web Audio graph on playback when user wants 3D audio, boost, or bass-reactive ambient
+  // Auto-attach unified Web Audio graph on playback when user wants 3D audio, boost, bass-reactive ambient, or mobile haptics/smart home
   function tryAttachAudioEngineOnPlayback(fromGesture = false) {
     if (state.currentView !== 'room') return;
-    if (currentAudioMode === 'standard' && !bassAmbientEnabled && currentVolumeMultiplier <= 1.01) return;
+    const fxWantsLive = !!(window.__ouloFxEngine && window.__ouloFxEngine.needsLiveSubBass());
+    if (currentAudioMode === 'standard' && !bassAmbientEnabled && !fxWantsLive && currentVolumeMultiplier <= 1.01) return;
     if (!canUseWebAudioBoost()) return;
     initAudioBoosterIfSafe({ passive: !fromGesture });
   }
   mainVideo.addEventListener('play', () => tryAttachAudioEngineOnPlayback(false));
   mainVideo.addEventListener('playing', () => tryAttachAudioEngineOnPlayback(false));
-  window.addEventListener('pointerdown', () => {
+  const wakeAudioOnGesture = () => {
     if (state.currentView === 'room' && !audioBoostGain && !mainVideo.paused && !mainVideo.ended) {
       tryAttachAudioEngineOnPlayback(true);
     }
-  }, { passive: true });
+  };
+  window.addEventListener('pointerdown', wakeAudioOnGesture, { passive: true });
+  window.addEventListener('touchstart', wakeAudioOnGesture, { passive: true });
   syncAudioModeUi();
 
   function setLocalVolume(targetVol, sendToOwnTv = false, opts = {}) {
@@ -10112,13 +10120,22 @@
       resetBassPulseVisual();
     }
 
+    function shouldRunSubBassDetector() {
+      if (document.hidden || state.currentView !== 'room') return false;
+      if (mainVideo.paused || mainVideo.ended) return false;
+      if (state.room?.media?.streamType === 'youtube' || state.room?.media?.youtubeId) return false;
+      const ambNeeds = isAmbientAllowed() && bassAmbientEnabled;
+      const fxNeeds = !!(window.__ouloFxEngine && window.__ouloFxEngine.needsLiveSubBass());
+      return ambNeeds || fxNeeds;
+    }
+
     function runBassReactiveTick(now) {
       bassRaf = 0;
-      if (!isAmbientAllowed() || !bassAmbientEnabled || mainVideo.paused || mainVideo.ended) {
+      if (!shouldRunSubBassDetector()) {
         resetBassPulseVisual();
         return;
       }
-      // Schedule next tick only while playback & ambient are active
+      // Schedule next tick while playback & either Ambilight-bass or Mobile Haptics/SmartHome needs sub-bass
       bassRaf = requestAnimationFrame(runBassReactiveTick);
       if (now - lastBassTick < 30) return; // ~33fps lightweight cadence
       lastBassTick = now;
@@ -10156,7 +10173,8 @@
         if (visualPunch < 0.008) visualPunch = 0;
       }
 
-      if (visualPunch > 0.008) {
+      const allowCanvasPulse = isAmbientAllowed() && bassAmbientEnabled;
+      if (allowCanvasPulse && visualPunch > 0.008) {
         if (!wasBassPulsing) {
           wasBassPulsing = true;
           canvas.classList.add('bass-pulsing');
@@ -10166,21 +10184,21 @@
         const op = Math.min(1, baseOp + visualPunch * 0.22);
         canvas.style.transform = `scale(${scale.toFixed(4)})`;
         canvas.style.opacity = op.toFixed(3);
-
-        // Feed live bass hits into unified 4D FX router (Smartphone Vibration + WLED + HA) when no WebVTT track is active
-        if (targetPunch > 0.58 && now - lastHapticAt > 480) {
-          lastHapticAt = now;
-          if (window.__ouloFxEngine && !window.__ouloFxEngine.hasActiveVttTrack()) {
-            const isExplosion = targetPunch > 0.80;
-            window.__ouloFxEngine.dispatchLiveCue({
-              type: isExplosion ? 'explosion' : 'bass',
-              intensity: Math.round(targetPunch * 100) / 100,
-              haptic: isExplosion ? 'explosion' : 'bass'
-            });
-          }
-        }
       } else {
         resetBassPulseVisual();
+      }
+
+      // Feed live bass hits into unified 4D FX router (Android Haptics / iOS Kinetic / WLED / HA) even in fullscreen & mobile landscape!
+      if (targetPunch > 0.56 && now - lastHapticAt > 460) {
+        lastHapticAt = now;
+        if (window.__ouloFxEngine && !window.__ouloFxEngine.hasActiveVttTrack()) {
+          const isExplosion = targetPunch > 0.78;
+          window.__ouloFxEngine.dispatchLiveCue({
+            type: isExplosion ? 'explosion' : 'bass',
+            intensity: Math.round(targetPunch * 100) / 100,
+            haptic: isExplosion ? 'explosion' : 'bass'
+          });
+        }
       }
     }
 
@@ -10206,7 +10224,7 @@
     };
 
     function startBassReactiveLoop() {
-      if (!isAmbientAllowed() || !bassAmbientEnabled || mainVideo.paused || mainVideo.ended) {
+      if (!shouldRunSubBassDetector()) {
         stopBassReactiveLoop();
         return;
       }
@@ -10232,19 +10250,168 @@
       return true;
     }
 
-    function syncVideoAspectRatio() {
+    // --- SMART AUTO-LETTERBOX CROP (detects & removes baked-in CinemaScope black bars inside 16:9 streams) ---
+    const lbCanvas = document.createElement('canvas');
+    lbCanvas.width = 64;
+    lbCanvas.height = 72;
+    const lbCtx = lbCanvas.getContext('2d', { willReadFrequently: true, alpha: false }) || lbCanvas.getContext('2d');
+    let detectedLetterboxFrac = 0;
+    let pendingLetterboxFrac = 0;
+    let pendingLetterboxHits = 0;
+    let letterboxScanTimer = null;
+
+    function resetLetterboxCrop() {
+      detectedLetterboxFrac = 0;
+      pendingLetterboxFrac = 0;
+      pendingLetterboxHits = 0;
+      if (playerWrap) {
+        playerWrap.classList.remove('letterbox-cropped');
+        playerWrap.style.removeProperty('--lb-zoom');
+      }
+    }
+
+    function applyVideoAspectWithCrop() {
       if (!playerWrap || !mainVideo) return;
       const vw = mainVideo.videoWidth || 0;
       const vh = mainVideo.videoHeight || 0;
       if (vw > 0 && vh > 0) {
-        const ar = Math.min(2.45, Math.max(1.33, vw / vh));
-        playerWrap.style.aspectRatio = `${vw} / ${vh}`;
+        const effVh = detectedLetterboxFrac > 0.04 ? Math.max(1, Math.round(vh * (1 - 2 * detectedLetterboxFrac))) : vh;
+        const ar = Math.min(2.48, Math.max(1.33, vw / effVh));
+        playerWrap.style.aspectRatio = `${vw} / ${effVh}`;
         playerWrap.style.setProperty('--vid-ar', ar.toFixed(4));
+        if (detectedLetterboxFrac > 0.04) {
+          const zoom = Math.min(1.42, 1 / (1 - 2 * detectedLetterboxFrac));
+          playerWrap.classList.add('letterbox-cropped');
+          playerWrap.style.setProperty('--lb-zoom', zoom.toFixed(4));
+        } else {
+          playerWrap.classList.remove('letterbox-cropped');
+          playerWrap.style.removeProperty('--lb-zoom');
+        }
       } else {
         playerWrap.style.aspectRatio = '';
         playerWrap.style.removeProperty('--vid-ar');
+        resetLetterboxCrop();
       }
+      refreshCachedRect();
       if (hasPaintedFrame) paintAmbientFrame(true, 1);
+    }
+
+    function detectAndCropLetterboxBars() {
+      if (!lbCtx || !mainVideo || mainVideo.readyState < 2 || mainVideo.videoWidth === 0 || mainVideo.videoHeight === 0) return;
+      if (state.room?.media?.streamType === 'youtube' || state.room?.media?.youtubeId) return;
+      const vw = mainVideo.videoWidth;
+      const vh = mainVideo.videoHeight;
+      // Already native CinemaScope (e.g. 1920x800) -> no baked-in bars
+      if (vw / vh >= 2.08) {
+        if (detectedLetterboxFrac > 0) {
+          resetLetterboxCrop();
+          applyVideoAspectWithCrop();
+        }
+        return;
+      }
+
+      const w = lbCanvas.width;
+      const h = lbCanvas.height;
+      let data = null;
+      try {
+        lbCtx.drawImage(mainVideo, 0, 0, w, h);
+        data = lbCtx.getImageData(0, 0, w, h).data;
+      } catch {
+        return; // Cross-origin non-CORS stream: keep native aspect cleanly
+      }
+
+      // 1. Ensure center active region (25%..75%) is not a dark fade-to-black frame
+      let midLumaSum = 0;
+      let midCount = 0;
+      const yStart = Math.floor(h * 0.25);
+      const yEnd = Math.floor(h * 0.75);
+      for (let y = yStart; y < yEnd; y++) {
+        for (let x = 4; x < w - 4; x += 2) {
+          const idx = (y * w + x) * 4;
+          midLumaSum += 0.2126 * data[idx] + 0.7152 * data[idx + 1] + 0.0722 * data[idx + 2];
+          midCount++;
+        }
+      }
+      const midAvgLuma = midCount ? (midLumaSum / midCount) : 0;
+      if (midAvgLuma < 24) return; // Skip dark scenes to prevent false cropping
+
+      const isRowBlack = (y) => {
+        let darkPx = 0;
+        let totalPx = 0;
+        let lumaSum = 0;
+        for (let x = 3; x < w - 3; x++) {
+          const idx = (y * w + x) * 4;
+          const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+          const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          lumaSum += l;
+          if (r <= 24 && g <= 24 && b <= 24) darkPx++;
+          totalPx++;
+        }
+        return totalPx > 0 && (darkPx / totalPx) >= 0.94 && (lumaSum / totalPx) <= 13;
+      };
+
+      let topRows = 0;
+      const maxScan = Math.floor(h * 0.24);
+      while (topRows < maxScan && isRowBlack(topRows)) topRows++;
+
+      let botRows = 0;
+      while (botRows < maxScan && isRowBlack(h - 1 - botRows)) botRows++;
+
+      const topFrac = topRows / h;
+      const botFrac = botRows / h;
+      const symmetric = Math.abs(topFrac - botFrac) <= 0.035;
+      const barFrac = Math.min(topFrac, botFrac);
+
+      let candidate = 0;
+      if (symmetric && barFrac >= 0.055 && barFrac <= 0.20) {
+        candidate = Math.max(0, barFrac - 0.006);
+      } else if (topFrac < 0.025 || botFrac < 0.025) {
+        candidate = 0; // Active full-frame IMAX scene!
+      } else {
+        return; // Asymmetric (e.g. dark sky or floor): keep current state
+      }
+
+      if (Math.abs(candidate - detectedLetterboxFrac) < 0.018) {
+        pendingLetterboxHits = 0;
+        return;
+      }
+      if (Math.abs(candidate - pendingLetterboxFrac) < 0.025) {
+        pendingLetterboxHits++;
+      } else {
+        pendingLetterboxFrac = candidate;
+        pendingLetterboxHits = 1;
+      }
+
+      // Require 2 consecutive bright frame confirmations so intro logos/credits never cause jumpy aspect shifts
+      if (pendingLetterboxHits >= 2) {
+        detectedLetterboxFrac = candidate;
+        pendingLetterboxHits = 0;
+        applyVideoAspectWithCrop();
+      }
+    }
+
+    function stopLetterboxScanner() {
+      if (letterboxScanTimer) {
+        clearInterval(letterboxScanTimer);
+        letterboxScanTimer = null;
+      }
+    }
+
+    function startLetterboxScanner() {
+      stopLetterboxScanner();
+      if (document.hidden || state.currentView !== 'room' || mainVideo.paused || mainVideo.ended) return;
+      setTimeout(detectAndCropLetterboxBars, 650);
+      letterboxScanTimer = setInterval(() => {
+        if (document.hidden || mainVideo.paused || mainVideo.ended) {
+          stopLetterboxScanner();
+          return;
+        }
+        detectAndCropLetterboxBars();
+      }, 2400);
+    }
+
+    function syncVideoAspectRatio() {
+      applyVideoAspectWithCrop();
     }
 
     function syncAmbientUiState() {
@@ -10295,7 +10462,8 @@
       // Crop baked-in CinemaScope black letterbox bars when sampling so top/bottom glow is always vibrant
       const vw = mainVideo.videoWidth;
       const vh = mainVideo.videoHeight;
-      const cropY = (vw / vh) < 2.0 ? Math.round(vh * 0.12) : Math.round(vh * 0.03);
+      const baseCropFrac = detectedLetterboxFrac > 0.04 ? (detectedLetterboxFrac + 0.02) : ((vw / vh) < 2.0 ? 0.12 : 0.03);
+      const cropY = Math.round(vh * baseCropFrac);
       const cropX = Math.round(vw * 0.03);
       const sw = Math.max(1, vw - cropX * 2);
       const sh = Math.max(1, vh - cropY * 2);
@@ -10332,11 +10500,16 @@
         clearInterval(ambientTimer);
         ambientTimer = null;
       }
+      stopLetterboxScanner();
       stopBassReactiveLoop();
     }
 
     function startAmbientLoop() {
       stopAmbientLoop();
+      if (!mainVideo.paused && !mainVideo.ended) {
+        startLetterboxScanner();
+        startBassReactiveLoop();
+      }
       if (!isAmbientAllowed()) {
         syncAmbientUiState();
         return;
@@ -10346,13 +10519,12 @@
         // 220ms EMA blend (globalAlpha=0.22): smooth Ambilight color glide with half the GPU canvas load
         ambientTimer = setInterval(() => {
           if (!isAmbientAllowed() || mainVideo.paused || mainVideo.ended) {
-            stopAmbientLoop();
+            if (ambientTimer) { clearInterval(ambientTimer); ambientTimer = null; }
             if (!isAmbientAllowed()) canvas.classList.remove('active');
             return;
           }
           paintAmbientFrame(false, 0.22);
         }, 220);
-        startBassReactiveLoop();
       }
     }
 
@@ -10381,11 +10553,15 @@
     });
     mainVideo.addEventListener('play', () => startAmbientLoop());
     mainVideo.addEventListener('playing', () => startAmbientLoop());
-    mainVideo.addEventListener('seeked', () => paintAmbientFrame(true, 0.5));
+    mainVideo.addEventListener('seeked', () => {
+      paintAmbientFrame(true, 0.5);
+      setTimeout(detectAndCropLetterboxBars, 350);
+    });
     mainVideo.addEventListener('pause', () => stopAmbientLoop());
     mainVideo.addEventListener('ended', () => stopAmbientLoop());
     mainVideo.addEventListener('emptied', () => {
       stopAmbientLoop();
+      resetLetterboxCrop();
       hasPaintedFrame = false;
       canvas.classList.remove('active');
     });
@@ -10904,7 +11080,13 @@
     const markersBox = $('tvFxMarkers');
 
     const hapticToggle = $('roomHapticToggle');
+    const hapticSub = $('roomHapticSub');
     const hapticStrengthGroup = $('roomHapticStrengthGroup');
+    const playerWrapEl = $('playerWrapper');
+
+    const isIOSDevice = /iP(?:hone|ad|od)/i.test(navigator.userAgent || '')
+      || (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
+    const hasNativeVibrate = typeof navigator.vibrate === 'function' && !isIOSDevice;
 
     const smartHomeToggle = $('roomSmartHomeToggle');
     const smartHomeBox = $('smartHomeConfigBox');
@@ -10976,31 +11158,61 @@
       if (markersBox) markersBox.innerHTML = '';
     }
 
-    // --- 1. SMARTPHONE WEB VIBRATION API (NO GAMEPAD) ---
-    function triggerSmartphoneHaptic(cue) {
-      if (!hapticEnabled) return;
-      if (typeof navigator.vibrate !== 'function') return;
+    // --- 1. SMARTPHONE WEB VIBRATION API (ANDROID) + KINETIC SCREEN IMPACT FALLBACK (iPHONE / iOS) ---
+    let thumpTimer = null;
+    function triggerKineticScreenThump(intensity, mult) {
+      if (!playerWrapEl || prefersReducedMotion()) return;
+      const px = Math.max(1.2, Math.min(4.2, 2.2 * mult * (0.65 + intensity * 0.45)));
+      playerWrapEl.style.setProperty('--fx-thump-px', `${px.toFixed(1)}px`);
+      playerWrapEl.classList.remove('fx-thump');
+      void playerWrapEl.offsetWidth;
+      playerWrapEl.classList.add('fx-thump');
+      clearTimeout(thumpTimer);
+      thumpTimer = setTimeout(() => {
+        playerWrapEl.classList.remove('fx-thump');
+      }, 220);
+    }
+
+    function triggerSmartphoneHaptic(cue, fromUserTest = false) {
+      if (!hapticEnabled) return false;
       const now = Date.now();
-      if (now - lastHapticFxAt < 280) return;
+      if (!fromUserTest && now - lastHapticFxAt < 280) return false;
 
       const mult = hapticLevel === 'strong' ? 1.45 : (hapticLevel === 'light' ? 0.65 : 1.0);
       const intensity = Math.max(0.35, Math.min(1, Number(cue?.intensity) || 0.75));
       const kind = String(cue?.haptic || cue?.type || 'bass').toLowerCase();
 
       let basePattern = null;
-      if (kind === 'explosion') basePattern = [45, 24, 92, 28, 52];
-      else if (kind === 'gunshot') basePattern = [24, 18, 18];
-      else if (kind === 'thunder') basePattern = [36, 28, 74, 36, 40];
-      else if (kind === 'flash') basePattern = [18];
-      else if (kind === 'bass') basePattern = [32];
-      if (!basePattern) return;
+      if (kind === 'explosion') basePattern = [55, 26, 110, 30, 62];
+      else if (kind === 'gunshot') basePattern = [28, 18, 22];
+      else if (kind === 'thunder') basePattern = [42, 28, 84, 36, 46];
+      else if (kind === 'flash') basePattern = [22];
+      else if (kind === 'bass') basePattern = [38];
+      if (!basePattern) return false;
 
-      const scaled = basePattern.map((ms, idx) => {
-        if (idx % 2 === 1) return ms; // keep pauses crisp
-        return Math.max(10, Math.min(220, Math.round(ms * mult * (0.65 + intensity * 0.45))));
-      });
       lastHapticFxAt = now;
-      try { navigator.vibrate(scaled); } catch {}
+
+      if (hasNativeVibrate) {
+        const scaled = basePattern.map((ms, idx) => {
+          if (idx % 2 === 1) return ms; // keep pauses crisp
+          return Math.max(14, Math.min(260, Math.round(ms * mult * (0.65 + intensity * 0.45))));
+        });
+        try {
+          const ok = navigator.vibrate(scaled);
+          if (fromUserTest && ok === false) {
+            showToast('Вибрация заблокирована системой (проверьте режим «Без звука» или энергосбережение)');
+          }
+          return ok !== false;
+        } catch {
+          return false;
+        }
+      }
+
+      // iPhone / iOS (Apple blocks navigator.vibrate in WebKit) or desktop: deliver subtle kinetic screen thump on major impacts
+      if (kind === 'explosion' || kind === 'gunshot' || kind === 'thunder' || fromUserTest) {
+        triggerKineticScreenThump(intensity, mult);
+      }
+      return false;
     }
 
     // --- 2. SMART HOME LIGHTING: WLED JSON API + HOME ASSISTANT WEBHOOK (NO PHILIPS HUE) ---
@@ -11367,6 +11579,15 @@
     // --- 6. UI WIRING ---
     function syncUi() {
       if (hapticToggle) hapticToggle.checked = hapticEnabled;
+      if (hapticSub) {
+        if (isIOSDevice) {
+          hapticSub.textContent = tr('На iPhone Apple блокирует вибрацию в браузере — работает кино-импульс экрана');
+        } else if (!hasNativeVibrate) {
+          hapticSub.textContent = tr('На ПК работает визуальный кино-импульс при взрывах');
+        } else {
+          hapticSub.textContent = tr('Тактильная отдача при выстрелах и взрывах (Web Vibration)');
+        }
+      }
       if (hapticStrengthGroup) {
         hapticStrengthGroup.classList.toggle('disabled-row', !hapticEnabled);
         hapticStrengthGroup.querySelectorAll('[data-haptic-level]').forEach(btn => {
@@ -11434,8 +11655,12 @@
         rgb: [255, 108, 28],
         haptic: 'explosion'
       };
-      dispatchCinemaFxCue(testCue, true);
-      showToast(label);
+      if (typeof window.__ouloTriggerAmbientFxPulse === 'function') {
+        window.__ouloTriggerAmbientFxPulse(testCue.intensity);
+      }
+      triggerSmartphoneHaptic(testCue, true);
+      dispatchSmartHomeCue(testCue);
+      showToast(isIOSDevice ? 'Тест 4D-эффекта: кино-импульс (Apple iOS блокирует вибрацию в браузере)' : label);
     }
 
     testBtn?.addEventListener('click', () => runFxTestCue('Тест 4D-эффекта: взрыв + вибрация + свет'));
@@ -11496,6 +11721,7 @@
     window.__ouloFxEngine = {
       clearTrack,
       hasActiveVttTrack: () => !!(activeTrackEl && activeCueCount > 0),
+      needsLiveSubBass: () => !(activeTrackEl && activeCueCount > 0) && (hapticEnabled || smartHomeEnabled),
       dispatchLiveCue: (cue) => dispatchCinemaFxCue(cue, false),
       syncSceneColor,
       onMediaChanged: (media) => {

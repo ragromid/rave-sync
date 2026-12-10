@@ -14,7 +14,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://imagetmdb.com" crossorigin />
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_101" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_102" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -1421,7 +1421,7 @@
                 <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M2 8v8"/><path d="M22 8v8"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
                 <div class="settings-item-info">
                   <span class="settings-item-title">Вибрация смартфона</span>
-                  <span class="settings-item-sub">Тактильная отдача при выстрелах и взрывах (Web Vibration)</span>
+                  <span class="settings-item-sub" id="roomHapticSub">Тактильная отдача при выстрелах и взрывах (Web Vibration)</span>
                 </div>
               </div>
               <label class="switch-ui">
@@ -1696,11 +1696,11 @@
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_101';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_102';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_101';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_102';
       document.body.appendChild(s);
     })();
   </script>

@@ -7750,6 +7750,26 @@ body.in-room-view[data-pic-preset="oled"] .yt-cinematics-canvas-full.active {
   color: rgba(255, 255, 255, 0.52);
   flex: 1;
 }
+
+/* Auto-Letterbox Crop (removes baked-in 2.39:1 top/bottom black bars inside 16:9 streams) */
+.player-wrapper.letterbox-cropped:not(:fullscreen):not(:-webkit-full-screen) video {
+  object-fit: cover !important;
+}
+body.mobile-landscape .player-wrapper.letterbox-cropped video {
+  transform: scale(var(--lb-zoom, 1));
+  transform-origin: center center;
+}
+
+/* Kinetic Screen Impact (tactile visual thump fallback on iPhone/iOS where Apple blocks Web Vibration API) */
+@keyframes ouloFxThump {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  22%  { transform: translate3d(0, var(--fx-thump-px, 2px), 0) scale(1.006); }
+  55%  { transform: translate3d(0, calc(var(--fx-thump-px, 2px) * -0.5), 0) scale(1.002); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+.player-wrapper.fx-thump {
+  animation: ouloFxThump 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
 .cinema-preset-pill {
   height: 32px;
   padding: 0 8px;
