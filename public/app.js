@@ -3619,27 +3619,116 @@
     joinRoomByCode(code);
   });
 
-  // Custom link (YouTube / MP4 / M3U8)
+  // Custom link (YouTube / MP4 / M3U8 / M3U playlists)
+  let pendingM3uFileText = '';
+  let pendingM3uFileName = '';
+  function resetCustomLinkModalInputs() {
+    pendingM3uFileText = '';
+    pendingM3uFileName = '';
+    if ($('customLinkUrl')) $('customLinkUrl').value = '';
+    if ($('customLinkTitle')) $('customLinkTitle').value = '';
+    if ($('customLinkM3uFile')) $('customLinkM3uFile').value = '';
+    if ($('customLinkM3uFileName')) {
+      $('customLinkM3uFileName').textContent = '';
+      $('customLinkM3uFileName').classList.add('hidden');
+    }
+  }
   function openCustomLinkModal() {
+    resetCustomLinkModalInputs();
     openModal('customLinkModal');
   }
   $('customLinkBtn')?.addEventListener('click', openCustomLinkModal);
   $('openLinkFromRoomBtn')?.addEventListener('click', openCustomLinkModal);
   $('openCatalogFromRoomBtn')?.addEventListener('click', () => switchView('explore'));
+  $('customLinkM3uFileBtn')?.addEventListener('click', () => $('customLinkM3uFile')?.click());
+  $('customLinkM3uFile')?.addEventListener('change', async (e) => {
+    const file = e.target?.files?.[0];
+    if (!file) return;
+    if (file.size > 4 * 1024 * 1024) {
+      showToast('Файл плейлиста слишком большой (макс. 4 МБ)');
+      return;
+    }
+    try {
+      pendingM3uFileText = await file.text();
+      pendingM3uFileName = file.name || 'playlist.m3u';
+      if ($('customLinkM3uFileName')) {
+        $('customLinkM3uFileName').textContent = `Файл: ${pendingM3uFileName}`;
+        $('customLinkM3uFileName').classList.remove('hidden');
+      }
+      if ($('customLinkTitle') && !$('customLinkTitle').value.trim()) {
+        $('customLinkTitle').value = pendingM3uFileName.replace(/\.(m3u8?|txt)$/i, '');
+      }
+    } catch {
+      showToast('Не удалось прочитать M3U-файл');
+    }
+  });
 
   function extractYouTubeId(url) {
     const m = String(url || '').match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
     return m && /^[A-Za-z0-9_-]{11}$/.test(m[1]) ? m[1] : null;
   }
 
-  async function handleLaunchCustomVideo(rawUrl, customTitle) {
+  async function broadcastOrCreateDirectRoom(media, roomTitle) {
+    if (state.room) {
+      switchView('room');
+      state.room.media = media;
+      state.room.playback = { playing: true, currentTime: 0, rate: 1, updatedAt: Date.now() };
+      loadMediaIntoPlayer(media, { playing: true, currentTime: 0 });
+      if (socket.connected) {
+        socket.emit('room:set_media', { roomCode: state.room.code, media, initialTime: 0, playing: true });
+      } else {
+        await api(`/api/rooms/${encodeURIComponent(state.room.code)}/sync`, {
+          method: 'POST',
+          body: JSON.stringify({ media })
+        }).catch(() => {});
+      }
+    } else {
+      const res = await api('/api/rooms', {
+        method: 'POST',
+        body: JSON.stringify({ name: roomTitle || media.title || 'Видео по ссылке', isPublic: false, media })
+      });
+      await joinRoomByCode(res.room.code);
+    }
+  }
+
+  async function playM3uPlaylistItem(itemIdx, broadcast = true) {
+    const pl = state.m3uPlaylist;
+    if (!pl || !pl.items[itemIdx]) return;
+    pl.activeIdx = itemIdx;
+    pl.openDropdown = '';
+    const it = pl.items[itemIdx];
+    const media = {
+      type: 'm3u',
+      title: it.title || pl.title || 'M3U поток',
+      balancerName: it.group || 'M3U',
+      rawUrl: it.url,
+      proxyUrl: it.proxyUrl || '',
+      recommendedUrl: state.proxyMode === 'always' && it.proxyUrl ? it.proxyUrl : (it.url || it.proxyUrl),
+      streamUrl: state.proxyMode === 'always' && it.proxyUrl ? it.proxyUrl : (it.url || it.proxyUrl),
+      streamType: it.streamType || 'hls',
+      poster: it.logo || ''
+    };
+    renderZ01Panel();
+    if (broadcast) {
+      await broadcastOrCreateDirectRoom(media, pl.title || it.title);
+    } else {
+      loadMediaIntoPlayer(media, { playing: true, currentTime: 0 });
+    }
+    if ($('z01Panel')) $('z01Panel').classList.remove('hidden');
+    renderZ01Panel();
+  }
+
+  async function handleLaunchCustomVideo(rawUrl, customTitle, rawM3uText = '') {
     if (!(await ensureAuthenticated())) return;
-    if (!rawUrl) return;
+    if (!rawUrl && !rawM3uText) {
+      showToast('Вставьте ссылку или выберите файл .m3u');
+      return;
+    }
 
     closeModal('customLinkModal');
     closeModal('authModal');
 
-    if (/rezka/i.test(rawUrl)) {
+    if (rawUrl && /rezka/i.test(rawUrl)) {
       try {
         setPlayerOverlay(true, true, 'Загружаем HDRezka...');
         const details = await api(`/api/rezka/details?url=${encodeURIComponent(rawUrl)}`);
@@ -3664,37 +3753,86 @@
       return;
     }
 
-    const ytId = extractYouTubeId(rawUrl);
-    const isHls = /\.m3u8(\?|$)/i.test(rawUrl);
+    const ytId = rawUrl ? extractYouTubeId(rawUrl) : null;
+    const looksLikeM3u = !!rawM3uText || (!ytId && (/\.m3u8?(\?|$)/i.test(rawUrl) || /[?&](?:type|format)=m3u/i.test(rawUrl) || /\/playlist\.m3u/i.test(rawUrl)));
+
+    if (looksLikeM3u) {
+      try {
+        if (state.room) switchView('room');
+        setPlayerOverlay(true, true, 'Загружаем M3U плейлист...');
+        const parsed = await api('/api/m3u/parse', {
+          method: 'POST',
+          timeoutMs: 18000,
+          body: JSON.stringify(rawM3uText ? { text: rawM3uText, url: rawUrl } : { url: rawUrl })
+        });
+
+        if (parsed.kind === 'playlist' && Array.isArray(parsed.items) && parsed.items.length > 0) {
+          if (parsed.items.length === 1) {
+            state.m3uPlaylist = null;
+            const only = parsed.items[0];
+            const media = {
+              type: 'direct',
+              title: customTitle !== 'Видео по ссылке' ? customTitle : (only.title || customTitle),
+              rawUrl: only.url,
+              proxyUrl: only.proxyUrl || '',
+              recommendedUrl: state.proxyMode === 'always' && only.proxyUrl ? only.proxyUrl : (only.url || only.proxyUrl),
+              streamUrl: state.proxyMode === 'always' && only.proxyUrl ? only.proxyUrl : (only.url || only.proxyUrl),
+              streamType: only.streamType || 'hls'
+            };
+            await broadcastOrCreateDirectRoom(media, media.title);
+          } else {
+            state.z01.sources = [];
+            state.z01.videos = [];
+            state.m3uPlaylist = {
+              title: customTitle || 'M3U Плейлист',
+              groups: parsed.groups || [],
+              activeGroup: 'Все',
+              items: parsed.items,
+              activeIdx: 0,
+              openDropdown: ''
+            };
+            await playM3uPlaylistItem(0, true);
+            showToast(`M3U загружен: ${parsed.items.length} потоков`);
+          }
+          return;
+        }
+
+        // Single HLS or direct stream resolved from .m3u/.m3u8 URL
+        state.m3uPlaylist = null;
+        const streamTarget = parsed.url || rawUrl;
+        const proxyTarget = parsed.proxyUrl || '';
+        const chosenUrl = state.proxyMode === 'always' && proxyTarget ? proxyTarget : streamTarget;
+        const media = {
+          type: 'direct',
+          title: customTitle,
+          rawUrl: streamTarget,
+          proxyUrl: proxyTarget,
+          recommendedUrl: chosenUrl,
+          streamUrl: chosenUrl,
+          streamType: parsed.streamType || 'hls'
+        };
+        await broadcastOrCreateDirectRoom(media, customTitle);
+        return;
+      } catch (err) {
+        setPlayerOverlay(false, false, '');
+        showToast('Ошибка M3U: ' + (err.message || 'не удалось загрузить'));
+        return;
+      }
+    }
+
+    state.m3uPlaylist = null;
+    const isHls = /\.m3u8?(\?|$)/i.test(rawUrl);
     const media = {
       type: ytId ? 'youtube' : 'direct',
       title: customTitle,
       streamUrl: rawUrl,
+      rawUrl: rawUrl,
       youtubeId: ytId || '',
       streamType: ytId ? 'youtube' : (isHls ? 'hls' : 'mp4')
     };
 
     try {
-      if (state.room) {
-        switchView('room');
-        socket.emit('room:set_media', { media });
-        if (!socket.connected) {
-          const r = await api(`/api/rooms/${encodeURIComponent(state.room.code)}/sync`, {
-            method: 'POST',
-            body: JSON.stringify({ media })
-          });
-          if (r.room) {
-            state.room = r.room;
-            loadMediaIntoPlayer(r.room.media, r.room.playback);
-          }
-        }
-      } else {
-        const res = await api('/api/rooms', {
-          method: 'POST',
-          body: JSON.stringify({ name: customTitle, isPublic: false, media })
-        });
-        await joinRoomByCode(res.room.code);
-      }
+      await broadcastOrCreateDirectRoom(media, customTitle);
     } catch (err) {
       showToast('Не удалось запустить видео: ' + (err.message || 'ошибка сети'));
     }
@@ -3703,10 +3841,10 @@
   $('customLinkForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const rawUrl = $('customLinkUrl').value.trim();
-    const customTitle = $('customLinkTitle').value.trim() || 'Видео по ссылке';
-    $('customLinkUrl').value = '';
-    $('customLinkTitle').value = '';
-    handleLaunchCustomVideo(rawUrl, customTitle);
+    const m3uText = pendingM3uFileText;
+    const customTitle = $('customLinkTitle').value.trim() || (pendingM3uFileName ? pendingM3uFileName.replace(/\.(m3u8?|txt)$/i, '') : 'Видео по ссылке');
+    resetCustomLinkModalInputs();
+    handleLaunchCustomVideo(rawUrl, customTitle, m3uText);
   });
 
   // ================= Z01 ONLINE ENGINE IN ROOM (WITH RACE PROTECTION & PROGRESS RESTORE) =================
@@ -3727,6 +3865,7 @@
 
   async function loadZ01ForMovieInRoom(movie, autoBroadcastFirstStream = false) {
     if (!movie) return;
+    state.m3uPlaylist = null;
     const { seq, signal } = beginZ01Request();
     $('z01Panel').classList.remove('hidden');
     setPlayerOverlay(true, true, `Опрашиваем источники для «${movie.title}»...`);
@@ -4122,6 +4261,78 @@
     const epStrip = $('z01EpisodesStrip');
     segBox.innerHTML = '';
     dropGrid.innerHTML = '';
+
+    // Custom M3U multi-channel / multi-item playlist UI inside #z01Panel
+    if (state.m3uPlaylist && Array.isArray(state.m3uPlaylist.items) && state.m3uPlaylist.items.length > 1) {
+      const pl = state.m3uPlaylist;
+      const curItem = pl.items[pl.activeIdx] || pl.items[0];
+      const filtered = pl.activeGroup && pl.activeGroup !== 'Все'
+        ? pl.items.filter(x => x.group === pl.activeGroup)
+        : pl.items;
+
+      if (pl.groups.length > 1) {
+        const gBtn = document.createElement('button');
+        gBtn.type = 'button';
+        gBtn.className = `z01-seg${pl.openDropdown === 'm3u_group' ? ' open' : ''}`;
+        gBtn.innerHTML = `<span class="z01-seg-label">ГРУППА</span><span class="z01-seg-val"><span class="z01-tag">M3U</span>${esc(pl.activeGroup || 'Все')}</span>`;
+        gBtn.addEventListener('click', () => {
+          pl.openDropdown = pl.openDropdown === 'm3u_group' ? '' : 'm3u_group';
+          renderZ01Panel();
+        });
+        segBox.appendChild(gBtn);
+      }
+
+      const cBtn = document.createElement('button');
+      cBtn.type = 'button';
+      cBtn.className = `z01-seg${pl.openDropdown === 'm3u_item' ? ' open' : ''}`;
+      cBtn.innerHTML = `<span class="z01-seg-label">ПЛЕЙЛИСТ (${filtered.length})</span><span class="z01-seg-val">${esc(curItem?.title || 'Поток')}</span>`;
+      cBtn.addEventListener('click', () => {
+        pl.openDropdown = pl.openDropdown === 'm3u_item' ? '' : 'm3u_item';
+        renderZ01Panel();
+      });
+      segBox.appendChild(cBtn);
+
+      if (pl.openDropdown === 'm3u_group') {
+        dropGrid.classList.remove('hidden');
+        ['Все', ...pl.groups].forEach(grp => {
+          const opt = document.createElement('button');
+          opt.type = 'button';
+          opt.className = `z01-opt${pl.activeGroup === grp ? ' active' : ''}`;
+          opt.textContent = grp;
+          opt.addEventListener('click', () => {
+            pl.activeGroup = grp;
+            pl.openDropdown = '';
+            renderZ01Panel();
+          });
+          dropGrid.appendChild(opt);
+        });
+      } else if (pl.openDropdown === 'm3u_item') {
+        dropGrid.classList.remove('hidden');
+        filtered.slice(0, 120).forEach(it => {
+          const opt = document.createElement('button');
+          opt.type = 'button';
+          opt.className = `z01-opt${pl.activeIdx === it.index ? ' active' : ''}`;
+          opt.textContent = `${it.index + 1}. ${it.title}`;
+          opt.addEventListener('click', () => playM3uPlaylistItem(it.index, true));
+          dropGrid.appendChild(opt);
+        });
+      } else {
+        dropGrid.classList.add('hidden');
+      }
+
+      epStrip.innerHTML = '';
+      epStrip.classList.remove('hidden');
+      filtered.slice(0, 80).forEach(it => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `ep-btn${pl.activeIdx === it.index ? ' active' : ''}`;
+        b.textContent = it.title.length > 26 ? it.title.slice(0, 25) + '…' : it.title;
+        b.title = it.title;
+        b.addEventListener('click', () => playM3uPlaylistItem(it.index, true));
+        epStrip.appendChild(b);
+      });
+      return;
+    }
 
     const { sources, activeSourceKey, seasons, activeSeasonIdx, voices, activeVoiceIdx, videos, activeVideoIdx, qualities, activeQuality, openDropdown } = state.z01;
 
@@ -4788,9 +4999,9 @@
       return;
     }
 
-    // Case 2: HLS (.m3u8) or MP4 stream
+    // Case 2: HLS (.m3u8 / .m3u) or MP4 stream
     const streamUrl = pickStreamUrl(media);
-    const isHls = media.streamType === 'hls' || /\.m3u8(\?|$)/i.test(streamUrl);
+    const isHls = media.streamType === 'hls' || /\.m3u8?(\?|$)/i.test(streamUrl);
     const isSameOriginStream = streamUrl.startsWith('/') || streamUrl.startsWith(window.location.origin);
 
     // Only set crossorigin="anonymous" on same-origin/proxied streams when boost is active so direct non-CORS streams never lose audio!

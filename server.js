@@ -1783,10 +1783,10 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       return res.status(200).send(vttText);
     }
 
-    // Check if this is an HLS M3U8 playlist (including SetPlay/FastPlay .txt / manifest.php HLS manifests)
+    // Check if this is an HLS M3U8/M3U playlist (including SetPlay/FastPlay .txt / manifest.php HLS manifests)
     const isM3u8 =
-      /mpegurl|m3u8/i.test(contentType) ||
-      /\.m3u8(\?|$)|\/manifests\/|manifest\.php|\/__stream\/hls/i.test(finalTargetUrl);
+      /mpegurl|m3u8|audio\/x-mpegurl/i.test(contentType) ||
+      /\.m3u8?(\?|$)|\/manifests\/|manifest\.php|\/__stream\/hls/i.test(finalTargetUrl);
 
     if (isM3u8) {
       const buf = Buffer.from(await upstream.arrayBuffer());
@@ -1903,6 +1903,167 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       const status = /запрещ|подпис|некоррект/i.test(e.message || '') ? 403 : 502;
       res.status(status).send('Stream proxy error: ' + e.message);
     }
+  }
+});
+
+// ================= M3U / M3U8 PLAYLIST & STREAM PARSER =================
+function parseM3uPlaylistText(rawText, baseUrl = '') {
+  const text = String(rawText || '').replace(/^\uFEFF/, '');
+  const lines = text.split(/\r?\n/);
+
+  // Detect real HLS media/master stream vs multi-channel/video M3U playlist
+  const isHlsManifest =
+    /^#EXT-X-(?:STREAM-INF|TARGETDURATION|MEDIA-SEQUENCE|ENDLIST|PLAYLIST-TYPE|KEY|MAP|BYTERANGE)/m.test(text);
+  if (isHlsManifest) {
+    return { kind: 'hls', items: [], groups: [] };
+  }
+
+  let base = null;
+  if (baseUrl) {
+    try { base = new URL(baseUrl); } catch {}
+  }
+
+  const items = [];
+  const groupSet = new Set();
+  let curTitle = '';
+  let curGroup = '';
+  let curLogo = '';
+  let curHeaders = {};
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith('#EXTINF')) {
+      const groupMatch = line.match(/group-title="([^"]*)"/i);
+      const logoMatch = line.match(/tvg-logo="([^"]*)"/i);
+      const nameAttr = line.match(/tvg-name="([^"]*)"/i);
+      const commaIdx = line.lastIndexOf(',');
+      const tailTitle = commaIdx >= 0 ? line.slice(commaIdx + 1).trim() : '';
+      curTitle = tailTitle || (nameAttr ? nameAttr[1].trim() : '');
+      curGroup = groupMatch ? groupMatch[1].trim() : '';
+      curLogo = logoMatch ? logoMatch[1].trim() : '';
+      continue;
+    }
+    if (line.startsWith('#EXTGRP:')) {
+      curGroup = line.slice(8).trim();
+      continue;
+    }
+    if (line.startsWith('#EXTVLCOPT:')) {
+      const opt = line.slice(11).trim();
+      const refM = opt.match(/^http-referrer=(.+)$/i);
+      const uaM = opt.match(/^http-user-agent=(.+)$/i);
+      if (refM) curHeaders.Referer = refM[1].trim();
+      if (uaM) curHeaders['User-Agent'] = uaM[1].trim();
+      continue;
+    }
+    if (line.startsWith('#')) continue;
+
+    // Resolve stream URL (must be http/https)
+    let resolvedUrl = '';
+    try {
+      const u = base ? new URL(line, base) : new URL(line);
+      if (u.protocol === 'http:' || u.protocol === 'https:') {
+        resolvedUrl = u.toString();
+      }
+    } catch {}
+
+    if (resolvedUrl) {
+      const idx = items.length;
+      const streamType = /\.(?:mp4|webm|mkv|mov)(\?|$)/i.test(resolvedUrl) ? 'mp4' : 'hls';
+      const hdrObj = Object.keys(curHeaders).length > 0 ? { ...curHeaders } : null;
+      const title = curTitle || `Поток ${idx + 1}`;
+      const group = curGroup || 'Плейлист';
+      groupSet.add(group);
+      items.push({
+        index: idx,
+        title,
+        group,
+        logo: /^https?:\/\//i.test(curLogo) ? curLogo : '',
+        url: resolvedUrl,
+        proxyUrl: buildProxyStreamUrl(resolvedUrl, hdrObj),
+        streamType
+      });
+      if (items.length >= 500) break;
+    }
+
+    curTitle = '';
+    curGroup = '';
+    curLogo = '';
+    curHeaders = {};
+  }
+
+  return { kind: 'playlist', items, groups: Array.from(groupSet) };
+}
+
+app.post('/api/m3u/parse', async (req, res) => {
+  try {
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    const rawText = typeof req.body?.text === 'string' ? req.body.text : '';
+    if (!rawUrl && !rawText) {
+      return res.status(400).json({ error: 'Укажите URL или загрузите файл .m3u' });
+    }
+
+    if (rawText) {
+      if (rawText.length > 4 * 1024 * 1024) {
+        return res.status(413).json({ error: 'Файл плейлиста слишком большой (макс. 4 МБ)' });
+      }
+      const parsed = parseM3uPlaylistText(rawText, rawUrl);
+      if (parsed.kind === 'playlist' && !parsed.items.length) {
+        return res.status(400).json({ error: 'В M3U-файле не найдено рабочих http/https потоков' });
+      }
+      return res.json(parsed);
+    }
+
+    const { response: upstream, finalUrl } = await safeFetchPublic(rawUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Accept': '*/*'
+      },
+      signal: AbortSignal.timeout(12000)
+    }, { allowHttp: true, maxRedirects: 5 });
+
+    if (!upstream.ok) {
+      return res.status(502).json({ error: `Источник вернул HTTP ${upstream.status}` });
+    }
+
+    const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+    const contentLen = parseInt(upstream.headers.get('content-length') || '0', 10) || 0;
+    const isBinaryVideo = /^video\//i.test(ct) || /\.(?:mp4|webm|mkv|mov)(\?|$)/i.test(finalUrl) || contentLen > 4 * 1024 * 1024;
+    if (isBinaryVideo) {
+      try { upstream.body?.cancel(); } catch {}
+      return res.json({
+        kind: 'direct',
+        url: finalUrl,
+        proxyUrl: buildProxyStreamUrl(finalUrl),
+        streamType: 'mp4'
+      });
+    }
+
+    const text = await upstream.text();
+    const parsed = parseM3uPlaylistText(text, finalUrl);
+    if (parsed.kind === 'hls') {
+      return res.json({
+        kind: 'hls',
+        url: finalUrl,
+        proxyUrl: buildProxyStreamUrl(finalUrl),
+        streamType: 'hls'
+      });
+    }
+    if (!parsed.items.length) {
+      // Fallback: treat URL as direct HLS/stream if it wasn't parseable as a multi-entry M3U
+      return res.json({
+        kind: 'hls',
+        url: finalUrl,
+        proxyUrl: buildProxyStreamUrl(finalUrl),
+        streamType: /\.(?:mp4|webm)(\?|$)/i.test(finalUrl) ? 'mp4' : 'hls'
+      });
+    }
+    return res.json({
+      ...parsed,
+      sourceUrl: finalUrl
+    });
+  } catch (e) {
+    res.status(400).json({ error: e.message || 'Не удалось разобрать M3U' });
   }
 });
 

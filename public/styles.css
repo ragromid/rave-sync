@@ -8494,6 +8494,19 @@ video::cue {
   font-weight: 700;
   color: #fde68a;
 }
+.m3u-file-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.m3u-file-name {
+  font-size: 0.78rem;
+  color: var(--accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .modal-similar-wrap {
   margin-top: 18px;
 }

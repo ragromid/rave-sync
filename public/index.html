@@ -14,7 +14,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://imagetmdb.com" crossorigin />
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_97" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_98" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -1130,15 +1130,20 @@
     <div class="modal-card small-modal-card">
       <button class="modal-close" data-close="customLinkModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       <h3>Своя ссылка на видео</h3>
-      <p class="modal-hint">Поддерживаются ссылки YouTube, прямые потоки HLS (.m3u8) и видео (.mp4)</p>
+      <p class="modal-hint">Поддерживаются YouTube, HLS-потоки (.m3u8), плейлисты (.m3u) и видео (.mp4)</p>
       <form id="customLinkForm" class="auth-form">
         <div class="form-group">
           <label for="customLinkTitle">Название (необязательно)</label>
-          <input type="text" id="customLinkTitle" placeholder="Видео по ссылке" />
+          <input type="text" id="customLinkTitle" placeholder="Видео или плейлист по ссылке" />
         </div>
         <div class="form-group">
-          <label for="customLinkUrl">URL видео</label>
-          <input type="url" id="customLinkUrl" required placeholder="https://..." />
+          <label for="customLinkUrl">URL видео или .m3u плейлиста</label>
+          <input type="url" id="customLinkUrl" placeholder="https://... (.mp4, .m3u8, .m3u, YouTube)" />
+        </div>
+        <div class="m3u-file-row">
+          <input type="file" id="customLinkM3uFile" accept=".m3u,.m3u8,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain" class="hidden" />
+          <button type="button" id="customLinkM3uFileBtn" class="btn glass full">Загрузить файл .m3u / .m3u8</button>
+          <span id="customLinkM3uFileName" class="m3u-file-name hidden"></span>
         </div>
         <button type="submit" class="btn primary full">Запустить просмотр</button>
       </form>
@@ -1569,11 +1574,11 @@
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_97';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_98';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_97';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_98';
       document.body.appendChild(s);
     })();
   </script>
