@@ -11494,6 +11494,13 @@
     const fileInput = $('fxFileInput');
     const testBtn = $('fxTestBtn');
     const markersBox = $('tvFxMarkers');
+    const progressBox = $('fxAnalyzeProgressBox');
+    const progressLabel = $('fxAnalyzeProgressLabel');
+    const progressPct = $('fxAnalyzeProgressPct');
+    const progressFill = $('fxAnalyzeProgressFill');
+    const livePill = $('fxLiveProgressPill');
+    const livePillText = $('fxLiveProgressText');
+    const livePillFill = $('fxLiveProgressFill');
 
     const hapticToggle = $('roomHapticToggle');
     const hapticSub = $('roomHapticSub');
@@ -11558,11 +11565,33 @@
       return url ? `url:${url.slice(0, 260)}` : '';
     }
 
+    function setFxProgressUi(visible, pct = 0, analyzedSec = 0, totalSec = 0, stage = 'scanning') {
+      const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+      if (!visible) {
+        progressBox?.classList.add('hidden');
+        livePill?.classList.add('hidden');
+        return;
+      }
+      const stageText = stage === 'detecting' ? tr('Ищем взрывы и вспышки...') : tr('Сканируем фильм...');
+      const timeSuffix = (totalSec > 10 && analyzedSec > 0)
+        ? ` (${formatTvTime(Math.min(analyzedSec, totalSec))} / ${formatTvTime(totalSec)})`
+        : '';
+      progressBox?.classList.remove('hidden');
+      if (progressLabel) progressLabel.textContent = `${stageText}${timeSuffix}`;
+      if (progressPct) progressPct.textContent = `${clamped}%`;
+      if (progressFill) progressFill.style.width = `${Math.max(3, clamped)}%`;
+
+      livePill?.classList.remove('hidden');
+      if (livePillText) livePillText.textContent = `4D-эффекты: ${clamped}%${timeSuffix}`;
+      if (livePillFill) livePillFill.style.width = `${Math.max(3, clamped)}%`;
+    }
+
     function clearTrack() {
       clearTimeout(pollTimer);
       pollTimer = null;
       firedCueKeys.clear();
       activeCueCount = 0;
+      setFxProgressUi(false);
       if (activeTrackEl) {
         try { activeTrackEl.remove(); } catch {}
         activeTrackEl = null;
@@ -11813,19 +11842,31 @@
       if (!Number.isFinite(dur) || dur <= 1) return;
       markersBox.innerHTML = '';
       const cues = textTrack.cues;
-      const frag = document.createDocumentFragment();
-      let rendered = 0;
-      for (let i = 0; i < cues.length && rendered < 160; i++) {
+      // Bucket across 240 evenly spaced slots across the ENTIRE 0%..100% movie duration (never truncates after intro!)
+      const SLOTS = 240;
+      const rank = { explosion: 3, flash: 2, gunshot: 1 };
+      const slots = new Array(SLOTS);
+      for (let i = 0; i < cues.length; i++) {
         let data = null;
         try { data = JSON.parse(cues[i].text); } catch { continue; }
         const t = String(data?.type || '');
-        if (t !== 'explosion' && t !== 'flash' && t !== 'gunshot') continue;
+        const r = rank[t] || 0;
+        if (!r) continue;
         const pct = Math.max(0, Math.min(100, (cues[i].startTime / dur) * 100));
+        const slotIdx = Math.min(SLOTS - 1, Math.floor((pct / 100) * SLOTS));
+        const cur = slots[slotIdx];
+        if (!cur || r > cur.r || (r === cur.r && (Number(data.intensity) || 0) > cur.intensity)) {
+          slots[slotIdx] = { type: t, pct, r, intensity: Number(data.intensity) || 0.7 };
+        }
+      }
+      const frag = document.createDocumentFragment();
+      for (let s = 0; s < SLOTS; s++) {
+        const item = slots[s];
+        if (!item) continue;
         const dot = document.createElement('span');
-        dot.className = `tv-fx-dot fx-${t}`;
-        dot.style.left = `${pct.toFixed(2)}%`;
+        dot.className = `tv-fx-dot fx-${item.type}`;
+        dot.style.left = `${item.pct.toFixed(2)}%`;
         frag.appendChild(dot);
-        rendered++;
       }
       markersBox.appendChild(frag);
     }
@@ -11901,21 +11942,27 @@
         if (data.status === 'ready' && data.vttUrl) {
           clearTimeout(pollTimer);
           pollTimer = null;
+          setFxProgressUi(false);
           if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
           mountFxMetadataTrack(data.vttUrl, data.cueCount || 0);
           if (autoPoll) {
-            showToast(`4D-разметка готова: ${data.cueCount || 0} эффектов`);
+            showToast(`4D-разметка готова: ${data.cueCount || 0} эффектов по всему видео`);
           }
         } else if (data.status === 'analyzing') {
-          setStatusText('Анализируем аудио и сцены на сервере...');
-          if (analyzeBtn) { analyzeBtn.disabled = true; analyzeBtn.textContent = tr('Анализ...'); }
-          pollTimer = setTimeout(() => checkServerFxStatus(key, true), 3000);
+          const pct = Number(data.progress) || 2;
+          const totalSec = Number(data.totalSec) || (Number.isFinite(mainVideo.duration) ? mainVideo.duration : 0);
+          setFxProgressUi(true, pct, Number(data.analyzedSec) || 0, totalSec, data.stage || 'scanning');
+          setStatusText(`Анализ фильма: ${pct}%`);
+          if (analyzeBtn) { analyzeBtn.disabled = true; analyzeBtn.textContent = `${pct}%`; }
+          pollTimer = setTimeout(() => checkServerFxStatus(key, true), 1500);
         } else if (data.status === 'error') {
           clearTimeout(pollTimer);
           pollTimer = null;
+          setFxProgressUi(false);
           if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
           setStatusText('Живой анализ · авто-разметка недоступна для этого потока');
         } else {
+          setFxProgressUi(false);
           if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
           setStatusText('Живой анализ · нажмите «Авто-разметка» для точных таймингов');
         }
@@ -11926,12 +11973,14 @@
       const media = activeMediaRef || state.room?.media;
       const key = computeFxKey(media);
       const streamUrl = media ? pickStreamUrl(media) : '';
-      if (!key || !streamUrl || media?.youtubeId || media?.streamType === 'youtube') {
-        showToast('Авто-разметка доступна для фильмов и сериалов (MP4 / HLS)');
+      if (!key || !streamUrl || media?.youtubeId || media?.streamType === 'youtube' || media?.type === 'local') {
+        showToast('Авто-разметка доступна для онлайн-фильмов и загруженных в комнату видео');
         return;
       }
       activeFxKey = key;
-      if (analyzeBtn) { analyzeBtn.disabled = true; analyzeBtn.textContent = tr('Анализ...'); }
+      const knownDur = Number.isFinite(mainVideo.duration) && mainVideo.duration > 5 ? mainVideo.duration : 0;
+      if (analyzeBtn) { analyzeBtn.disabled = true; analyzeBtn.textContent = '1%'; }
+      setFxProgressUi(true, 2, 0, knownDur, 'scanning');
       setStatusText('Запускаем серверный анализ (аудио + сцены)...');
       try {
         const res = await fetch('/api/fx/analyze', {
@@ -11941,25 +11990,29 @@
             key,
             streamUrl,
             referer: media.referer || '',
-            title: media.title || ''
+            title: media.title || '',
+            duration: knownDur
           })
         });
         const data = await res.json();
         if (!res.ok) {
+          setFxProgressUi(false);
           if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
           setStatusText('Живой анализ · нажмите «Авто-разметка» для точных таймингов');
           showToast(data.error || 'Не удалось запустить анализ FX');
           return;
         }
         if (data.status === 'ready' && data.vttUrl) {
+          setFxProgressUi(false);
           if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
           mountFxMetadataTrack(data.vttUrl, data.cueCount || 0);
           showToast(`4D-разметка загружена: ${data.cueCount || 0} эффектов`);
         } else {
-          showToast('Сервер анализирует фильм — эффекты подключатся автоматически');
-          pollTimer = setTimeout(() => checkServerFxStatus(key, true), 3000);
+          showToast('Анализируем весь фильм — прогресс виден на плеере');
+          pollTimer = setTimeout(() => checkServerFxStatus(key, true), 1200);
         }
       } catch {
+        setFxProgressUi(false);
         if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
         showToast('Ошибка связи с сервером анализа');
       }

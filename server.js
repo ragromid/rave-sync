@@ -2172,9 +2172,21 @@ app.get('/api/fx/track/:hash.vtt', (req, res) => {
 app.get('/api/fx/status', (req, res) => {
   const hash = fxKeyToHash(req.query.key || '');
   if (!hash) return res.status(400).json({ error: 'key required' });
+  const job = fxJobs.get(hash);
+  if (job && job.status === 'analyzing') {
+    return res.json({
+      status: 'analyzing',
+      hash,
+      progress: job.progress || 0,
+      analyzedSec: job.analyzedSec || 0,
+      totalSec: job.totalSec || 0,
+      stage: job.stage || 'scanning',
+      startedAt: job.startedAt
+    });
+  }
   const filePath = getFxCachePath(hash);
   if (fs.existsSync(filePath)) {
-    let cueCount = fxJobs.get(hash)?.cueCount;
+    let cueCount = job?.cueCount;
     if (typeof cueCount !== 'number') {
       try { cueCount = countVttCues(fs.readFileSync(filePath, 'utf8')); } catch { cueCount = 0; }
     }
@@ -2182,12 +2194,9 @@ app.get('/api/fx/status', (req, res) => {
       status: 'ready',
       hash,
       vttUrl: `/api/fx/track/${hash}.vtt`,
-      cueCount
+      cueCount,
+      progress: 100
     });
-  }
-  const job = fxJobs.get(hash);
-  if (job && job.status === 'analyzing') {
-    return res.json({ status: 'analyzing', hash, startedAt: job.startedAt });
   }
   if (job && job.status === 'error') {
     return res.json({ status: 'error', hash, error: job.error || 'Analysis failed' });
@@ -2200,24 +2209,33 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
     const rawKey = String(req.body?.key || '').trim();
     const rawStream = String(req.body?.streamUrl || '').trim();
     const rawReferer = String(req.body?.referer || '').trim();
-    const skipVideo = !!req.body?.skipVideo;
+    const durationHint = Number(req.body?.duration) || 0;
+    const forceReanalyze = !!req.body?.force;
     const hash = fxKeyToHash(rawKey || rawStream);
     if (!hash || !rawStream) {
       return res.status(400).json({ error: 'Укажите key и streamUrl' });
     }
 
     const filePath = getFxCachePath(hash);
-    if (fs.existsSync(filePath)) {
+    if (!forceReanalyze && fs.existsSync(filePath)) {
       let cueCount = fxJobs.get(hash)?.cueCount;
       if (typeof cueCount !== 'number') {
         try { cueCount = countVttCues(fs.readFileSync(filePath, 'utf8')); } catch { cueCount = 0; }
       }
-      return res.json({ status: 'ready', hash, vttUrl: `/api/fx/track/${hash}.vtt`, cueCount });
+      return res.json({ status: 'ready', hash, vttUrl: `/api/fx/track/${hash}.vtt`, cueCount, progress: 100 });
     }
 
     const existing = fxJobs.get(hash);
     if (existing && existing.status === 'analyzing') {
-      return res.json({ status: 'analyzing', hash, startedAt: existing.startedAt });
+      return res.json({
+        status: 'analyzing',
+        hash,
+        progress: existing.progress || 0,
+        analyzedSec: existing.analyzedSec || 0,
+        totalSec: existing.totalSec || 0,
+        stage: existing.stage || 'scanning',
+        startedAt: existing.startedAt
+      });
     }
 
     let runningCount = 0;
@@ -2228,29 +2246,80 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
       return res.status(429).json({ error: 'Анализатор занят другим фильмом, попробуйте через минуту' });
     }
 
-    const { url: targetUrl, referer } = unwrapStreamUrlForAnalyzer(rawStream, rawReferer);
-    await assertSafePublicUrl(targetUrl, { allowHttp: true });
+    let targetInput = '';
+    let referer = '';
+    // Support analyzing user-uploaded local server videos directly from disk
+    const localUploadMatch = rawStream.match(/^\/api\/uploads\/stream\/([a-f0-9]{20,32}\.(?:mp4|m4v|webm|mov|mkv|ogg|ogv))$/i);
+    if (localUploadMatch) {
+      const localPath = path.join(USER_UPLOADS_DIR, localUploadMatch[1].toLowerCase());
+      if (!fs.existsSync(localPath)) {
+        return res.status(404).json({ error: 'Загруженное видео не найдено' });
+      }
+      targetInput = localPath;
+    } else {
+      const unwrapped = unwrapStreamUrlForAnalyzer(rawStream, rawReferer);
+      await assertSafePublicUrl(unwrapped.url, { allowHttp: true });
+      targetInput = unwrapped.url;
+      referer = unwrapped.referer;
+    }
 
     const scriptPath = path.join(__dirname, 'scripts', 'analyze_fx.py');
     if (!fs.existsSync(scriptPath)) {
       return res.status(500).json({ error: 'Скрипт анализатора не найден' });
     }
 
-    fxJobs.set(hash, { status: 'analyzing', startedAt: Date.now(), cueCount: 0 });
-    const pyArgs = [scriptPath, '--url', targetUrl, '--out', filePath];
+    if (forceReanalyze && fs.existsSync(filePath)) {
+      try { fs.unlinkSync(filePath); } catch {}
+    }
+
+    fxJobs.set(hash, {
+      status: 'analyzing',
+      startedAt: Date.now(),
+      cueCount: 0,
+      progress: 1,
+      analyzedSec: 0,
+      totalSec: durationHint > 0 ? durationHint : 0,
+      stage: 'scanning'
+    });
+    const pyArgs = [scriptPath, '--url', targetInput, '--out', filePath];
     if (referer) pyArgs.push('--referer', referer);
-    if (skipVideo) pyArgs.push('--skip-video');
+    if (Number.isFinite(durationHint) && durationHint > 5 && durationHint < 86400) {
+      pyArgs.push('--duration', String(Math.round(durationHint)));
+    }
 
     const pyCmd = process.platform === 'win32' ? 'python' : 'python3';
     const child = spawn(pyCmd, pyArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
+    let stdoutBuf = '';
+    let lastSummaryLine = '';
     let stderr = '';
-    child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
+    child.stdout.on('data', (d) => {
+      stdoutBuf += d.toString('utf8');
+      const lines = stdoutBuf.split('\n');
+      stdoutBuf = lines.pop() || '';
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        if (line.startsWith('PROGRESS ')) {
+          try {
+            const p = JSON.parse(line.slice(9));
+            const cur = fxJobs.get(hash);
+            if (cur && cur.status === 'analyzing') {
+              cur.progress = Math.max(cur.progress || 0, Number(p.pct) || 0);
+              if (typeof p.analyzedSec === 'number') cur.analyzedSec = p.analyzedSec;
+              if (typeof p.totalSec === 'number' && p.totalSec > 0) cur.totalSec = p.totalSec;
+              if (p.stage) cur.stage = String(p.stage);
+            }
+          } catch {}
+        } else {
+          lastSummaryLine = line;
+        }
+      }
+    });
     child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
 
     const hardKill = setTimeout(() => {
       try { child.kill('SIGKILL'); } catch {}
-    }, 125000);
+    }, 340000);
 
     child.on('error', (err) => {
       clearTimeout(hardKill);
@@ -2259,24 +2328,27 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
 
     child.on('close', (code) => {
       clearTimeout(hardKill);
+      if (stdoutBuf.trim() && !stdoutBuf.trim().startsWith('PROGRESS ')) {
+        lastSummaryLine = stdoutBuf.trim();
+      }
       if (code === 0 && fs.existsSync(filePath)) {
         let cueCount = 0;
         let duration = 0;
         try {
-          const parsed = JSON.parse(stdout.trim().split('\n').pop() || '{}');
+          const parsed = JSON.parse(lastSummaryLine || '{}');
           cueCount = Number(parsed.cueCount) || 0;
           duration = Number(parsed.duration) || 0;
         } catch {
           try { cueCount = countVttCues(fs.readFileSync(filePath, 'utf8')); } catch {}
         }
-        fxJobs.set(hash, { status: 'ready', cueCount, duration, finishedAt: Date.now() });
+        fxJobs.set(hash, { status: 'ready', cueCount, duration, progress: 100, finishedAt: Date.now() });
       } else {
-        const errText = (stdout || stderr || `exit_${code}`).trim().slice(0, 220);
+        const errText = (lastSummaryLine || stderr || `exit_${code}`).trim().slice(0, 220);
         fxJobs.set(hash, { status: 'error', error: errText });
       }
     });
 
-    return res.json({ status: 'analyzing', hash });
+    return res.json({ status: 'analyzing', hash, progress: 1 });
   } catch (e) {
     res.status(400).json({ error: e.message || 'Не удалось запустить анализ FX' });
   }

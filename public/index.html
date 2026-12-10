@@ -14,7 +14,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://imagetmdb.com" crossorigin />
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_105" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_106" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -409,6 +409,17 @@
 
                 <!-- Sync status badge -->
                 <div id="syncIndicator" class="sync-indicator hidden">Синхронизация...</div>
+
+                <!-- Live 4D FX Analysis Progress Pill -->
+                <div id="fxLiveProgressPill" class="fx-live-pill hidden" aria-live="polite">
+                  <div class="fx-live-pill-top">
+                    <span class="fx-live-dot"></span>
+                    <span id="fxLiveProgressText">4D-эффекты: 0%</span>
+                  </div>
+                  <div class="fx-live-pill-track">
+                    <div id="fxLiveProgressFill" class="fx-live-pill-fill" style="width:0%"></div>
+                  </div>
+                </div>
 
                 <!-- Smart Buffering Wait Banner -->
                 <div id="bufferingWaitBanner" class="buffering-wait-banner hidden">
@@ -1469,6 +1480,15 @@
                 </div>
               </div>
             </div>
+            <div id="fxAnalyzeProgressBox" class="fx-progress-box hidden">
+              <div class="fx-progress-head">
+                <span id="fxAnalyzeProgressLabel">Сканируем фильм...</span>
+                <span id="fxAnalyzeProgressPct" class="fx-progress-pct">0%</span>
+              </div>
+              <div class="fx-progress-track">
+                <div id="fxAnalyzeProgressFill" class="fx-progress-fill" style="width:0%"></div>
+              </div>
+            </div>
             <div class="fx-action-row">
               <button type="button" id="fxAnalyzeBtn" class="pill-btn tiny">Авто-разметка</button>
               <button type="button" id="fxUploadBtn" class="pill-btn tiny">Загрузить .vtt</button>
@@ -1771,11 +1791,11 @@
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_105';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_106';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_105';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_106';
       document.body.appendChild(s);
     })();
   </script>

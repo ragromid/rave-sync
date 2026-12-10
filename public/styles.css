@@ -7831,6 +7831,96 @@ body.in-room-view[data-pic-preset="oled"] .yt-cinematics-canvas-full.active {
   width: 100%;
   margin-top: 8px;
 }
+.fx-progress-box {
+  width: 100%;
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.fx-progress-box.hidden {
+  display: none;
+}
+.fx-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.76);
+}
+.fx-progress-pct {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--scene-accent, var(--accent));
+}
+.fx-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+.fx-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--scene-accent, var(--accent));
+  transition: width 0.35s ease;
+}
+
+/* Floating Player 4D FX Analysis Progress Pill */
+.fx-live-pill {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 168px;
+  max-width: 250px;
+  padding: 8px 12px 9px;
+  border-radius: 11px;
+  background: rgba(9, 12, 18, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+.fx-live-pill.hidden {
+  display: none;
+}
+.fx-live-pill-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.9);
+  white-space: nowrap;
+}
+.fx-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--scene-accent, var(--accent));
+  box-shadow: 0 0 8px var(--scene-accent, var(--accent));
+  flex-shrink: 0;
+  animation: syncDotPulse 1.2s ease-in-out infinite;
+}
+.fx-live-pill-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.fx-live-pill-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--scene-accent, var(--accent));
+  transition: width 0.35s ease;
+}
 .fx-action-row .pill-btn {
   justify-content: center;
   width: 100%;
