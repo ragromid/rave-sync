@@ -9375,9 +9375,9 @@
 
     let dynamicAccentEnabled = localStorage.getItem('oulo_dynamic_accent') !== '0';
     let cinemaTheaterEnabled = localStorage.getItem('oulo_cinema_theater') !== '0';
-    let activePicPreset = localStorage.getItem('oulo_picture_preset') || 'cinema';
+    let activePicPreset = localStorage.getItem('oulo_picture_preset') || 'original';
     if (!['original', 'cinema', 'night', 'oled'].includes(activePicPreset)) {
-      activePicPreset = 'cinema';
+      activePicPreset = 'original';
     }
 
     // --- 1. ADAPTIVE SCENE ACCENT (16x9 Perceptual Circular-Hue Sampler + RGB EMA) ---
@@ -9596,14 +9596,22 @@
       return true;
     }
 
+    let hallLightsDimmed = false;
+    function setHallLightsDimmed(dim) {
+      if (hallLightsDimmed === dim) return;
+      hallLightsDimmed = dim;
+      document.body.classList.toggle('cinema-lights-dim', dim);
+    }
+
     function wakeHallLights(reschedule = true) {
       clearTimeout(dimTimer);
       dimTimer = null;
-      document.body.classList.remove('cinema-lights-dim');
+      setHallLightsDimmed(false);
       if (reschedule && canDimHallLights()) {
         dimTimer = setTimeout(() => {
+          dimTimer = null;
           if (canDimHallLights()) {
-            document.body.classList.add('cinema-lights-dim');
+            setHallLightsDimmed(true);
           }
         }, 3500);
       }
@@ -9613,16 +9621,17 @@
       clearTimeout(dimTimer);
       dimTimer = null;
       if (!canDimHallLights()) {
-        document.body.classList.remove('cinema-lights-dim');
+        setHallLightsDimmed(false);
         return;
       }
       if (delayMs <= 0) {
-        document.body.classList.add('cinema-lights-dim');
+        setHallLightsDimmed(true);
         return;
       }
       dimTimer = setTimeout(() => {
+        dimTimer = null;
         if (canDimHallLights()) {
-          document.body.classList.add('cinema-lights-dim');
+          setHallLightsDimmed(true);
         }
       }, delayMs);
     }
@@ -9732,14 +9741,14 @@
 
     // Wake house lights smoothly when user interacts with surrounding panels; re-dim once cursor returns to video
     let lastDimMoveCheck = 0;
-    document.addEventListener('mousemove', (e) => {
+    document.addEventListener('pointermove', (e) => {
       if (!cinemaTheaterEnabled || state.currentView !== 'room') return;
       const now = Date.now();
-      if (now - lastDimMoveCheck < 140) return;
+      if (now - lastDimMoveCheck < 240) return;
       lastDimMoveCheck = now;
       if (isUserInteractingWithChrome(e.target)) {
-        wakeHallLights(true);
-      } else if (!document.body.classList.contains('cinema-lights-dim') && !dimTimer && canDimHallLights()) {
+        if (hallLightsDimmed || dimTimer) wakeHallLights(true);
+      } else if (!hallLightsDimmed && !dimTimer && canDimHallLights()) {
         scheduleHallDim(3500);
       }
     }, { passive: true });

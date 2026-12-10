@@ -7470,8 +7470,8 @@ body.in-room-view .user-chip .avatar-circle {
   width: 26px;
   height: 26px;
   font-size: 0.88rem;
-  filter: saturate(0.65) brightness(0.86);
-  transition: filter 0.24s ease;
+  opacity: 0.78;
+  transition: opacity 0.2s ease;
 }
 body.in-room-view .user-chip:hover {
   opacity: 1;
@@ -7480,7 +7480,7 @@ body.in-room-view .user-chip:hover {
   color: rgba(255, 255, 255, 0.92);
 }
 body.in-room-view .user-chip:hover .avatar-circle {
-  filter: none;
+  opacity: 1;
 }
 body.in-room-view .room-sidebar .sidebar-tabs {
   background: transparent;
@@ -7533,7 +7533,7 @@ body.in-room-view.dynamic-accent-on .z01-tag {
 body.in-room-view.dynamic-accent-on .z01-seg,
 body.in-room-view.dynamic-accent-on .z01-tool-btn {
   border-color: rgba(var(--scene-accent-rgb), 0.14);
-  transition: border-color 0.85s ease, background-color 0.2s ease, color 0.2s ease, box-shadow 0.85s ease;
+  transition: border-color 0.2s ease, background-color 0.18s ease, color 0.18s ease;
 }
 body.in-room-view.dynamic-accent-on .z01-seg:hover,
 body.in-room-view.dynamic-accent-on .z01-tool-btn:hover {
@@ -7593,23 +7593,24 @@ body.in-room-view.dynamic-accent-on #roomSettingsModal .settings-item-icon {
   border-color: rgba(var(--scene-accent-rgb), 0.34);
 }
 
-/* Cinema Theater: Lights-Out Dimmer (slowly dims surrounding house lights during playback) */
+/* Cinema Theater: Lights-Out Dimmer (100% compositor-only opacity; zero GPU filter/box-shadow repaints on container hover) */
 @media (min-width: 901px) {
   body.in-room-view .topbar,
   body.in-room-view .nav-rail,
   body.in-room-view .room-topbar,
   body.in-room-view .z01-panel,
   body.in-room-view .room-sidebar {
-    transition: opacity 0.45s ease, filter 0.45s ease, transform 0.26s var(--cinema-ease);
+    contain: style;
+    will-change: opacity;
+    transition: opacity 0.32s ease, transform 0.26s var(--cinema-ease);
   }
   body.in-room-view.cinema-lights-dim .topbar,
   body.in-room-view.cinema-lights-dim .nav-rail,
   body.in-room-view.cinema-lights-dim .room-topbar,
   body.in-room-view.cinema-lights-dim .z01-panel,
   body.in-room-view.cinema-lights-dim .room-sidebar {
-    opacity: 0.13;
-    filter: saturate(0.38);
-    transition: opacity 1.15s ease, filter 1.15s ease, transform 0.26s var(--cinema-ease);
+    opacity: 0.14;
+    transition: opacity 0.9s ease, transform 0.26s var(--cinema-ease);
   }
   body.in-room-view.cinema-lights-dim .topbar:hover,
   body.in-room-view.cinema-lights-dim .nav-rail:hover,
@@ -7619,11 +7620,7 @@ body.in-room-view.dynamic-accent-on #roomSettingsModal .settings-item-icon {
   body.in-room-view.cinema-lights-dim .room-sidebar:hover,
   body.in-room-view.cinema-lights-dim .room-sidebar:focus-within {
     opacity: 1;
-    filter: none;
-    transition: opacity 0.26s ease, filter 0.26s ease, transform 0.26s var(--cinema-ease);
-  }
-  body.in-room-view.cinema-lights-dim .room-stage .player-wrapper {
-    box-shadow: 0 24px 72px rgba(0, 0, 0, 0.92), 0 0 0 1px rgba(255, 255, 255, 0.04);
+    transition: opacity 0.22s ease, transform 0.26s var(--cinema-ease);
   }
 }
 
@@ -7825,8 +7822,9 @@ body.in-room-view.dynamic-accent-on .oulo-cursor-ring {
   border-radius: 50%;
   background: #F3F5F8;
   transform: scale(0.85);
+  will-change: transform, opacity;
   transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
-              background-color 0.45s ease,
+              background-color 0.25s ease,
               opacity 0.14s ease;
 }
 body.in-room-view.dynamic-accent-on .oulo-cursor-dot {
