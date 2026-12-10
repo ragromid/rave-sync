@@ -1611,6 +1611,51 @@
   let authMode = 'login';
   let pendingAvatarUrl = null; // null = unchanged, '' = removed, 'data:image/...' = new photo
 
+  function isUserPremium() {
+    if (!state.user) return false;
+    return !!(state.user.isPremium || state.user.isAdmin || String(state.user.username || '').toLowerCase() === 'rashid');
+  }
+
+  function updatePremiumUi() {
+    const pro = isUserPremium();
+    const proNav = $('openPremiumBtn');
+    const proNavLbl = $('headerProLabel');
+    const proChipBadge = $('headerUserProBadge');
+    const banner = $('premiumPlanBanner');
+    const statusTxt = $('premiumPlanStatusText');
+    const actionNote = $('premiumActionNote');
+    const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
+
+    if (proNav) proNav.classList.toggle('is-active-pro', pro);
+    if (proNavLbl) proNavLbl.textContent = pro ? 'PRO ✓' : 'PRO';
+    if (proChipBadge) proChipBadge.classList.toggle('hidden', !pro);
+    if (banner) banner.classList.toggle('is-pro', pro);
+    if (statusTxt) {
+      statusTxt.textContent = pro
+        ? tr('У вас активен тариф oulo PRO ✨ Все 8 4D-эффектов и AI-анализ открыты')
+        : tr('Текущий тариф: Базовый (Free) · Откройте 4D AI Кинотеатр');
+    }
+    if (actionNote) {
+      actionNote.textContent = pro
+        ? tr('Спасибо за поддержку oulo! AI-модели YAMNet и CLIP Vision готовы к работе.')
+        : tr('Активация oulo PRO сейчас доступна через администратора.');
+    }
+    if (typeof window.__ouloFxEngine?.onPremiumChanged === 'function') {
+      window.__ouloFxEngine.onPremiumChanged(pro);
+    }
+  }
+
+  function openPremiumModal(customDesc) {
+    updatePremiumUi();
+    const descEl = $('premiumStatusDesc');
+    if (descEl && customDesc) {
+      descEl.textContent = customDesc;
+    }
+    openModal('premiumModal');
+  }
+
+  $('openPremiumBtn')?.addEventListener('click', () => openPremiumModal());
+
   function updateHeaderUser() {
     if (state.user) {
       setAvatarElement($('headerUserAvatar'), state.user, '🦊');
@@ -1620,6 +1665,7 @@
       $('headerUserAvatar').style.background = '#00e676';
       $('headerUserName').textContent = 'Войти';
     }
+    updatePremiumUi();
   }
 
   function applyServerUserData(data) {
@@ -6470,6 +6516,8 @@
   let audioWidenerGain = null;
   let audioSubAnalyser = null;
   let audioFullAnalyser = null;
+  let audioLeftAnalyser = null;
+  let audioRightAnalyser = null;
   let audioResumeHooked = false;
 
   const savedVolRaw = parseFloat(localStorage.getItem('oulo_volume_multiplier') || '1.0');
@@ -6663,6 +6711,18 @@
       audioFullAnalyser.smoothingTimeConstant = 0.65;
       audioBoostSource.connect(warmLowpass);
       warmLowpass.connect(audioFullAnalyser);
+
+      //    c) Lightweight Stereo L/R tap for live directional Stereo Sweep 4D glow
+      const stereoTap = audioBoostCtx.createChannelSplitter(2);
+      audioLeftAnalyser = audioBoostCtx.createAnalyser();
+      audioLeftAnalyser.fftSize = 256;
+      audioLeftAnalyser.smoothingTimeConstant = 0.55;
+      audioRightAnalyser = audioBoostCtx.createAnalyser();
+      audioRightAnalyser.fftSize = 256;
+      audioRightAnalyser.smoothingTimeConstant = 0.55;
+      audioBoostSource.connect(stereoTap);
+      stereoTap.connect(audioLeftAnalyser, 0);
+      stereoTap.connect(audioRightAnalyser, 1);
 
       // 2. 3-band Cinema EQ
       audioEqLow = audioBoostCtx.createBiquadFilter();
@@ -10591,8 +10651,38 @@
           window.__ouloFxEngine.dispatchLiveCue({
             type: isExplosion ? 'explosion' : 'bass',
             intensity: Math.round(targetPunch * 100) / 100,
-            haptic: isExplosion ? 'explosion' : 'bass'
+            haptic: isExplosion ? 'explosion' : 'bass',
+            shockwave: isExplosion
           });
+        }
+      }
+
+      // Live Stereo L/R directional pan tap (feeds Stereo Sweep even before WebVTT is analyzed)
+      if (audioLeftAnalyser && audioRightAnalyser && window.__ouloFxEngine?.onLiveStereoPan && fullRms > 0.042) {
+        if (!runBassReactiveTick._lBuf || runBassReactiveTick._lBuf.length !== audioLeftAnalyser.fftSize) {
+          runBassReactiveTick._lBuf = new Uint8Array(audioLeftAnalyser.fftSize);
+          runBassReactiveTick._rBuf = new Uint8Array(audioRightAnalyser.fftSize);
+          runBassReactiveTick._lastPanAt = 0;
+        }
+        if (now - runBassReactiveTick._lastPanAt > 180) {
+          runBassReactiveTick._lastPanAt = now;
+          const lb = runBassReactiveTick._lBuf;
+          const rb = runBassReactiveTick._rBuf;
+          audioLeftAnalyser.getByteTimeDomainData(lb);
+          audioRightAnalyser.getByteTimeDomainData(rb);
+          let ls = 0; let rs = 0;
+          for (let i = 0; i < lb.length; i += 2) {
+            const lv = (lb[i] - 128) / 128;
+            const rv = (rb[i] - 128) / 128;
+            ls += lv * lv;
+            rs += rv * rv;
+          }
+          const lRms = Math.sqrt(ls / (lb.length * 0.5));
+          const rRms = Math.sqrt(rs / (rb.length * 0.5));
+          const pan = (rRms - lRms) / (rRms + lRms + 0.0005);
+          if (Math.abs(pan) >= 0.28) {
+            window.__ouloFxEngine.onLiveStereoPan(pan, Math.min(1, fullRms * 3.2));
+          }
         }
       }
     }
@@ -11529,9 +11619,10 @@
     syncCinemaTheaterUi();
   })();
 
-  // ================= 4D CINEMA FX ENGINE (HTML5 <track kind="metadata"> WebVTT + WLED + HOME ASSISTANT + WEB VIBRATION) =================
+  // ================= 4D AI CINEMA FX ENGINE (YAMNet + CLIP Vision WebVTT + 8 VISUAL FX + WLED/HA + HAPTICS) =================
   (function initCinema4dFxEngine() {
     const statusSub = $('fxTrackStatusSub');
+    const aiModelsSub = $('fxAiModelsSub');
     const analyzeBtn = $('fxAnalyzeBtn');
     const uploadBtn = $('fxUploadBtn');
     const fileInput = $('fxFileInput');
@@ -11544,6 +11635,21 @@
     const livePill = $('fxLiveProgressPill');
     const livePillText = $('fxLiveProgressText');
     const livePillFill = $('fxLiveProgressFill');
+
+    // 8-FX DOM Layers
+    const particlesCanvas = $('fxParticlesCanvas');
+    const projectorBeamEl = $('fxProjectorBeam');
+    const stereoGlowEl = $('fxStereoGlow');
+    const shockwaveEl = $('fxShockwaveRing');
+    const lightningEl = $('fxLightningLayer');
+    const heartbeatEl = $('fxHeartbeatVignette');
+    const flashBloomEl = $('fxFlashBloom');
+
+    // 4D FX Settings Toggles
+    const cinemaFxToggle = $('roomCinemaFxToggle');
+    const particlesToggle = $('roomParticlesToggle');
+    const projectorBeamToggle = $('roomProjectorBeamToggle');
+    const jumpscareToggle = $('roomJumpscareToggle');
 
     const hapticToggle = $('roomHapticToggle');
     const hapticSub = $('roomHapticSub');
@@ -11562,6 +11668,11 @@
     const haTokenInput = $('haTokenInput');
     const smartHomeHint = $('smartHomeHintText');
     const smartHomeTestBtn = $('smartHomeTestBtn');
+
+    let cinemaFxEnabled = localStorage.getItem('oulo_fx_cinema') !== '0';
+    let particlesEnabled = localStorage.getItem('oulo_fx_particles') !== '0';
+    let projectorBeamEnabled = localStorage.getItem('oulo_fx_beam') !== '0';
+    let jumpscareEnabled = localStorage.getItem('oulo_fx_jumpscare') !== '0';
 
     let hapticEnabled = localStorage.getItem('oulo_fx_haptic') !== '0';
     let hapticLevel = localStorage.getItem('oulo_fx_haptic_level') || 'medium';
@@ -11587,6 +11698,7 @@
     let lastWledFxReturnTimer = null;
     let lastHaFxAt = 0;
     let lastHapticFxAt = 0;
+    let aiModelsChecked = false;
 
     function tr(s) {
       return typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s;
@@ -11595,6 +11707,374 @@
     function setStatusText(text) {
       if (statusSub) statusSub.textContent = tr(text);
     }
+
+    function canRunProVisualFx(forceDemo = false) {
+      if (state.tvMode || prefersReducedMotion()) return false;
+      if (document.hidden || state.currentView !== 'room') return false;
+      if (document.fullscreenElement || document.webkitFullscreenElement) return false;
+      if (!forceDemo && !isUserPremium()) return false;
+      return true;
+    }
+
+    // Fetch installed AI models status from server once
+    function checkServerAiModels() {
+      if (aiModelsChecked || !aiModelsSub) return;
+      aiModelsChecked = true;
+      fetch('/api/fx/models', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (!data || !aiModelsSub) return;
+          const names = [];
+          if (data.yamnet?.installed) names.push('YAMNet');
+          if (data.vision?.installed) names.push('CLIP Vision');
+          aiModelsSub.textContent = names.length
+            ? `AI: ${names.join(' + ')} ${tr('активны на сервере')}`
+            : tr('AI: базовый DSP-режим');
+        })
+        .catch(() => {});
+    }
+
+    // --- A. 8 CINEMA VISUAL EFFECTS ENGINE (PURE GPU + STRICT OUTSIDE-VIDEO PARTICLES) ---
+    let stereoTimer = null;
+    let lastStereoAt = 0;
+    function triggerStereoSweep(pan, rgb = null, intensity = 0.75, forceDemo = false) {
+      if (!stereoGlowEl || (!forceDemo && !cinemaFxEnabled) || !canRunProVisualFx(forceDemo)) return;
+      const now = Date.now();
+      if (!forceDemo && now - lastStereoAt < 260) return;
+      lastStereoAt = now;
+      const dir = pan >= 0 ? 'right' : 'left';
+      const col = Array.isArray(rgb) && rgb.length === 3 ? rgb : lastSceneRgb;
+      const op = Math.max(0.32, Math.min(0.88, 0.35 + Math.abs(pan) * 0.45 * intensity));
+      stereoGlowEl.style.setProperty('--fx-sweep-rgb', `${col[0]}, ${col[1]}, ${col[2]}`);
+      stereoGlowEl.style.setProperty('--fx-sweep-op', op.toFixed(2));
+      stereoGlowEl.classList.remove('sweep-left', 'sweep-right');
+      void stereoGlowEl.offsetWidth;
+      stereoGlowEl.classList.add(dir === 'right' ? 'sweep-right' : 'sweep-left');
+      clearTimeout(stereoTimer);
+      stereoTimer = setTimeout(() => {
+        stereoGlowEl.classList.remove('sweep-left', 'sweep-right');
+      }, 420);
+    }
+
+    let shockwaveTimer = null;
+    function triggerShockwave(rgb = [255, 128, 46], intensity = 0.85, forceDemo = false) {
+      if (!shockwaveEl || (!forceDemo && !cinemaFxEnabled) || !canRunProVisualFx(forceDemo)) return;
+      const rect = playerWrapEl ? playerWrapEl.getBoundingClientRect() : null;
+      if (rect && rect.width > 60 && rect.height > 60) {
+        shockwaveEl.style.setProperty('--fx-sw-x', `${Math.round(rect.left + rect.width * 0.5)}px`);
+        shockwaveEl.style.setProperty('--fx-sw-y', `${Math.round(rect.top + rect.height * 0.5)}px`);
+        shockwaveEl.style.setProperty('--fx-sw-w', `${Math.round(rect.width)}px`);
+        shockwaveEl.style.setProperty('--fx-sw-h', `${Math.round(rect.height)}px`);
+      }
+      const col = Array.isArray(rgb) && rgb.length === 3 ? rgb : [255, 128, 46];
+      shockwaveEl.style.setProperty('--fx-sw-rgb', `${col[0]}, ${col[1]}, ${col[2]}`);
+      shockwaveEl.classList.remove('firing');
+      void shockwaveEl.offsetWidth;
+      shockwaveEl.classList.add('firing');
+      clearTimeout(shockwaveTimer);
+      shockwaveTimer = setTimeout(() => shockwaveEl.classList.remove('firing'), 650);
+      triggerKineticScreenThump(intensity, 1.0);
+      burstExplosionSparks(Math.round(14 + intensity * 12), col, forceDemo);
+    }
+
+    let lightningTimer = null;
+    function triggerLightning(intensity = 0.9, forceDemo = false) {
+      if (!lightningEl || (!forceDemo && !cinemaFxEnabled) || !canRunProVisualFx(forceDemo)) return;
+      lightningEl.classList.remove('firing');
+      void lightningEl.offsetWidth;
+      lightningEl.classList.add('firing');
+      clearTimeout(lightningTimer);
+      lightningTimer = setTimeout(() => lightningEl.classList.remove('firing'), 600);
+      pulseProjectorBeam(forceDemo);
+      triggerFlashBloom([214, 236, 255], Math.min(1, intensity * 0.85), forceDemo);
+    }
+
+    let heartbeatTimer = null;
+    function triggerHeartbeat(intensity = 0.75, forceDemo = false) {
+      if (!heartbeatEl || (!forceDemo && !cinemaFxEnabled) || !canRunProVisualFx(forceDemo)) return;
+      heartbeatEl.classList.remove('firing');
+      void heartbeatEl.offsetWidth;
+      heartbeatEl.classList.add('firing');
+      clearTimeout(heartbeatTimer);
+      heartbeatTimer = setTimeout(() => heartbeatEl.classList.remove('firing'), 2150);
+    }
+
+    let flashBloomTimer = null;
+    function triggerFlashBloom(rgb = [255, 245, 232], intensity = 0.8, forceDemo = false) {
+      if (!flashBloomEl || (!forceDemo && !cinemaFxEnabled) || !canRunProVisualFx(forceDemo)) return;
+      const col = Array.isArray(rgb) && rgb.length === 3 ? rgb : [255, 245, 232];
+      flashBloomEl.style.setProperty('--fx-bloom-rgb', `${col[0]}, ${col[1]}, ${col[2]}`);
+      flashBloomEl.classList.remove('firing');
+      void flashBloomEl.offsetWidth;
+      flashBloomEl.classList.add('firing');
+      clearTimeout(flashBloomTimer);
+      flashBloomTimer = setTimeout(() => flashBloomEl.classList.remove('firing'), 780);
+      pulseProjectorBeam(forceDemo);
+    }
+
+    let jumpscareTimer = null;
+    function triggerJumpscare(intensity = 0.95, forceDemo = false) {
+      if (!playerWrapEl || (!forceDemo && (!cinemaFxEnabled || !jumpscareEnabled)) || !canRunProVisualFx(forceDemo)) return;
+      playerWrapEl.classList.remove('fx-jumpscare');
+      void playerWrapEl.offsetWidth;
+      playerWrapEl.classList.add('fx-jumpscare');
+      clearTimeout(jumpscareTimer);
+      jumpscareTimer = setTimeout(() => playerWrapEl.classList.remove('fx-jumpscare'), 390);
+      triggerFlashBloom([255, 236, 242], intensity, forceDemo);
+    }
+
+    let beamPulseTimer = null;
+    function syncProjectorBeamState() {
+      if (!projectorBeamEl) return;
+      const shouldShow = projectorBeamEnabled && cinemaFxEnabled && canRunProVisualFx(false)
+        && mainVideo && !mainVideo.paused && !mainVideo.ended && !!state.loadedStreamKey;
+      projectorBeamEl.classList.toggle('active', !!shouldShow);
+    }
+    function pulseProjectorBeam(forceDemo = false) {
+      if (!projectorBeamEl || (!forceDemo && (!projectorBeamEnabled || !cinemaFxEnabled)) || !canRunProVisualFx(forceDemo)) return;
+      projectorBeamEl.classList.add('active', 'pulse');
+      clearTimeout(beamPulseTimer);
+      beamPulseTimer = setTimeout(() => {
+        projectorBeamEl.classList.remove('pulse');
+        syncProjectorBeamState();
+      }, 260);
+    }
+
+    // --- B. OUTSIDE-VIDEO ATMOSPHERIC PARTICLES ENGINE (Sparks / Snow / Rain / Neon / Ocean) ---
+    const pCtx = particlesCanvas ? particlesCanvas.getContext('2d') : null;
+    let particleMode = 'neutral';
+    let particleModeUntil = 0;
+    let particlesArr = [];
+    let sparkBursts = [];
+    let particleRaf = 0;
+    let lastParticleTick = 0;
+    let cachedExcludeRect = null;
+    let cachedRectAt = 0;
+
+    function resizeParticlesCanvas() {
+      if (!particlesCanvas) return;
+      const dpr = Math.min(1.25, window.devicePixelRatio || 1);
+      const w = Math.max(1, Math.round(window.innerWidth * dpr));
+      const h = Math.max(1, Math.round(window.innerHeight * dpr));
+      if (particlesCanvas.width !== w || particlesCanvas.height !== h) {
+        particlesCanvas.width = w;
+        particlesCanvas.height = h;
+      }
+      if (pCtx) pCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function getExcludeRect(now) {
+      if (!playerWrapEl) return null;
+      if (!cachedExcludeRect || now - cachedRectAt > 600) {
+        cachedRectAt = now;
+        const r = playerWrapEl.getBoundingClientRect();
+        if (r.width > 40 && r.height > 40) {
+          cachedExcludeRect = { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+        }
+      }
+      return cachedExcludeRect;
+    }
+
+    function isInsidePlayerRect(x, y, rect) {
+      if (!rect) return false;
+      return x >= rect.left - 8 && x <= rect.right + 8 && y >= rect.top - 8 && y <= rect.bottom + 8;
+    }
+
+    function spawnAmbientParticle(mode, vw, vh, rect) {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        let x = Math.random() * vw;
+        let y = mode === 'fire' ? vh + Math.random() * 24 : -Math.random() * 30;
+        if (attempt >= 3 && rect) {
+          // Bias into side margins if viewport is tight
+          x = Math.random() < 0.5 ? Math.random() * Math.max(20, rect.left) : rect.right + Math.random() * Math.max(20, vw - rect.right);
+          y = Math.random() * vh;
+        }
+        if (isInsidePlayerRect(x, y, rect)) continue;
+        if (mode === 'fire') {
+          return { x, y, vx: (Math.random() - 0.5) * 0.7, vy: -(0.8 + Math.random() * 1.9), r: 1.4 + Math.random() * 2.2, alpha: 0.45 + Math.random() * 0.45, life: 1, decay: 0.004 + Math.random() * 0.005, col: Math.random() < 0.5 ? '255,138,42' : '255,204,88' };
+        }
+        if (mode === 'snow') {
+          return { x, y, vx: (Math.random() - 0.5) * 0.55, vy: 0.45 + Math.random() * 0.95, r: 1.8 + Math.random() * 2.6, alpha: 0.32 + Math.random() * 0.42, life: 1, decay: 0.0022, col: '215,236,255' };
+        }
+        if (mode === 'rain') {
+          return { x, y, vx: -1.4 - Math.random() * 0.8, vy: 6.5 + Math.random() * 4.5, r: 1.1, len: 10 + Math.random() * 10, alpha: 0.22 + Math.random() * 0.28, life: 1, decay: 0.012, col: '156,204,255' };
+        }
+        // neon / ocean subtle motes
+        const col = mode === 'neon' ? '210,110,255' : '82,212,240';
+        return { x, y: Math.random() * vh, vx: (Math.random() - 0.5) * 0.35, vy: -0.25 - Math.random() * 0.35, r: 1.6 + Math.random() * 2.2, alpha: 0.26 + Math.random() * 0.32, life: 1, decay: 0.003, col };
+      }
+      return null;
+    }
+
+    function stopParticlesLoop() {
+      if (particleRaf) {
+        cancelAnimationFrame(particleRaf);
+        particleRaf = 0;
+      }
+      if (pCtx && particlesCanvas) {
+        pCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      }
+      particlesCanvas?.classList.remove('active');
+    }
+
+    function ensureParticlesLoop() {
+      if (!particlesCanvas || !pCtx) return;
+      if (particleRaf) return;
+      resizeParticlesCanvas();
+      particlesCanvas.classList.add('active');
+      lastParticleTick = 0;
+      particleRaf = requestAnimationFrame(tickParticles);
+    }
+
+    function setAtmosphereMode(mode, intensity = 0.7, durationMs = 13500) {
+      const m = String(mode || 'neutral').toLowerCase();
+      if (!particlesEnabled || !cinemaFxEnabled || !canRunProVisualFx(false)) {
+        particleMode = 'neutral';
+        return;
+      }
+      if (!['fire', 'snow', 'rain', 'neon', 'ocean'].includes(m)) {
+        particleMode = 'neutral';
+        return;
+      }
+      particleMode = m;
+      particleModeUntil = Date.now() + durationMs;
+      ensureParticlesLoop();
+    }
+
+    function burstExplosionSparks(count = 18, rgb = [255, 138, 42], forceDemo = false) {
+      if (!particlesCanvas || !pCtx || (!forceDemo && (!particlesEnabled || !cinemaFxEnabled)) || !canRunProVisualFx(forceDemo)) return;
+      const rect = getExcludeRect(Date.now());
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const cx = rect ? rect.left + rect.width * 0.5 : vw * 0.5;
+      const cy = rect ? rect.top + rect.height * 0.5 : vh * 0.45;
+      const hw = rect ? rect.width * 0.5 : vw * 0.32;
+      const hh = rect ? rect.height * 0.5 : vh * 0.25;
+      const colStr = `${rgb[0]},${rgb[1]},${rgb[2]}`;
+      for (let i = 0; i < count; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const cos = Math.cos(ang);
+        const sin = Math.sin(ang);
+        // Spawn strictly on the OUTER perimeter of playerWrapper and fly outward!
+        const sx = cx + cos * (hw + 6);
+        const sy = cy + sin * (hh + 6);
+        const spd = 1.6 + Math.random() * 3.8;
+        sparkBursts.push({
+          x: sx,
+          y: sy,
+          vx: cos * spd,
+          vy: sin * spd - 0.4,
+          r: 1.5 + Math.random() * 2.4,
+          life: 1,
+          decay: 0.024 + Math.random() * 0.022,
+          col: i % 3 === 0 ? '255,224,132' : colStr
+        });
+      }
+      if (sparkBursts.length > 44) sparkBursts.splice(0, sparkBursts.length - 44);
+      ensureParticlesLoop();
+    }
+
+    function tickParticles(ts) {
+      particleRaf = 0;
+      if (!pCtx || !particlesCanvas) return;
+      if (document.hidden || state.currentView !== 'room' || document.fullscreenElement || document.webkitFullscreenElement) {
+        stopParticlesLoop();
+        return;
+      }
+      if (lastParticleTick && ts - lastParticleTick < 32) {
+        particleRaf = requestAnimationFrame(tickParticles);
+        return;
+      }
+      lastParticleTick = ts;
+
+      const now = Date.now();
+      const videoPaused = mainVideo && (mainVideo.paused || mainVideo.ended);
+      if (now > particleModeUntil || videoPaused) {
+        particleMode = 'neutral';
+      }
+
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const rect = getExcludeRect(now);
+      pCtx.clearRect(0, 0, vw, vh);
+
+      const targetCount = (particleMode !== 'neutral' && particlesEnabled && cinemaFxEnabled)
+        ? (particleMode === 'rain' ? 28 : 22)
+        : 0;
+      while (particlesArr.length < targetCount) {
+        const np = spawnAmbientParticle(particleMode, vw, vh, rect);
+        if (!np) break;
+        particlesArr.push(np);
+      }
+
+      for (let i = particlesArr.length - 1; i >= 0; i--) {
+        const p = particlesArr[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life -= p.decay;
+        if (p.life <= 0 || p.x < -30 || p.x > vw + 30 || p.y < -40 || p.y > vh + 40) {
+          particlesArr.splice(i, 1);
+          continue;
+        }
+        if (isInsidePlayerRect(p.x, p.y, rect)) continue;
+        const a = Math.max(0, Math.min(1, p.alpha * Math.min(1, p.life * 2)));
+        if (p.len) {
+          pCtx.strokeStyle = `rgba(${p.col},${a.toFixed(2)})`;
+          pCtx.lineWidth = p.r;
+          pCtx.beginPath();
+          pCtx.moveTo(p.x, p.y);
+          pCtx.lineTo(p.x + p.vx * 1.4, p.y + p.len);
+          pCtx.stroke();
+        } else {
+          pCtx.fillStyle = `rgba(${p.col},${a.toFixed(2)})`;
+          pCtx.beginPath();
+          pCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          pCtx.fill();
+        }
+      }
+
+      for (let i = sparkBursts.length - 1; i >= 0; i--) {
+        const s = sparkBursts[i];
+        s.x += s.vx;
+        s.y += s.vy;
+        s.vy += 0.06;
+        s.vx *= 0.985;
+        s.life -= s.decay;
+        if (s.life <= 0) {
+          sparkBursts.splice(i, 1);
+          continue;
+        }
+        if (isInsidePlayerRect(s.x, s.y, rect)) continue;
+        pCtx.fillStyle = `rgba(${s.col},${Math.max(0, s.life * 0.92).toFixed(2)})`;
+        pCtx.beginPath();
+        pCtx.arc(s.x, s.y, s.r * (0.5 + s.life * 0.5), 0, Math.PI * 2);
+        pCtx.fill();
+      }
+
+      // Hard safety clip: guarantee ZERO pixels ever overlap the video frame
+      if (rect) {
+        pCtx.clearRect(rect.left - 2, rect.top - 2, rect.width + 4, rect.height + 4);
+      }
+
+      if (particlesArr.length > 0 || sparkBursts.length > 0 || targetCount > 0) {
+        particleRaf = requestAnimationFrame(tickParticles);
+      } else {
+        stopParticlesLoop();
+      }
+    }
+
+    window.addEventListener('resize', () => {
+      cachedExcludeRect = null;
+      if (particleRaf) resizeParticlesCanvas();
+    }, { passive: true });
+    mainVideo?.addEventListener('play', syncProjectorBeamState);
+    mainVideo?.addEventListener('pause', () => { syncProjectorBeamState(); particleMode = 'neutral'; });
+    mainVideo?.addEventListener('ended', () => { syncProjectorBeamState(); stopParticlesLoop(); });
+    document.addEventListener('fullscreenchange', () => {
+      cachedExcludeRect = null;
+      syncProjectorBeamState();
+      if (document.fullscreenElement) stopParticlesLoop();
+    });
 
     function computeFxKey(media) {
       if (!media) return '';
@@ -11605,7 +12085,6 @@
       if (stableId) {
         return `media:${stableId}${s}${e}`;
       }
-      // For local/uploaded or direct URLs, prefer stable upload path or normalized title instead of expiring CDN tokens
       const rawUrl = String(media.rawUrl || media.streamUrl || media.recommendedUrl || '').split('?')[0].trim();
       if (rawUrl.startsWith('/api/uploads/stream/')) {
         return `upload:${rawUrl}`;
@@ -11624,7 +12103,7 @@
         livePill?.classList.add('hidden');
         return;
       }
-      const stageText = stage === 'detecting' ? tr('Ищем взрывы и вспышки...') : tr('Сканируем фильм...');
+      const stageText = stage === 'detecting' ? tr('AI распознаёт сцены...') : tr('AI-анализ фильма...');
       const timeSuffix = (totalSec > 10 && analyzedSec > 0)
         ? ` (${formatTvTime(Math.min(analyzedSec, totalSec))} / ${formatTvTime(totalSec)})`
         : '';
@@ -11634,7 +12113,7 @@
       if (progressFill) progressFill.style.width = `${Math.max(3, clamped)}%`;
 
       livePill?.classList.remove('hidden');
-      if (livePillText) livePillText.textContent = `4D-эффекты: ${clamped}%${timeSuffix}`;
+      if (livePillText) livePillText.textContent = `4D AI-эффекты: ${clamped}%${timeSuffix}`;
       if (livePillFill) livePillFill.style.width = `${Math.max(3, clamped)}%`;
     }
 
@@ -11644,6 +12123,9 @@
       firedCueKeys.clear();
       activeCueCount = 0;
       lastMountedVttRev = 0;
+      particleMode = 'neutral';
+      stopParticlesLoop();
+      syncProjectorBeamState();
       setFxProgressUi(false);
       if (activeTrackEl) {
         try { activeTrackEl.remove(); } catch {}
@@ -11683,7 +12165,9 @@
       let basePattern = null;
       if (kind === 'explosion') basePattern = [55, 26, 110, 30, 62];
       else if (kind === 'gunshot') basePattern = [28, 18, 22];
-      else if (kind === 'thunder') basePattern = [42, 28, 84, 36, 46];
+      else if (kind === 'thunder' || kind === 'lightning') basePattern = [42, 28, 84, 36, 46];
+      else if (kind === 'heartbeat') basePattern = [48, 95, 62];
+      else if (kind === 'jumpscare') basePattern = [90, 22, 48];
       else if (kind === 'flash') basePattern = [22];
       else if (kind === 'bass') basePattern = [38];
       if (!basePattern) return false;
@@ -11692,7 +12176,7 @@
 
       if (hasNativeVibrate) {
         const scaled = basePattern.map((ms, idx) => {
-          if (idx % 2 === 1) return ms; // keep pauses crisp
+          if (idx % 2 === 1) return ms;
           return Math.max(14, Math.min(260, Math.round(ms * mult * (0.65 + intensity * 0.45))));
         });
         try {
@@ -11706,8 +12190,7 @@
         }
       }
 
-      // iPhone / iOS (Apple blocks navigator.vibrate in WebKit) or desktop: deliver subtle kinetic screen thump on major impacts
-      if (kind === 'explosion' || kind === 'gunshot' || kind === 'thunder' || fromUserTest) {
+      if (kind === 'explosion' || kind === 'gunshot' || kind === 'thunder' || kind === 'lightning' || fromUserTest) {
         triggerKineticScreenThump(intensity, mult);
       }
       return false;
@@ -11737,7 +12220,6 @@
       const url = normalizeWledStateUrl(wledEndpoint);
       if (!url) return false;
       try {
-        // text/plain + no-cors avoids CORS preflight failures on local LAN WLED ESP8266/ESP32 controllers
         fetch(url, {
           method: 'POST',
           mode: 'no-cors',
@@ -11776,7 +12258,6 @@
             headers: { 'Content-Type': 'application/json' },
             body: bodyStr
           }).catch(() => {
-            // Fallback to no-cors simple request if HA webhook lacks CORS headers
             fetch(url, {
               method: 'POST',
               mode: 'no-cors',
@@ -11802,11 +12283,11 @@
       const bri = Math.max(35, Math.min(255, Math.round(115 + intensity * 140)));
 
       if (wledEndpoint) {
-        if (type === 'explosion' || type === 'flash' || type === 'gunshot' || type === 'bass') {
+        if (type === 'explosion' || type === 'flash' || type === 'gunshot' || type === 'bass' || type === 'lightning' || type === 'jumpscare') {
           sendToWled({
             on: true,
-            bri,
-            transition: type === 'flash' || type === 'gunshot' ? 0 : 1,
+            bri: type === 'lightning' ? 255 : bri,
+            transition: (type === 'flash' || type === 'gunshot' || type === 'lightning' || type === 'jumpscare') ? 0 : 1,
             seg: [{ col: [rgb] }]
           });
           clearTimeout(lastWledFxReturnTimer);
@@ -11818,11 +12299,11 @@
               transition: 6,
               seg: [{ col: [lastSceneRgb] }]
             });
-          }, type === 'explosion' ? 420 : 260);
-        } else if (type === 'scene') {
+          }, type === 'explosion' || type === 'lightning' ? 420 : 260);
+        } else if (type === 'scene' || type === 'atmosphere' || type === 'heartbeat') {
           sendToWled({
             on: true,
-            bri: 140,
+            bri: type === 'heartbeat' ? 95 : 140,
             transition: 5,
             seg: [{ col: [rgb] }]
           });
@@ -11831,16 +12312,18 @@
 
       if (haWebhookUrl) {
         const now = Date.now();
-        const minGap = type === 'scene' ? 1200 : 280;
+        const minGap = (type === 'scene' || type === 'atmosphere') ? 1200 : 280;
         if (now - lastHaFxAt >= minGap) {
           lastHaFxAt = now;
           sendToHomeAssistant({
             source: 'oulo',
             event: type,
+            mode: cue?.mode || undefined,
+            pan: typeof cue?.pan === 'number' ? cue.pan : undefined,
             intensity: Math.round(intensity * 100) / 100,
             rgb,
             brightness: bri,
-            transition: type === 'scene' ? 0.6 : 0.12,
+            transition: (type === 'scene' || type === 'atmosphere') ? 0.6 : 0.12,
             title: state.room?.media?.title || state.room?.name || '',
             timecode: Number.isFinite(mainVideo.currentTime) ? Math.round(mainVideo.currentTime * 100) / 100 : 0
           });
@@ -11867,7 +12350,7 @@
       });
     }
 
-    // --- 3. UNIFIED FX ROUTER ---
+    // --- 3. UNIFIED 8-FX ROUTER ---
     function dispatchCinemaFxCue(cue, fromVtt = true) {
       if (!cue || typeof cue !== 'object') return;
       const type = String(cue.type || 'bass').toLowerCase();
@@ -11876,15 +12359,46 @@
         cue = { ...cue, rgb: lastSceneRgb };
       }
 
-      // 1) Ambilight visual shockwave for WebVTT cues (live bass already pulses canvas directly)
-      if (fromVtt && (type === 'explosion' || type === 'flash' || type === 'gunshot' || type === 'bass')) {
+      // 1) Ambilight visual pulse
+      if (fromVtt && (type === 'explosion' || type === 'flash' || type === 'gunshot' || type === 'bass' || type === 'lightning')) {
         if (typeof window.__ouloTriggerAmbientFxPulse === 'function') {
           window.__ouloTriggerAmbientFxPulse(intensity);
         }
       }
-      // 2) Smartphone Web Vibration API
-      triggerSmartphoneHaptic(cue);
-      // 3) Smart Home (WLED / Home Assistant)
+
+      // 2) All 8 PRO Cinema Visual FX
+      if (cinemaFxEnabled && isUserPremium()) {
+        if (type === 'explosion') {
+          if (cue.shockwave !== false && intensity >= 0.62) triggerShockwave(cue.rgb, intensity);
+          if (cue.bloom || intensity >= 0.76) triggerFlashBloom(cue.rgb, intensity);
+          if (typeof cue.pan === 'number' && Math.abs(cue.pan) >= 0.18) triggerStereoSweep(cue.pan, cue.rgb, intensity);
+        } else if (type === 'stereo_sweep') {
+          const pan = typeof cue.pan === 'number' ? cue.pan : (cue.dir === 'left' ? -0.75 : 0.75);
+          triggerStereoSweep(pan, cue.rgb, intensity);
+        } else if (type === 'gunshot') {
+          if (typeof cue.pan === 'number' && Math.abs(cue.pan) >= 0.16) triggerStereoSweep(cue.pan, cue.rgb, intensity);
+          pulseProjectorBeam();
+        } else if (type === 'lightning') {
+          triggerLightning(intensity);
+        } else if (type === 'atmosphere') {
+          setAtmosphereMode(cue.mode || 'neutral', intensity);
+        } else if (type === 'heartbeat') {
+          triggerHeartbeat(intensity);
+        } else if (type === 'jumpscare') {
+          triggerJumpscare(intensity);
+        } else if (type === 'flash') {
+          triggerFlashBloom(cue.rgb, intensity);
+        } else if (type === 'scene') {
+          syncProjectorBeamState();
+        }
+      }
+
+      // 3) Smartphone Web Vibration API / iOS kinetic fallback
+      if (type !== 'jumpscare' || jumpscareEnabled) {
+        triggerSmartphoneHaptic(cue);
+      }
+
+      // 4) Smart Home (WLED / Home Assistant)
       dispatchSmartHomeCue(cue);
     }
 
@@ -11895,9 +12409,8 @@
       if (!Number.isFinite(dur) || dur <= 1) return;
       markersBox.innerHTML = '';
       const cues = textTrack.cues;
-      // Bucket across 240 evenly spaced slots across the ENTIRE 0%..100% movie duration (never truncates after intro!)
       const SLOTS = 240;
-      const rank = { explosion: 3, flash: 2, gunshot: 1 };
+      const rank = { jumpscare: 5, lightning: 4, explosion: 4, heartbeat: 3, flash: 2, gunshot: 1 };
       const slots = new Array(SLOTS);
       for (let i = 0; i < cues.length; i++) {
         let data = null;
@@ -11945,12 +12458,11 @@
       const bindTrack = () => {
         const tt = trackEl.track;
         if (!tt) return;
-        // 'hidden' is required by HTML5 spec so metadata tracks fire cuechange without rendering text on video
         tt.mode = 'hidden';
         const total = tt.cues ? tt.cues.length : cueCountHint;
         activeCueCount = total || cueCountHint;
         if (activeCueCount > 0) {
-          setStatusText(`WebVTT активен: ${activeCueCount} эффектов`);
+          setStatusText(`4D AI-трек активен: ${activeCueCount} эффектов`);
           renderFxTimelineMarkers(tt);
         }
         tt.oncuechange = () => {
@@ -11977,6 +12489,7 @@
 
     mainVideo.addEventListener('seeked', () => {
       firedCueKeys.clear();
+      particleMode = 'neutral';
     });
     mainVideo.addEventListener('loadedmetadata', () => {
       if (activeTrackEl && activeTrackEl.track) {
@@ -11984,7 +12497,7 @@
       }
     });
 
-    // --- 5. SERVER AUTO-ANALYZER & PROGRESSIVE LIVE POLLING ---
+    // --- 5. SERVER AI AUTO-ANALYZER & PROGRESSIVE LIVE POLLING ---
     function pickLowestQualityUrlForFx(media) {
       const qMap = (media && media.qualities && Object.keys(media.qualities).length > 0)
         ? media.qualities
@@ -12019,18 +12532,17 @@
           clearTimeout(pollTimer);
           pollTimer = null;
           setFxProgressUi(false);
-          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
+          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('AI-анализ'); }
           mountFxMetadataTrack(data.vttUrl, data.cueCount || 0);
           if (autoPoll) {
-            showToast(`4D-разметка готова: ${data.cueCount || 0} эффектов по всему видео`);
+            showToast(`4D AI-разметка готова: ${data.cueCount || 0} эффектов`);
           }
         } else if (data.status === 'analyzing') {
           const pct = Number(data.progress) || 2;
           const totalSec = Number(data.totalSec) || (Number.isFinite(mainVideo.duration) ? mainVideo.duration : 0);
           setFxProgressUi(true, pct, Number(data.analyzedSec) || 0, totalSec, data.stage || 'scanning');
-          setStatusText(`Анализ фильма: ${pct}%${data.cueCount ? ` · уже ${data.cueCount} эффектов` : ''}`);
+          setStatusText(`AI-анализ: ${pct}%${data.cueCount ? ` · уже ${data.cueCount} эффектов` : ''}`);
           if (analyzeBtn) { analyzeBtn.disabled = true; analyzeBtn.textContent = `${pct}%`; }
-          // Progressive WebVTT mount: light up markers & activate effects LIVE while remaining chunks finish!
           if (data.vttUrl && Number(data.vttRev) > lastMountedVttRev) {
             lastMountedVttRev = Number(data.vttRev);
             mountFxMetadataTrack(data.vttUrl, data.cueCount || 0);
@@ -12040,22 +12552,26 @@
           clearTimeout(pollTimer);
           pollTimer = null;
           setFxProgressUi(false);
-          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
+          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('AI-анализ'); }
           setStatusText('Живой анализ · авто-разметка недоступна для этого потока');
         } else {
           setFxProgressUi(false);
-          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
-          setStatusText('Живой анализ · нажмите «Авто-разметка» для точных таймингов');
+          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('AI-анализ'); }
+          setStatusText('Живой анализ · нажмите «AI-анализ» для 4D-эффектов (PRO)');
         }
       } catch {}
     }
 
     async function triggerServerFxAnalyze() {
+      if (!isUserPremium()) {
+        openPremiumModal(tr('Серверный AI-анализ сцен (YAMNet + CLIP Vision) доступен по подписке oulo PRO.'));
+        return;
+      }
       const media = activeMediaRef || state.room?.media;
       const key = computeFxKey(media);
       const streamUrl = pickLowestQualityUrlForFx(media);
       if (!key || !streamUrl || media?.youtubeId || media?.streamType === 'youtube' || media?.type === 'local') {
-        showToast('Авто-разметка доступна для онлайн-фильмов и загруженных в комнату видео');
+        showToast('AI-анализ доступен для онлайн-фильмов и загруженных в комнату видео');
         return;
       }
       activeFxKey = key;
@@ -12063,7 +12579,7 @@
       const knownDur = Number.isFinite(mainVideo.duration) && mainVideo.duration > 5 ? mainVideo.duration : 0;
       if (analyzeBtn) { analyzeBtn.disabled = true; analyzeBtn.textContent = '1%'; }
       setFxProgressUi(true, 2, 0, knownDur, 'scanning');
-      setStatusText('Запускаем ускоренный анализ (4 потока + 360p)...');
+      setStatusText('Запускаем AI-анализ (YAMNet + CLIP Vision)...');
       try {
         const res = await fetch('/api/fx/analyze', {
           method: 'POST',
@@ -12077,25 +12593,31 @@
           })
         });
         const data = await res.json();
+        if (res.status === 403 && data.code === 'PREMIUM_REQUIRED') {
+          setFxProgressUi(false);
+          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('AI-анализ'); }
+          openPremiumModal(data.error);
+          return;
+        }
         if (!res.ok) {
           setFxProgressUi(false);
-          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
-          setStatusText('Живой анализ · нажмите «Авто-разметка» для точных таймингов');
-          showToast(data.error || 'Не удалось запустить анализ FX');
+          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('AI-анализ'); }
+          setStatusText('Живой анализ · нажмите «AI-анализ» для 4D-эффектов (PRO)');
+          showToast(data.error || 'Не удалось запустить AI-анализ');
           return;
         }
         if (data.status === 'ready' && data.vttUrl) {
           setFxProgressUi(false);
-          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
+          if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('AI-анализ'); }
           mountFxMetadataTrack(data.vttUrl, data.cueCount || 0);
-          showToast(`4D-разметка загружена: ${data.cueCount || 0} эффектов`);
+          showToast(`4D AI-разметка загружена: ${data.cueCount || 0} эффектов`);
         } else {
-          showToast('Турбо-анализ запущен — первые эффекты появятся через пару секунд');
+          showToast('AI-анализ запущен (YAMNet + CLIP) — первые эффекты появятся через пару секунд');
           pollTimer = setTimeout(() => checkServerFxStatus(key, true), 1200);
         }
       } catch {
         setFxProgressUi(false);
-        if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('Авто-разметка'); }
+        if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('AI-анализ'); }
         showToast('Ошибка связи с сервером анализа');
       }
     }
@@ -12116,12 +12638,15 @@
         if (!Number.isFinite(st) || st < 0) continue;
         const en = Number.isFinite(Number(it.end)) ? Math.max(st + 0.18, Number(it.end)) : st + 0.5;
         out.push(`${fmt(st)} --> ${fmt(en)}`);
-        out.push(JSON.stringify({
+        const payload = {
           type: it.type || it.event || 'bass',
           intensity: Number(it.intensity ?? 0.8) || 0.8,
-          rgb: Array.isArray(it.rgb) && it.rgb.length === 3 ? it.rgb : [255, 128, 40],
-          ...(it.haptic ? { haptic: it.haptic } : {})
-        }));
+          rgb: Array.isArray(it.rgb) && it.rgb.length === 3 ? it.rgb : [255, 128, 40]
+        };
+        for (const k of ['haptic', 'pan', 'dir', 'mode', 'shockwave', 'bloom']) {
+          if (it[k] !== undefined && it[k] !== null && it[k] !== false) payload[k] = it[k];
+        }
+        out.push(JSON.stringify(payload));
         out.push('');
       }
       return out.join('\n');
@@ -12129,6 +12654,12 @@
 
     // --- 6. UI WIRING ---
     function syncUi() {
+      const pro = isUserPremium();
+      if (cinemaFxToggle) cinemaFxToggle.checked = pro && cinemaFxEnabled;
+      if (particlesToggle) particlesToggle.checked = pro && particlesEnabled;
+      if (projectorBeamToggle) projectorBeamToggle.checked = pro && projectorBeamEnabled;
+      if (jumpscareToggle) jumpscareToggle.checked = pro && jumpscareEnabled;
+
       if (hapticToggle) hapticToggle.checked = hapticEnabled;
       if (hapticSub) {
         if (isIOSDevice) {
@@ -12154,7 +12685,45 @@
       if (haWebhookInput && haWebhookInput.value !== haWebhookUrl) haWebhookInput.value = haWebhookUrl;
       if (haTokenInput && haTokenInput.value !== haBearerToken) haTokenInput.value = haBearerToken;
       updateSmartHomeHint();
+      syncProjectorBeamState();
     }
+
+    function guardProToggle(inputEl, onAllowed) {
+      if (!isUserPremium()) {
+        if (inputEl) inputEl.checked = false;
+        openPremiumModal(tr('Пакет из 8 4D Кино-эффектов доступен по подписке oulo PRO.'));
+        return;
+      }
+      onAllowed();
+    }
+
+    cinemaFxToggle?.addEventListener('change', () => guardProToggle(cinemaFxToggle, () => {
+      cinemaFxEnabled = !!cinemaFxToggle.checked;
+      try { localStorage.setItem('oulo_fx_cinema', cinemaFxEnabled ? '1' : '0'); } catch {}
+      if (!cinemaFxEnabled) stopParticlesLoop();
+      syncProjectorBeamState();
+      showToast(cinemaFxEnabled ? '4D Кино-эффекты включены' : '4D Кино-эффекты выключены');
+    }));
+
+    particlesToggle?.addEventListener('change', () => guardProToggle(particlesToggle, () => {
+      particlesEnabled = !!particlesToggle.checked;
+      try { localStorage.setItem('oulo_fx_particles', particlesEnabled ? '1' : '0'); } catch {}
+      if (!particlesEnabled) stopParticlesLoop();
+      showToast(particlesEnabled ? 'Погодные частицы включены' : 'Погодные частицы выключены');
+    }));
+
+    projectorBeamToggle?.addEventListener('change', () => guardProToggle(projectorBeamToggle, () => {
+      projectorBeamEnabled = !!projectorBeamToggle.checked;
+      try { localStorage.setItem('oulo_fx_beam', projectorBeamEnabled ? '1' : '0'); } catch {}
+      syncProjectorBeamState();
+      showToast(projectorBeamEnabled ? 'Луч кинопроектора включён' : 'Луч кинопроектора выключен');
+    }));
+
+    jumpscareToggle?.addEventListener('change', () => guardProToggle(jumpscareToggle, () => {
+      jumpscareEnabled = !!jumpscareToggle.checked;
+      try { localStorage.setItem('oulo_fx_jumpscare', jumpscareEnabled ? '1' : '0'); } catch {}
+      showToast(jumpscareEnabled ? 'Скример-эффект включён' : 'Скример-эффект выключен');
+    }));
 
     analyzeBtn?.addEventListener('click', triggerServerFxAnalyze);
 
@@ -12185,7 +12754,6 @@
         mountFxMetadataTrack(activeBlobUrl, count);
         showToast(`Загружен FX-трек: ${count} эффектов`);
 
-        // Persist to server cache if movie has a key
         const key = activeFxKey || computeFxKey(state.room?.media);
         if (key && count > 0) {
           fetch('/api/fx/upload', {
@@ -12199,22 +12767,30 @@
       }
     });
 
-    function runFxTestCue(label = 'Тест 4D-эффекта: взрыв') {
+    function runFxTestCue(label = 'Тест 4D PRO: ударная волна + искры + молния + стерео') {
       const testCue = {
         type: 'explosion',
         intensity: 0.96,
         rgb: [255, 108, 28],
-        haptic: 'explosion'
+        haptic: 'explosion',
+        shockwave: true,
+        bloom: true
       };
       if (typeof window.__ouloTriggerAmbientFxPulse === 'function') {
         window.__ouloTriggerAmbientFxPulse(testCue.intensity);
       }
+      // Show a crisp 1-click preview of the new 4D pack!
+      triggerShockwave(testCue.rgb, 0.96, true);
+      triggerFlashBloom(testCue.rgb, 0.9, true);
+      triggerStereoSweep(-0.85, [96, 200, 255], 0.9, true);
+      setTimeout(() => triggerStereoSweep(0.85, [255, 138, 60], 0.9, true), 420);
+      setTimeout(() => triggerLightning(0.95, true), 780);
       triggerSmartphoneHaptic(testCue, true);
       dispatchSmartHomeCue(testCue);
-      showToast(isIOSDevice ? 'Тест 4D-эффекта: кино-импульс (Apple iOS блокирует вибрацию в браузере)' : label);
+      showToast(isIOSDevice ? 'Тест 4D-эффекта: ударная волна + кино-импульс' : label);
     }
 
-    testBtn?.addEventListener('click', () => runFxTestCue('Тест 4D-эффекта: взрыв + вибрация + свет'));
+    testBtn?.addEventListener('click', () => runFxTestCue());
     smartHomeTestBtn?.addEventListener('click', () => {
       if (!wledEndpoint && !haWebhookUrl) {
         showToast('Укажите IP WLED или Home Assistant Webhook URL');
@@ -12272,23 +12848,29 @@
     window.__ouloFxEngine = {
       clearTrack,
       hasActiveVttTrack: () => !!(activeTrackEl && activeCueCount > 0),
-      needsLiveSubBass: () => !(activeTrackEl && activeCueCount > 0) && (hapticEnabled || smartHomeEnabled),
+      needsLiveSubBass: () => !(activeTrackEl && activeCueCount > 0) && (hapticEnabled || smartHomeEnabled || (cinemaFxEnabled && isUserPremium())),
       dispatchLiveCue: (cue) => dispatchCinemaFxCue(cue, false),
+      onLiveStereoPan: (pan, energy) => {
+        if (cinemaFxEnabled && isUserPremium()) triggerStereoSweep(pan, lastSceneRgb, energy);
+      },
+      onPremiumChanged: () => syncUi(),
       syncSceneColor,
       onMediaChanged: (media) => {
         clearTrack();
+        checkServerAiModels();
         activeMediaRef = media || null;
         activeFxKey = computeFxKey(media);
         if (!activeFxKey) {
           setStatusText('Доступно для фильмов и сериалов (MP4 / HLS)');
           return;
         }
-        setStatusText('Живой анализ · проверяем кэш WebVTT...');
+        setStatusText('Живой анализ · проверяем кэш 4D AI-трека...');
         checkServerFxStatus(activeFxKey, false);
       }
     };
 
     syncUi();
+    updatePremiumUi();
   })();
 
   // ================= CUSTOM MORPHING CINEMA CURSOR (0MS DIRECT GPU COMPOSITOR, ZERO REFLOWS) =================

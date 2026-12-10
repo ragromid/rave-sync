@@ -7825,7 +7825,21 @@ body.in-room-view[data-pic-preset="oled"] .yt-cinematics-canvas-full.active {
 .tv-fx-dot.fx-explosion {
   background: #ff7a2f;
   width: 3px;
-  opacity: 0.9;
+  opacity: 0.92;
+}
+.tv-fx-dot.fx-lightning {
+  background: #7dd3fc;
+  width: 3px;
+  opacity: 0.94;
+}
+.tv-fx-dot.fx-jumpscare {
+  background: #ff3b6b;
+  width: 3px;
+  opacity: 0.95;
+}
+.tv-fx-dot.fx-heartbeat {
+  background: #d62849;
+  opacity: 0.78;
 }
 .tv-fx-dot.fx-flash {
   background: #d8ecff;
@@ -9302,4 +9316,326 @@ video::cue {
 video::cue {
   font-size: var(--oulo-sub-size, clamp(1rem, 2.2vw, 1.45rem));
   background-color: var(--oulo-sub-bg, rgba(6, 7, 10, 0.78));
+}
+
+/* ================= 4D AI CINEMA FX PACK (8 GPU-ACCELERATED EFFECTS, ZERO BACKDROP-FILTER) ================= */
+.fx-particles-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+body.in-room-view .fx-particles-canvas.active {
+  opacity: 1;
+}
+.fx-viewport-layers {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+}
+body.in-room-view .fx-viewport-layers {
+  opacity: 1;
+}
+body.tv-mode .fx-particles-canvas,
+body.tv-mode .fx-viewport-layers {
+  display: none !important;
+}
+
+/* 1. Volumetric Cinema Projector Beam (subtle overhead light cone tinted to live scene color) */
+.fx-projector-beam {
+  position: absolute;
+  top: -6vh;
+  left: 50%;
+  width: min(86vw, 1080px);
+  height: 54vh;
+  transform: translate3d(-50%, 0, 0);
+  background: conic-gradient(
+    from 180deg at 50% 0%,
+    transparent 0deg,
+    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.14) 16deg,
+    rgba(255, 255, 255, 0.08) 26deg,
+    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.14) 36deg,
+    transparent 52deg,
+    transparent 308deg,
+    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.14) 324deg,
+    rgba(255, 255, 255, 0.08) 334deg,
+    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.14) 344deg,
+    transparent 360deg
+  );
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.35) 58%, transparent 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.35) 58%, transparent 100%);
+  opacity: 0;
+  transition: opacity 0.7s ease;
+}
+.fx-projector-beam.active {
+  opacity: var(--fx-beam-op, 0.42);
+}
+.fx-projector-beam.pulse {
+  opacity: min(0.9, calc(var(--fx-beam-op, 0.42) + 0.32));
+  transition: opacity 0.12s ease-out;
+}
+
+/* 2. Directional Stereo L/R Sweep Ambient Glow */
+.fx-stereo-glow {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.36s ease-out;
+}
+.fx-stereo-glow.sweep-left {
+  background: radial-gradient(ellipse 46% 78% at 0% 50%, rgba(var(--fx-sweep-rgb, 96, 200, 255), 0.46) 0%, rgba(var(--fx-sweep-rgb, 96, 200, 255), 0.12) 48%, transparent 78%);
+  opacity: var(--fx-sweep-op, 0.78);
+  transition: opacity 0.09s ease-out;
+}
+.fx-stereo-glow.sweep-right {
+  background: radial-gradient(ellipse 46% 78% at 100% 50%, rgba(var(--fx-sweep-rgb, 255, 150, 96), 0.46) 0%, rgba(var(--fx-sweep-rgb, 255, 150, 96), 0.12) 48%, transparent 78%);
+  opacity: var(--fx-sweep-op, 0.78);
+  transition: opacity 0.09s ease-out;
+}
+
+/* 3. Explosion Shockwave Ring (expands cleanly from behind player frame into cinema void) */
+@keyframes ouloShockwaveExpand {
+  0% {
+    opacity: 0.78;
+    transform: translate3d(-50%, -50%, 0) scale(0.86);
+  }
+  45% {
+    opacity: 0.46;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(1.48);
+  }
+}
+.fx-shockwave-ring {
+  position: absolute;
+  left: var(--fx-sw-x, 50vw);
+  top: var(--fx-sw-y, 44vh);
+  width: var(--fx-sw-w, 72vw);
+  height: var(--fx-sw-h, 52vh);
+  border-radius: 36px;
+  border: 2px solid rgba(var(--fx-sw-rgb, 255, 138, 60), 0.72);
+  box-shadow:
+    0 0 42px 8px rgba(var(--fx-sw-rgb, 255, 138, 60), 0.36),
+    inset 0 0 32px 2px rgba(var(--fx-sw-rgb, 255, 138, 60), 0.22);
+  opacity: 0;
+  transform: translate3d(-50%, -50%, 0) scale(0.86);
+}
+.fx-shockwave-ring.firing {
+  animation: ouloShockwaveExpand 0.62s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 4. Cold Electric Double-Flash Lightning */
+@keyframes ouloLightningFlash {
+  0%   { opacity: 0; }
+  8%   { opacity: 0.85; }
+  20%  { opacity: 0.12; }
+  34%  { opacity: 0.96; }
+  54%  { opacity: 0.28; }
+  100% { opacity: 0; }
+}
+.fx-lightning-layer {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 90% 60% at 25% 15%, rgba(210, 236, 255, 0.62) 0%, transparent 62%),
+    radial-gradient(ellipse 85% 65% at 78% 22%, rgba(152, 206, 255, 0.48) 0%, transparent 65%),
+    rgba(220, 240, 255, 0.14);
+  opacity: 0;
+}
+.fx-lightning-layer.firing {
+  animation: ouloLightningFlash 0.56s ease-out forwards;
+}
+
+/* 5. Horror / Suspense Heartbeat Crimson Vignette (strictly outer corners, never muddies center) */
+@keyframes ouloHeartbeatPulse {
+  0%   { opacity: 0; transform: scale(1.03); }
+  14%  { opacity: 0.78; transform: scale(1.0); }
+  28%  { opacity: 0.22; transform: scale(1.02); }
+  44%  { opacity: 0.92; transform: scale(0.995); }
+  75%  { opacity: 0.14; transform: scale(1.02); }
+  100% { opacity: 0; transform: scale(1.03); }
+}
+.fx-heartbeat-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 76% 72% at 50% 48%, transparent 54%, rgba(168, 16, 36, 0.52) 100%);
+  opacity: 0;
+}
+.fx-heartbeat-vignette.firing {
+  animation: ouloHeartbeatPulse 1.05s cubic-bezier(0.25, 0.46, 0.45, 0.94) 2;
+}
+
+/* 6. Flash Bloom Overexposure Afterglow */
+@keyframes ouloFlashBloomDecay {
+  0%   { opacity: 0.86; transform: scale(1.02); }
+  35%  { opacity: 0.44; transform: scale(1.04); }
+  100% { opacity: 0; transform: scale(1.0); }
+}
+.fx-flash-bloom {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 88% 82% at 50% 46%, rgba(var(--fx-bloom-rgb, 255, 246, 232), 0.34) 0%, rgba(var(--fx-bloom-rgb, 255, 246, 232), 0.16) 58%, transparent 100%);
+  opacity: 0;
+}
+.fx-flash-bloom.firing {
+  animation: ouloFlashBloomDecay 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* 7. Jumpscare Micro-Zoom Pulse on Player */
+@keyframes ouloFxJumpscare {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  18%  { transform: translate3d(-2px, 1px, 0) scale(1.026); }
+  36%  { transform: translate3d(2px, -1px, 0) scale(1.018); }
+  62%  { transform: translate3d(-1px, 0, 0) scale(1.006); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+.player-wrapper.fx-jumpscare {
+  animation: ouloFxJumpscare 0.36s cubic-bezier(0.18, 0.89, 0.32, 1.28);
+}
+
+/* ================= oulo PRO SUBSCRIPTION UI ================= */
+.pro-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: linear-gradient(135deg, #00e676 0%, #38bdf8 100%);
+  color: #05130b;
+  vertical-align: middle;
+  line-height: 1.2;
+}
+.pro-badge.tiny {
+  padding: 1px 5px;
+  font-size: 0.6rem;
+  margin-left: 4px;
+}
+.pro-nav-pill {
+  border: 1px solid rgba(0, 230, 118, 0.4) !important;
+  background: linear-gradient(135deg, rgba(0, 230, 118, 0.16), rgba(56, 189, 248, 0.14)) !important;
+  color: #d8ffeb !important;
+  font-weight: 700 !important;
+  gap: 4px;
+}
+.pro-nav-pill.is-active-pro {
+  border-color: rgba(0, 230, 118, 0.65) !important;
+  background: linear-gradient(135deg, rgba(0, 230, 118, 0.28), rgba(56, 189, 248, 0.2)) !important;
+  color: #ffffff !important;
+}
+.pro-nav-pill .pro-star {
+  color: #00e676;
+  font-size: 0.78rem;
+}
+.fx-ai-models-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #5eead4;
+  opacity: 0.88;
+}
+.premium-modal-card {
+  max-width: 560px;
+  width: 94vw;
+  padding: 24px 22px 20px;
+}
+.premium-hero {
+  text-align: center;
+  margin-bottom: 14px;
+}
+.premium-hero h3 {
+  margin: 8px 0 6px;
+  font-size: 1.32rem;
+  font-weight: 800;
+}
+.premium-status-desc {
+  font-size: 0.84rem;
+  color: rgba(255, 255, 255, 0.72);
+  margin: 0;
+  line-height: 1.45;
+}
+.premium-plan-banner {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  text-align: center;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.88);
+  margin-bottom: 14px;
+}
+.premium-plan-banner.is-pro {
+  background: rgba(0, 230, 118, 0.12);
+  border-color: rgba(0, 230, 118, 0.36);
+  color: #8bffc2;
+}
+.premium-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+@media (max-width: 560px) {
+  .premium-compare-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.premium-tier-col {
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 14px 13px;
+}
+.premium-tier-col.is-pro {
+  background: linear-gradient(160deg, rgba(0, 230, 118, 0.11), rgba(56, 189, 248, 0.07));
+  border-color: rgba(0, 230, 118, 0.34);
+}
+.premium-tier-head {
+  font-size: 0.9rem;
+  font-weight: 800;
+  margin-bottom: 9px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.premium-feature-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.78);
+  line-height: 1.35;
+}
+.premium-feature-list li::before {
+  content: '✓ ';
+  color: #00e676;
+  font-weight: 800;
+}
+.premium-modal-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.premium-note {
+  font-size: 0.76rem;
+  color: rgba(255, 255, 255, 0.56);
+  text-align: center;
 }

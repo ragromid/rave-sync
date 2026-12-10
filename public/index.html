@@ -14,12 +14,23 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://imagetmdb.com" crossorigin />
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_116" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_117" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
   <!-- Full-Viewport Seamless Ambient Lighting Canvas (EMA low-pass blurred 160x90 — zero clipping edges) -->
   <canvas id="ytCinematicsCanvas" class="yt-cinematics-canvas-full" width="160" height="90" aria-hidden="true"></canvas>
+  <!-- 4D Cinema Atmospheric Particles (renders sparks/snow/rain strictly OUTSIDE the video frame) -->
+  <canvas id="fxParticlesCanvas" class="fx-particles-canvas" aria-hidden="true"></canvas>
+  <!-- 4D Cinema Ambient Stage Layers (Projector Beam, Stereo Sweep, Shockwave, Lightning, Heartbeat, Flash Bloom) -->
+  <div id="fxViewportLayers" class="fx-viewport-layers" aria-hidden="true">
+    <div id="fxProjectorBeam" class="fx-projector-beam"></div>
+    <div id="fxStereoGlow" class="fx-stereo-glow"></div>
+    <div id="fxShockwaveRing" class="fx-shockwave-ring"></div>
+    <div id="fxLightningLayer" class="fx-lightning-layer"></div>
+    <div id="fxHeartbeatVignette" class="fx-heartbeat-vignette"></div>
+    <div id="fxFlashBloom" class="fx-flash-bloom"></div>
+  </div>
   <div id="app" class="app-shell">
     <!-- Top Header / Search Bar -->
     <header class="topbar" id="mainTopbar">
@@ -56,10 +67,16 @@
           <span>🔴</span><span class="hide-sm">&nbsp;В комнату</span>
         </button>
 
+        <!-- oulo PRO Subscription Pill -->
+        <button type="button" id="openPremiumBtn" class="pill-btn tiny pro-nav-pill" title="oulo PRO — 4D AI Кинотеатр">
+          <span class="pro-star">✦</span><span id="headerProLabel">PRO</span>
+        </button>
+
         <!-- User Avatar / Profile & Settings Button -->
         <button id="userMenuBtn" class="user-chip" title="Мой профиль и настройки">
           <span id="headerUserAvatar" class="avatar-circle">👤</span>
           <span id="headerUserName" class="hide-sm">Войти</span>
+          <span id="headerUserProBadge" class="pro-badge tiny hidden">PRO</span>
         </button>
       </div>
     </header>
@@ -1479,14 +1496,15 @@
             </div>
           </div>
 
-          <!-- 4D Effects: WebVTT metadata sync, Server Auto-Analyzer, Smartphone Haptics, WLED & Home Assistant -->
+          <!-- 4D Effects: AI YAMNet + CLIP Vision WebVTT sync, 8 Cinema Effects, Smartphone Haptics, WLED & Home Assistant -->
           <div class="settings-item settings-item-col" id="roomFxEngineCard">
             <div class="settings-item-top">
               <div class="settings-item-left">
                 <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span>
                 <div class="settings-item-info">
-                  <span class="settings-item-title">4D-разметка сцен (WebVTT)</span>
+                  <span class="settings-item-title">4D AI-разметка сцен <span class="pro-badge tiny">PRO</span></span>
                   <span class="settings-item-sub" id="fxTrackStatusSub">Живой анализ · нажмите «Авто-разметка» для точных таймингов</span>
+                  <span class="fx-ai-models-sub" id="fxAiModelsSub">AI: YAMNet + CLIP Vision</span>
                 </div>
               </div>
             </div>
@@ -1500,11 +1518,67 @@
               </div>
             </div>
             <div class="fx-action-row">
-              <button type="button" id="fxAnalyzeBtn" class="pill-btn tiny">Авто-разметка</button>
+              <button type="button" id="fxAnalyzeBtn" class="pill-btn tiny">AI-анализ</button>
               <button type="button" id="fxUploadBtn" class="pill-btn tiny">Загрузить .vtt</button>
-              <button type="button" id="fxTestBtn" class="pill-btn tiny">Тест FX</button>
+              <button type="button" id="fxTestBtn" class="pill-btn tiny">Тест 4D</button>
               <input type="file" id="fxFileInput" accept=".vtt,.json,text/vtt,application/json" class="hidden" />
             </div>
+          </div>
+
+          <div class="settings-item">
+            <div class="settings-item-left">
+              <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 16.8l-6.2 4.5 2.4-7.4L2 9.4h7.6z"/></svg></span>
+              <div class="settings-item-info">
+                <span class="settings-item-title">4D Кино-эффекты <span class="pro-badge tiny">PRO</span></span>
+                <span class="settings-item-sub">Стерео-свет, ударная волна, молнии, сердцебиение и засветы</span>
+              </div>
+            </div>
+            <label class="switch-ui">
+              <input type="checkbox" id="roomCinemaFxToggle" checked />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="settings-item">
+            <div class="settings-item-left">
+              <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707"/></svg></span>
+              <div class="settings-item-info">
+                <span class="settings-item-title">Погодные частицы <span class="pro-badge tiny">PRO</span></span>
+                <span class="settings-item-sub">Искры, снег и дождь строго за пределами видео</span>
+              </div>
+            </div>
+            <label class="switch-ui">
+              <input type="checkbox" id="roomParticlesToggle" checked />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="settings-item">
+            <div class="settings-item-left">
+              <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l5 18H4L9 3z"/></svg></span>
+              <div class="settings-item-info">
+                <span class="settings-item-title">Луч кинопроектора <span class="pro-badge tiny">PRO</span></span>
+                <span class="settings-item-sub">Мягкий объёмный луч сверху в цвет сцены</span>
+              </div>
+            </div>
+            <label class="switch-ui">
+              <input type="checkbox" id="roomProjectorBeamToggle" checked />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="settings-item">
+            <div class="settings-item-left">
+              <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>
+              <div class="settings-item-info">
+                <span class="settings-item-title">Скример-эффект (Jumpscare) <span class="pro-badge tiny">PRO</span></span>
+                <span class="settings-item-sub">Микро-зум и резкий импульс при внезапном крике</span>
+              </div>
+            </div>
+            <label class="switch-ui">
+              <input type="checkbox" id="roomJumpscareToggle" checked />
+              <span class="switch-slider"></span>
+            </label>
           </div>
 
           <div class="settings-item settings-item-col">
@@ -1606,6 +1680,46 @@
             <span>Выйти из комнаты</span>
           </button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- oulo PRO Subscription Modal -->
+  <div id="premiumModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="premiumModalTitle">
+    <div class="modal-card premium-modal-card">
+      <button class="modal-close" data-close="premiumModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      <div class="premium-hero">
+        <span class="pro-badge">oulo PRO</span>
+        <h3 id="premiumModalTitle">4D AI Кинотеатр</h3>
+        <p id="premiumStatusDesc" class="premium-status-desc">Нейросети YAMNet и CLIP Vision анализируют звук и кадры фильма, оживляя кинозал вокруг экрана.</p>
+      </div>
+      <div class="premium-plan-banner" id="premiumPlanBanner">
+        <span id="premiumPlanStatusText">Текущий тариф: Базовый (Free)</span>
+      </div>
+      <div class="premium-compare-grid">
+        <div class="premium-tier-col">
+          <div class="premium-tier-head">Free</div>
+          <ul class="premium-feature-list">
+            <li>Совместный просмотр и чат</li>
+            <li>Эмбиент-подсветка и бесшовные края</li>
+            <li>Звук Кинозал 3D (IMAX) и Ночь</li>
+            <li>Загрузка своих .vtt треков</li>
+          </ul>
+        </div>
+        <div class="premium-tier-col is-pro">
+          <div class="premium-tier-head">oulo PRO <span class="pro-badge tiny">AI</span></div>
+          <ul class="premium-feature-list">
+            <li>Серверный AI-анализ (YAMNet + CLIP Vision)</li>
+            <li>8 эффектов: стерео-свет, ударная волна, молнии</li>
+            <li>Погодные частицы: искры, снег, дождь вне кадра</li>
+            <li>Сердцебиение, луч проектора, скример и засвет</li>
+            <li>Умный свет WLED / Home Assistant + вибрация</li>
+          </ul>
+        </div>
+      </div>
+      <div class="premium-modal-footer">
+        <div class="premium-note" id="premiumActionNote">Активация oulo PRO сейчас доступна через администратора.</div>
+        <button type="button" class="btn primary full-w" data-close="premiumModal" id="premiumModalCloseBtn">Понятно</button>
       </div>
     </div>
   </div>
@@ -1801,11 +1915,11 @@
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_116';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_117';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_116';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_117';
       document.body.appendChild(s);
     })();
   </script>

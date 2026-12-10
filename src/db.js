@@ -103,6 +103,8 @@ function mergeUserRecord(a, b) {
     avatarUrl: newer.avatarUrl !== undefined ? newer.avatarUrl : (older.avatarUrl || ''),
     bio: newer.bio !== undefined ? newer.bio : (older.bio || ''),
     isAdmin: newer.isAdmin !== undefined ? newer.isAdmin : !!older.isAdmin,
+    plan: newer.plan !== undefined ? newer.plan : (older.plan || 'free'),
+    premiumUntil: newer.premiumUntil !== undefined ? newer.premiumUntil : (older.premiumUntil || null),
     pushSubscriptions: Array.from(subMap.values()).slice(-6),
     stats: mergedStats,
     lastSeenAt: Math.max(a.lastSeenAt || 0, b.lastSeenAt || 0),
@@ -596,6 +598,16 @@ function verifyToken(token) {
   }
 }
 
+function isUserPremium(u) {
+  if (!u) return false;
+  if (u.isAdmin || String(u.username || '').toLowerCase() === 'rashid') return true;
+  if (u.plan === 'premium') {
+    if (!u.premiumUntil) return true;
+    return Number(u.premiumUntil) > Date.now();
+  }
+  return false;
+}
+
 function publicUser(u) {
   if (!u) return null;
   const historyList = db.history[u.id] || [];
@@ -604,6 +616,7 @@ function publicUser(u) {
     f => f.status === 'accepted' && (f.fromId === u.id || f.toId === u.id)
   ).length;
 
+  const isPrem = isUserPremium(u);
   const stats = { ...DEFAULT_STATS, ...(u.stats || {}) };
   return {
     id: u.id,
@@ -613,6 +626,10 @@ function publicUser(u) {
     avatarUrl: u.avatarUrl || '',
     color: u.color || '#7c5cff',
     bio: u.bio || '',
+    isAdmin: !!u.isAdmin,
+    plan: isPrem ? 'premium' : 'free',
+    isPremium: isPrem,
+    premiumUntil: u.premiumUntil || null,
     settings: u.settings || { proxyMode: 'auto' },
     stats: {
       ...stats,
@@ -1389,7 +1406,7 @@ function adminResetPassword(userId, newPassword) {
   return publicUser(u);
 }
 
-function adminUpdateUser(userId, { username, displayName, bio, avatar, color, isAdmin }) {
+function adminUpdateUser(userId, { username, displayName, bio, avatar, color, isAdmin, plan, premiumUntil }) {
   const u = db.users.find(x => x.id === userId);
   if (!u) throw new Error('Пользователь не найден');
   if (username !== undefined) {
@@ -1406,6 +1423,8 @@ function adminUpdateUser(userId, { username, displayName, bio, avatar, color, is
   if (avatar !== undefined) u.avatar = String(avatar).slice(0, 8);
   if (color !== undefined) u.color = sanitizeHexColor(color, u.color || '#22c55e');
   if (isAdmin !== undefined) u.isAdmin = !!isAdmin;
+  if (plan !== undefined) u.plan = plan === 'premium' ? 'premium' : 'free';
+  if (premiumUntil !== undefined) u.premiumUntil = premiumUntil ? Number(premiumUntil) : null;
   u.updatedAt = Date.now();
   saveDb(true);
   return { ...publicUser(u), isAdmin: !!u.isAdmin };

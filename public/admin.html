@@ -396,6 +396,9 @@
       <label style="display:flex;align-items:center;gap:8px;font-size:0.86rem;cursor:pointer;">
         <input type="checkbox" id="editIsAdmin" /> Права администратора
       </label>
+      <label style="display:flex;align-items:center;gap:8px;font-size:0.86rem;cursor:pointer;">
+        <input type="checkbox" id="editIsPremium" /> Подписка oulo PRO (4D AI Кинотеатр)
+      </label>
       <div style="display:flex;gap:8px;margin-top:6px;">
         <button type="button" id="saveEditBtn" class="btn primary" style="flex:1;">Сохранить</button>
         <button type="button" id="closeEditBtn" class="btn">Отмена</button>
@@ -491,6 +494,7 @@
                   <span>${esc(u.displayName)}</span>
                   <span style="color:var(--text-secondary);font-weight:500;">@${esc(u.username)}</span>
                   ${u.isAdmin ? '<span class="brand-badge">ADMIN</span>' : ''}
+                  ${u.isPremium ? '<span class="brand-badge" style="background:linear-gradient(135deg,#00e676,#38bdf8);color:#04150a;">PRO</span>' : ''}
                 </div>
                 <div class="u-sub">
                   ${watchMins} мин · ${(u.stats?.moviesWatched || 0) + (u.stats?.episodesWatched || 0)} просм. · ${u.stats?.messagesSent || 0} сообщ.${esc(roomTxt)}
@@ -498,11 +502,26 @@
               </div>
             </div>
             <div class="u-actions">
+              <button type="button" class="btn ${u.isPremium ? 'success' : ''}" data-toggle-pro="${esc(u.id)}">${u.isPremium ? 'PRO ✓' : '+ Выдать PRO'}</button>
               <button type="button" class="btn success" data-impersonate="${esc(u.id)}">Войти под юзером</button>
               <button type="button" class="btn primary" data-reset="${esc(u.id)}">Изменить</button>
               <button type="button" class="btn danger" data-del="${esc(u.id)}" aria-label="Удалить пользователя">Удалить</button>
             </div>
           `;
+
+          card.querySelector('[data-toggle-pro]').onclick = async () => {
+            const nextPlan = u.isPremium ? 'free' : 'premium';
+            try {
+              await adminApi(`/api/admin/users/${encodeURIComponent(u.id)}/plan`, {
+                method: 'POST',
+                body: JSON.stringify({ plan: nextPlan })
+              });
+              toast(nextPlan === 'premium' ? `Подписка oulo PRO выдана @${u.username}` : `Подписка PRO снята с @${u.username}`);
+              loadOverview();
+            } catch (err) {
+              toast(err.message);
+            }
+          };
 
           card.querySelector('[data-impersonate]').onclick = async () => {
             try {
@@ -588,6 +607,7 @@
         $('editBio').value = u.bio || '';
         $('editNewPassword').value = '';
         $('editIsAdmin').checked = !!u.isAdmin;
+        $('editIsPremium').checked = !!u.isPremium;
         $('editModal').classList.remove('hidden');
         $('editDisplayName').focus();
       }
@@ -609,11 +629,12 @@
         const bio = $('editBio').value.trim();
         const newPassword = $('editNewPassword').value;
         const isAdmin = $('editIsAdmin').checked;
+        const plan = $('editIsPremium').checked ? 'premium' : 'free';
 
         try {
           await adminApi(`/api/admin/users/${encodeURIComponent(id)}`, {
             method: 'PUT',
-            body: JSON.stringify({ username, displayName, bio, isAdmin })
+            body: JSON.stringify({ username, displayName, bio, isAdmin, plan })
           });
           if (newPassword && newPassword.trim().length > 0) {
             await adminApi(`/api/admin/users/${encodeURIComponent(id)}/password`, {

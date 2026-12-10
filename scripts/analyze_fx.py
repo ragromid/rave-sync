@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """
-oulo 4D Cinema FX Auto-Analyzer v3 (Turbo Parallel + Progressive WebVTT)
-- Splits full-length movies into chunks and scans 4 chunks in parallel using FFmpeg (-skip_frame nokey).
-- Atomically writes progressive .vtt updates after EVERY finished chunk so effects start working in ~3-5 seconds
-  while the rest of the movie finishes in ~10-20 seconds.
+oulo 4D Cinema FX AI Auto-Analyzer v4 (YAMNet + CLIP Vision + Stereo DSP -> Progressive WebVTT)
+- Model 1: YAMNet (AudioSet-521 TFLite) for semantic sound events (explosion, gunshot, thunder, rain, fire, heartbeat, scream, wind, ocean).
+- Model 2: CLIP ViT-B/32 Vision (Quantized ONNX + precomputed scene_embeddings.npz) for visual scene atmosphere (fire, rain, snow, lightning, horror, neon, ocean).
+- Stereo L/R 16kHz PCM + 1fps fast video palette -> all 8 4D cinema effects:
+  stereo_sweep, shockwave (on explosion), lightning, atmosphere (particles), heartbeat,
+  projector_beam (via scene/atmosphere), jumpscare, flash (with bloom).
+- Parallel chunking with atomic progressive WebVTT updates so cues start firing in ~4-6s.
 """
 
 import argparse
 import bisect
 import concurrent.futures
+import csv
 import json
 import math
 import os
@@ -30,7 +34,39 @@ except ImportError:
     butter = None
     sosfilt = None
 
+try:
+    from ai_edge_litert.interpreter import Interpreter as TFLiteInterpreter
+except ImportError:
+    try:
+        from tflite_runtime.interpreter import Interpreter as TFLiteInterpreter
+    except ImportError:
+        TFLiteInterpreter = None
+
+try:
+    import onnxruntime as ort
+except ImportError:
+    ort = None
+
 _print_lock = threading.Lock()
+_clip_lock = threading.Lock()
+_thread_local = threading.local()
+
+ATMO_COLORS = {
+    "fire": [255, 112, 34],
+    "rain": [72, 148, 235],
+    "snow": [185, 224, 255],
+    "lightning": [210, 234, 255],
+    "horror": [155, 22, 42],
+    "neon": [196, 68, 255],
+    "ocean": [34, 178, 214],
+    "neutral": [120, 140, 175],
+}
+
+CLIP_MEAN = None
+CLIP_STD = None
+if np is not None:
+    CLIP_MEAN = np.array([0.48145466, 0.4578275, 0.40821073], dtype=np.float32).reshape(1, 1, 1, 3)
+    CLIP_STD = np.array([0.26862954, 0.26130258, 0.27577711], dtype=np.float32).reshape(1, 1, 1, 3)
 
 
 def emit_progress(pct: int, analyzed_sec: float, total_sec: float, stage: str, cue_count: int = 0, partial_ready: bool = False):
@@ -88,41 +124,277 @@ def probe_duration_sec(url: str, referer: str, ua: str) -> float:
     return 0.0
 
 
-def detect_audio_cues(pcm_path: str, time_offset: float = 0.0):
+class AIModels:
+    """Holds paths/sessions for Model 1 (YAMNet) and Model 2 (CLIP Vision) with graceful fallback."""
+
+    def __init__(self, models_dir: str):
+        self.models_dir = models_dir
+        self.yamnet_path = os.path.join(models_dir, "yamnet", "yamnet.tflite")
+        self.yamnet_csv = os.path.join(models_dir, "yamnet", "yamnet_class_map.csv")
+        self.clip_onnx = os.path.join(models_dir, "vision", "vision_model_quantized.onnx")
+        self.clip_emb = os.path.join(models_dir, "vision", "scene_embeddings.npz")
+
+        self.yamnet_ready = False
+        self.yamnet_groups = {}
+        self.clip_ready = False
+        self.clip_session = None
+        self.clip_input_name = "pixel_values"
+        self.clip_labels = []
+        self.clip_text_embs = None
+
+        self._init_yamnet_map()
+        self._init_clip()
+
+    def _init_yamnet_map(self):
+        if TFLiteInterpreter is None or np is None:
+            return
+        if not (os.path.exists(self.yamnet_path) and os.path.exists(self.yamnet_csv)):
+            return
+        groups = {
+            "explosion": [],
+            "gunshot": [],
+            "thunder": [],
+            "rain": [],
+            "fire": [],
+            "heartbeat": [],
+            "scream": [],
+            "wind": [],
+            "ocean": [],
+        }
+        try:
+            with open(self.yamnet_csv, "r", encoding="utf-8") as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    idx = int(row["index"])
+                    name = (row.get("display_name") or "").lower()
+                    if any(k in name for k in ("explosion", "boom", "burst, pop", "fireworks", "artillery", "eruption")):
+                        groups["explosion"].append(idx)
+                    if any(k in name for k in ("gunshot", "gunfire", "machine gun", "fusillade", "cap gun")):
+                        groups["gunshot"].append(idx)
+                    if "thunder" in name:
+                        groups["thunder"].append(idx)
+                    if any(k in name for k in ("rain", "raindrop", "downpour")):
+                        groups["rain"].append(idx)
+                    if name == "fire" or "crackle" in name:
+                        groups["fire"].append(idx)
+                    if "heart" in name and ("beat" in name or "sound" in name):
+                        groups["heartbeat"].append(idx)
+                    if any(k in name for k in ("scream", "shriek")):
+                        groups["scream"].append(idx)
+                    if name == "wind" or "howl" in name or "wind noise" in name:
+                        groups["wind"].append(idx)
+                    if "ocean" in name or "waves, surf" in name:
+                        groups["ocean"].append(idx)
+            # Smoke test interpreter creation on main thread
+            interp = TFLiteInterpreter(model_path=self.yamnet_path, num_threads=1)
+            interp.allocate_tensors()
+            self.yamnet_groups = {k: np.array(v, dtype=np.int32) for k, v in groups.items() if v}
+            self.yamnet_ready = True
+        except Exception:
+            self.yamnet_ready = False
+
+    def _get_thread_yamnet(self):
+        if not self.yamnet_ready:
+            return None
+        inst = getattr(_thread_local, "yamnet", None)
+        if inst is None:
+            interp = TFLiteInterpreter(model_path=self.yamnet_path, num_threads=1)
+            interp.allocate_tensors()
+            in_d = interp.get_input_details()[0]
+            out_d = interp.get_output_details()[0]
+            inst = (interp, in_d["index"], out_d["index"])
+            _thread_local.yamnet = inst
+        return inst
+
+    def _init_clip(self):
+        if ort is None or np is None:
+            return
+        if not (os.path.exists(self.clip_onnx) and os.path.exists(self.clip_emb)):
+            return
+        try:
+            so = ort.SessionOptions()
+            so.intra_op_num_threads = 1
+            so.inter_op_num_threads = 1
+            so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+            sess = ort.InferenceSession(self.clip_onnx, sess_options=so, providers=["CPUExecutionProvider"])
+            data = np.load(self.clip_emb, allow_pickle=False)
+            labels = [str(x) for x in data["labels"].tolist()]
+            embs = np.asarray(data["embeddings"], dtype=np.float32)
+            # Ensure L2 normalized
+            norms = np.linalg.norm(embs, axis=1, keepdims=True) + 1e-8
+            embs = embs / norms
+            self.clip_session = sess
+            self.clip_input_name = sess.get_inputs()[0].name
+            self.clip_labels = labels
+            self.clip_text_embs = embs
+            self.clip_ready = True
+        except Exception:
+            self.clip_ready = False
+
+    def active_names(self) -> list:
+        out = []
+        if self.yamnet_ready:
+            out.append("yamnet")
+        if self.clip_ready:
+            out.append("clip")
+        return out
+
+    def run_yamnet_on_mono16k(self, mono: "np.ndarray", time_offset: float, stride_sec: float = 2.0) -> list:
+        """Classify 0.975s (15600-sample) audio windows every stride_sec."""
+        if not self.yamnet_ready or mono is None or len(mono) < 15600:
+            return []
+        inst = self._get_thread_yamnet()
+        if inst is None:
+            return []
+        interp, in_idx, out_idx = inst
+        sr = 16000
+        win_len = 15600
+        stride = max(win_len // 2, int(sr * stride_sec))
+        results = []
+        pos = 0
+        n = len(mono)
+        while pos + win_len <= n:
+            seg = np.ascontiguousarray(mono[pos : pos + win_len], dtype=np.float32)
+            # Skip near-silent segments to save CPU
+            if float(np.sqrt(np.mean(seg * seg))) >= 0.008:
+                interp.set_tensor(in_idx, seg)
+                interp.invoke()
+                scores = interp.get_tensor(out_idx)
+                if scores.ndim == 2:
+                    vec = scores[0]
+                else:
+                    vec = scores.reshape(-1)
+                grp = {}
+                for k, idxs in self.yamnet_groups.items():
+                    grp[k] = float(np.max(vec[idxs]))
+                t = time_offset + (pos + win_len * 0.5) / float(sr)
+                results.append((t, grp))
+            pos += stride
+        return results
+
+    def run_clip_on_rgb224(self, clip_path: str, time_offset: float, clip_fps: float) -> list:
+        """Classify 224x224 RGB frames with CLIP ViT-B/32 against scene_embeddings.npz."""
+        if not self.clip_ready or not os.path.exists(clip_path) or np is None:
+            return []
+        frame_bytes = 224 * 224 * 3
+        fsize = os.path.getsize(clip_path)
+        n_frames = fsize // frame_bytes
+        if n_frames < 1:
+            return []
+        raw = np.fromfile(clip_path, dtype=np.uint8, count=n_frames * frame_bytes).reshape(n_frames, 224, 224, 3)
+        neutral_idx = self.clip_labels.index("neutral") if "neutral" in self.clip_labels else -1
+        batch_size = 8
+        results = []
+        for start in range(0, n_frames, batch_size):
+            batch = raw[start : start + batch_size].astype(np.float32) / 255.0
+            batch = (batch - CLIP_MEAN) / CLIP_STD
+            batch_nchw = np.ascontiguousarray(np.transpose(batch, (0, 3, 1, 2)), dtype=np.float32)
+            with _clip_lock:
+                outputs = self.clip_session.run(None, {self.clip_input_name: batch_nchw})
+            # Prefer image_embeds (512-d) output; fallback to first 2D (B, 512) output
+            emb = None
+            for out in outputs:
+                if out.ndim == 2 and out.shape[1] == self.clip_text_embs.shape[1]:
+                    emb = out
+                    break
+            if emb is None:
+                emb = outputs[0]
+            norms = np.linalg.norm(emb, axis=1, keepdims=True) + 1e-8
+            emb = emb / norms
+            sims = emb @ self.clip_text_embs.T  # (B, num_labels)
+            for bi in range(sims.shape[0]):
+                idx_global = start + bi
+                t = time_offset + (idx_global / max(0.01, clip_fps))
+                row = sims[bi]
+                neutral_score = float(row[neutral_idx]) if neutral_idx >= 0 else 0.20
+                best_lbl = "neutral"
+                best_sc = neutral_score
+                for li, lbl in enumerate(self.clip_labels):
+                    if lbl == "neutral":
+                        continue
+                    sc = float(row[li])
+                    if sc > best_sc:
+                        best_sc = sc
+                        best_lbl = lbl
+                margin = best_sc - neutral_score
+                if best_lbl != "neutral" and best_sc >= 0.235 and margin >= 0.022:
+                    conf = min(1.0, max(0.35, (best_sc - 0.20) * 6.0))
+                    results.append((t, best_lbl, round(conf, 2)))
+                else:
+                    results.append((t, "neutral", 0.25))
+        return results
+
+
+def lookup_nearest_yamnet(yamnet_timeline: list, yamnet_times: list, t: float, max_dist: float = 2.5) -> dict:
+    if not yamnet_timeline:
+        return {}
+    idx = bisect.bisect_left(yamnet_times, t)
+    best = None
+    best_d = max_dist
+    for cand in (idx - 1, idx):
+        if 0 <= cand < len(yamnet_timeline):
+            d = abs(yamnet_times[cand] - t)
+            if d <= best_d:
+                best_d = d
+                best = yamnet_timeline[cand][1]
+    return best or {}
+
+
+def detect_audio_and_ai_cues(pcm_path: str, time_offset: float, ai_models: AIModels):
+    """Analyze 16kHz Stereo PCM: Stereo L/R sweep, DSP peaks, Jumpscare, Heartbeat + YAMNet AI fusion."""
     if not os.path.exists(pcm_path) or np is None:
-        return [], 0.0
-    sr = 4000
+        return [], 0.0, []
+    sr = 16000
     hop_sec = 0.05  # 50ms resolution
-    hop = int(sr * hop_sec)  # 200 samples
+    hop = int(sr * hop_sec)  # 800 samples per channel
 
     file_size = os.path.getsize(pcm_path)
-    n_samples = file_size // 2
-    if n_samples < sr:
-        return [], 0.0
+    n_stereo_frames = file_size // 4  # 2 channels * 2 bytes (int16)
+    if n_stereo_frames < sr:
+        return [], 0.0, []
 
-    duration = n_samples / float(sr)
-    audio = np.fromfile(pcm_path, dtype=np.int16, count=n_samples).astype(np.float32) / 32768.0
-    n_frames = len(audio) // hop
+    duration = n_stereo_frames / float(sr)
+    stereo = np.fromfile(pcm_path, dtype=np.int16, count=n_stereo_frames * 2).reshape(n_stereo_frames, 2)
+    left = stereo[:, 0].astype(np.float32) / 32768.0
+    right = stereo[:, 1].astype(np.float32) / 32768.0
+    mono = (left + right) * 0.5
+
+    # Run Model 1 (YAMNet) natively on 16kHz mono
+    yamnet_timeline = ai_models.run_yamnet_on_mono16k(mono, time_offset, stride_sec=2.0) if ai_models else []
+    yamnet_times = [y[0] for y in yamnet_timeline]
+
+    # Decimate 4x (16kHz -> 4kHz) for ultra-fast Butterworth DSP filtering
+    mono_4k = mono[::4]
+    sr_dsp = 4000
+    hop_dsp = int(sr_dsp * hop_sec)  # 200 samples
+    n_frames = min(len(mono_4k) // hop_dsp, n_stereo_frames // hop)
     if n_frames < 20:
-        return [], duration
+        return [], duration, yamnet_timeline
 
     if butter is not None and sosfilt is not None:
-        sos_sub = butter(3, [24.0 / (sr * 0.5), 95.0 / (sr * 0.5)], btype="bandpass", output="sos")
-        sos_crack = butter(3, [850.0 / (sr * 0.5), 1850.0 / (sr * 0.5)], btype="bandpass", output="sos")
-        sub_sig = sosfilt(sos_sub, audio)
-        crack_sig = sosfilt(sos_crack, audio)
+        sos_sub = butter(3, [24.0 / (sr_dsp * 0.5), 95.0 / (sr_dsp * 0.5)], btype="bandpass", output="sos")
+        sos_crack = butter(3, [850.0 / (sr_dsp * 0.5), 1850.0 / (sr_dsp * 0.5)], btype="bandpass", output="sos")
+        sub_sig = sosfilt(sos_sub, mono_4k)
+        crack_sig = sosfilt(sos_crack, mono_4k)
     else:
         k = np.ones(18, dtype=np.float32) / 18.0
-        sub_sig = np.convolve(audio, k, mode="same")
-        crack_sig = audio - sub_sig
+        sub_sig = np.convolve(mono_4k, k, mode="same")
+        crack_sig = mono_4k - sub_sig
 
-    sub_frames = sub_sig[: n_frames * hop].reshape(n_frames, hop)
-    crack_frames = crack_sig[: n_frames * hop].reshape(n_frames, hop)
-    full_frames = audio[: n_frames * hop].reshape(n_frames, hop)
+    sub_frames = sub_sig[: n_frames * hop_dsp].reshape(n_frames, hop_dsp)
+    crack_frames = crack_sig[: n_frames * hop_dsp].reshape(n_frames, hop_dsp)
+    full_frames = mono_4k[: n_frames * hop_dsp].reshape(n_frames, hop_dsp)
+    l_frames = left[: n_frames * hop].reshape(n_frames, hop)
+    r_frames = right[: n_frames * hop].reshape(n_frames, hop)
 
     sub_rms = np.sqrt(np.mean(sub_frames * sub_frames, axis=1) + 1e-12)
     crack_rms = np.sqrt(np.mean(crack_frames * crack_frames, axis=1) + 1e-12)
     full_rms = np.sqrt(np.mean(full_frames * full_frames, axis=1) + 1e-12)
+    l_rms = np.sqrt(np.mean(l_frames * l_frames, axis=1) + 1e-12)
+    r_rms = np.sqrt(np.mean(r_frames * r_frames, axis=1) + 1e-12)
+
+    pan_arr = (r_rms - l_rms) / (r_rms + l_rms + 1e-6)  # -1.0 (Left) .. +1.0 (Right)
 
     win = 90
     kernel = np.ones(win, dtype=np.float32) / float(win)
@@ -132,72 +404,152 @@ def detect_audio_cues(pcm_path: str, time_offset: float = 0.0):
     sub_p95 = float(np.percentile(sub_rms, 95))
     sub_p99 = float(np.percentile(sub_rms, 99.2))
     crack_p99 = float(np.percentile(crack_rms, 99.2))
+    full_p75 = float(np.percentile(full_rms, 75))
 
     cues = []
     last_exp_t = -9.0
     last_bass_t = -9.0
     last_shot_t = -9.0
+    last_sweep_t = -9.0
+    last_jump_t = -12.0
+    last_thunder_t = -9.0
+    last_heart_t = -12.0
 
+    # A. Direct YAMNet semantic events (thunder/lightning, heartbeat)
+    for yt, yscores in yamnet_timeline:
+        if yscores.get("thunder", 0.0) >= 0.28 and (yt - last_thunder_t >= 3.2):
+            last_thunder_t = yt
+            sc = yscores["thunder"]
+            cues.append({
+                "start": max(time_offset, yt - 0.15),
+                "end": yt + 1.15,
+                "type": "lightning",
+                "intensity": round(min(1.0, max(0.55, sc * 1.45)), 2),
+                "rgb": [210, 234, 255],
+                "haptic": "lightning",
+            })
+        if yscores.get("heartbeat", 0.0) >= 0.22 and (yt - last_heart_t >= 5.5):
+            last_heart_t = yt
+            sc = yscores["heartbeat"]
+            cues.append({
+                "start": max(time_offset, yt - 0.1),
+                "end": yt + 4.4,
+                "type": "heartbeat",
+                "intensity": round(min(1.0, max(0.45, sc * 1.6)), 2),
+                "rgb": [168, 20, 38],
+                "haptic": "heartbeat",
+            })
+
+    # B. Frame-accurate DSP + YAMNet + Stereo L/R fusion (50ms grid)
     for i in range(4, n_frames - 4):
-        t_local = i * hop_sec
-        t = time_offset + t_local
+        t = time_offset + i * hop_sec
         sr_val = float(sub_rms[i])
         sb_val = float(sub_base[i])
         cr_val = float(crack_rms[i])
         cb_val = float(crack_base[i])
+        fr_val = float(full_rms[i])
+        pan_val = float(np.mean(pan_arr[max(0, i - 1) : min(n_frames, i + 2)]))
+        yscores = lookup_nearest_yamnet(yamnet_timeline, yamnet_times, t)
 
-        # 1. Explosion / massive sub-bass impact
-        exp_thresh = max(0.052, sb_val * 2.3, sub_p95 * 1.15)
+        # 1. Jumpscare: sudden +15..18dB spike after >=1.5s quietness (boosted by YAMNet scream)
+        if i >= 32 and (t - last_jump_t >= 8.5):
+            pre_quiet = float(np.mean(full_rms[i - 30 : i - 3]))
+            scream_sc = yscores.get("scream", 0.0)
+            ratio_req = 4.6 if scream_sc >= 0.22 else 6.0
+            if pre_quiet < 0.042 and fr_val >= 0.135 and (fr_val / max(pre_quiet, 0.004)) >= ratio_req and fr_val >= float(full_rms[i + 1]):
+                last_jump_t = t
+                norm = min(1.0, max(0.65, fr_val * 2.8 + scream_sc * 0.4))
+                cues.append({
+                    "start": t,
+                    "end": t + 0.45,
+                    "type": "jumpscare",
+                    "intensity": round(norm, 2),
+                    "rgb": [255, 240, 246],
+                    "haptic": "jumpscare",
+                })
+                continue
+
+        # 2. Explosion + Shockwave (DSP sub-bass fused with YAMNet explosion)
+        y_exp = yscores.get("explosion", 0.0)
+        exp_mult = 1.85 if y_exp >= 0.26 else 2.3
+        exp_thresh = max(0.048 if y_exp >= 0.26 else 0.054, sb_val * exp_mult, sub_p95 * (0.98 if y_exp >= 0.26 else 1.15))
         if sr_val > exp_thresh and sr_val >= float(sub_rms[i - 1]) and sr_val >= float(sub_rms[i + 1]):
             if t - last_exp_t >= 1.5:
-                norm = min(1.0, max(0.55, (sr_val - exp_thresh * 0.6) / max(0.04, sub_p99 - exp_thresh * 0.5 + 0.04)))
-                is_massive = sr_val > max(exp_thresh * 1.25, sub_p99 * 0.85) or (float(full_rms[i]) > 0.15)
+                norm = min(1.0, max(0.58, (sr_val - exp_thresh * 0.55) / max(0.04, sub_p99 - exp_thresh * 0.45 + 0.04) + y_exp * 0.25))
+                is_massive = (y_exp >= 0.28) or (sr_val > max(exp_thresh * 1.25, sub_p99 * 0.85)) or (fr_val > 0.15)
                 if is_massive:
                     last_exp_t = t
                     last_bass_t = t
-                    cues.append({
+                    cue = {
                         "start": t,
-                        "end": t + 0.72,
+                        "end": t + 0.78,
                         "type": "explosion",
                         "intensity": round(min(1.0, norm), 2),
                         "rgb": [255, 118, 36],
                         "haptic": "explosion",
-                    })
+                        "shockwave": norm >= 0.64,
+                        "bloom": norm >= 0.72,
+                    }
+                    if abs(pan_val) >= 0.14:
+                        cue["pan"] = round(max(-1.0, min(1.0, pan_val)), 2)
+                    cues.append(cue)
                     continue
 
-        # 2. Punchy sub-bass drop
+        # 3. Punchy sub-bass drop
         bass_thresh = max(0.044, sb_val * 2.05, sub_p95 * 0.96)
         if sr_val > bass_thresh and sr_val >= float(sub_rms[i - 1]) and sr_val >= float(sub_rms[i + 1]):
             if t - last_bass_t >= 1.1 and t - last_exp_t >= 1.0:
                 last_bass_t = t
                 norm = min(0.85, max(0.45, sr_val / max(0.08, sub_p99)))
-                cues.append({
+                cue = {
                     "start": t,
                     "end": t + 0.42,
                     "type": "bass",
                     "intensity": round(norm, 2),
                     "rgb": [255, 155, 65],
                     "haptic": "bass",
-                })
+                }
+                if abs(pan_val) >= 0.18:
+                    cue["pan"] = round(max(-1.0, min(1.0, pan_val)), 2)
+                cues.append(cue)
                 continue
 
-        # 3. Sharp gunshot / crack transient
-        shot_thresh = max(0.05, cb_val * 3.1, crack_p99 * 0.90)
-        prev_quiet = float(np.mean(crack_rms[max(0, i - 3): i]))
-        if cr_val > shot_thresh and cr_val > prev_quiet * 2.35 and cr_val >= float(crack_rms[i + 1]):
+        # 4. Sharp gunshot / crack transient (DSP + YAMNet gunshot)
+        y_shot = yscores.get("gunshot", 0.0)
+        shot_thresh = max(0.044 if y_shot >= 0.24 else 0.052, cb_val * (2.5 if y_shot >= 0.24 else 3.1), crack_p99 * (0.76 if y_shot >= 0.24 else 0.90))
+        prev_quiet = float(np.mean(crack_rms[max(0, i - 3) : i]))
+        if cr_val > shot_thresh and cr_val > prev_quiet * 2.25 and cr_val >= float(crack_rms[i + 1]):
             if t - last_shot_t >= 0.55 and t - last_exp_t >= 0.5:
                 last_shot_t = t
-                norm = min(1.0, max(0.55, cr_val / max(0.08, crack_p99 * 1.15)))
-                cues.append({
+                norm = min(1.0, max(0.55, cr_val / max(0.08, crack_p99 * 1.15) + y_shot * 0.2))
+                cue = {
                     "start": t,
                     "end": t + 0.28,
                     "type": "gunshot",
-                    "intensity": round(norm, 2),
+                    "intensity": round(min(1.0, norm), 2),
                     "rgb": [255, 224, 156],
                     "haptic": "gunshot",
-                })
+                }
+                if abs(pan_val) >= 0.14:
+                    cue["pan"] = round(max(-1.0, min(1.0, pan_val)), 2)
+                cues.append(cue)
+                continue
 
-    return cues, duration
+        # 5. Stereo L/R Sweep directional glow
+        if fr_val > max(0.045, full_p75 * 1.15) and abs(pan_val) >= 0.34 and (t - last_sweep_t >= 1.5):
+            last_sweep_t = t
+            norm = min(1.0, max(0.45, abs(pan_val) * 1.15))
+            cues.append({
+                "start": t,
+                "end": t + 0.65,
+                "type": "stereo_sweep",
+                "dir": "right" if pan_val > 0 else "left",
+                "pan": round(max(-1.0, min(1.0, pan_val)), 2),
+                "intensity": round(norm, 2),
+                "rgb": [96, 200, 255] if pan_val < 0 else [255, 150, 96],
+            })
+
+    return cues, duration, yamnet_timeline
 
 
 def detect_video_cues(rgb_path: str, time_offset: float = 0.0):
@@ -241,21 +593,23 @@ def detect_video_cues(rgb_path: str, time_offset: float = 0.0):
                 + ((g - prev_rgb[1]) / 255.0) ** 2
                 + ((b - prev_rgb[2]) / 255.0) ** 2
             )
-            if dluma >= 0.25 and luma >= 0.40 and (t - last_flash_t >= 1.5):
+            if dluma >= 0.24 and luma >= 0.38 and (t - last_flash_t >= 1.5):
                 last_flash_t = t
+                is_cold = (b >= r * 0.94 and dluma >= 0.30 and luma >= 0.52)
                 video_cues.append({
                     "start": t,
-                    "end": t + 0.38,
-                    "type": "flash",
-                    "intensity": round(min(1.0, max(0.55, dluma * 1.9)), 2),
-                    "rgb": rgb,
-                    "haptic": "flash",
+                    "end": t + (0.65 if is_cold else 0.42),
+                    "type": "lightning" if is_cold else "flash",
+                    "intensity": round(min(1.0, max(0.55, dluma * 1.95)), 2),
+                    "rgb": [212, 236, 255] if is_cold else rgb,
+                    "haptic": "lightning" if is_cold else "flash",
+                    "bloom": True,
                 })
             elif drgb >= 0.25 and (t - last_scene_t >= 4.0) and mx > 28:
                 last_scene_t = t
                 video_cues.append({
                     "start": t,
-                    "end": t + 0.6,
+                    "end": t + 0.65,
                     "type": "scene",
                     "intensity": round(min(0.85, max(0.35, drgb * 1.4)), 2),
                     "rgb": rgb,
@@ -267,11 +621,92 @@ def detect_video_cues(rgb_path: str, time_offset: float = 0.0):
     return video_cues, palette_timeline
 
 
+def fuse_atmosphere_cues(clip_timeline: list, yamnet_timeline: list, time_offset: float, chunk_dur: float) -> list:
+    """Fuse CLIP Vision scene labels + YAMNet audio atmosphere into smooth atmosphere & horror heartbeat cues."""
+    atmo_cues = []
+    yamnet_times = [y[0] for y in yamnet_timeline]
+    last_mode = None
+    last_emit_t = -99.0
+    last_horror_hb_t = -99.0
+
+    # Primary timeline: CLIP Vision frames; fallback: YAMNet 4s steps if CLIP unavailable
+    sample_points = []
+    if clip_timeline:
+        for t, lbl, conf in clip_timeline:
+            sample_points.append((t, lbl, conf))
+    elif yamnet_timeline:
+        for i in range(0, len(yamnet_timeline), 2):
+            t, _ = yamnet_timeline[i]
+            sample_points.append((t, "neutral", 0.3))
+
+    for t, clip_lbl, clip_conf in sample_points:
+        yscores = lookup_nearest_yamnet(yamnet_timeline, yamnet_times, t, max_dist=4.5)
+        mode = clip_lbl
+        conf = clip_conf
+
+        # Audio reinforcement or override when sound is very clear
+        if yscores.get("thunder", 0.0) >= 0.32:
+            mode = "rain"
+            conf = max(conf, 0.72)
+        elif yscores.get("rain", 0.0) >= 0.28 and mode in ("neutral", "rain", "lightning"):
+            mode = "rain"
+            conf = max(conf, min(0.95, yscores["rain"] * 1.4))
+        elif yscores.get("fire", 0.0) >= 0.28 and mode in ("neutral", "fire"):
+            mode = "fire"
+            conf = max(conf, min(0.95, yscores["fire"] * 1.4))
+        elif yscores.get("ocean", 0.0) >= 0.30 and mode == "neutral":
+            mode = "ocean"
+            conf = max(conf, min(0.9, yscores["ocean"] * 1.3))
+        elif yscores.get("wind", 0.0) >= 0.35 and mode == "snow":
+            conf = min(1.0, conf + 0.15)
+
+        if mode == "lightning":
+            atmo_cues.append({
+                "start": t,
+                "end": t + 0.9,
+                "type": "lightning",
+                "intensity": round(min(1.0, max(0.6, conf)), 2),
+                "rgb": ATMO_COLORS["lightning"],
+                "haptic": "lightning",
+                "bloom": True,
+            })
+            mode = "rain"
+
+        if mode != last_mode or (mode != "neutral" and (t - last_emit_t) >= 12.0):
+            last_mode = mode
+            last_emit_t = t
+            span = 11.5 if mode != "neutral" else 4.0
+            atmo_cues.append({
+                "start": t,
+                "end": min(time_offset + max(chunk_dur, 12.0), t + span),
+                "type": "atmosphere",
+                "mode": mode,
+                "intensity": round(min(1.0, max(0.35, conf)), 2),
+                "rgb": ATMO_COLORS.get(mode, ATMO_COLORS["neutral"]),
+            })
+
+        # Horror scene -> gentle tension heartbeat pulse
+        if mode == "horror" and conf >= 0.52 and (t - last_horror_hb_t >= 11.0):
+            last_horror_hb_t = t
+            atmo_cues.append({
+                "start": t + 0.4,
+                "end": t + 4.8,
+                "type": "heartbeat",
+                "intensity": round(min(0.85, max(0.45, conf)), 2),
+                "rgb": [168, 20, 38],
+                "haptic": "heartbeat",
+            })
+
+    return atmo_cues
+
+
 def enrich_cues_with_palette(audio_cues, palette_timeline):
     if not palette_timeline:
         return audio_cues
     times = [p[0] for p in palette_timeline]
     for cue in audio_cues:
+        if cue["type"] in ("lightning", "heartbeat", "jumpscare", "atmosphere"):
+            continue
         idx = bisect.bisect_left(times, cue["start"])
         if idx >= len(palette_timeline):
             idx = len(palette_timeline) - 1
@@ -283,17 +718,28 @@ def enrich_cues_with_palette(audio_cues, palette_timeline):
     return audio_cues
 
 
-def balance_cues_across_movie(cues, duration: float, max_total: int = 2400):
+def balance_cues_across_movie(cues, duration: float, max_total: int = 3000):
     if len(cues) <= max_total:
         cues.sort(key=lambda c: c["start"])
         return cues
-    priority = {"explosion": 4, "flash": 3, "gunshot": 3, "bass": 2, "scene": 1}
+    priority = {
+        "jumpscare": 6,
+        "lightning": 5,
+        "explosion": 5,
+        "heartbeat": 4,
+        "atmosphere": 4,
+        "flash": 3,
+        "gunshot": 3,
+        "stereo_sweep": 2,
+        "bass": 2,
+        "scene": 1,
+    }
     bucket_sec = max(60.0, duration / 60.0) if duration > 60 else 60.0
     buckets = {}
     for c in cues:
         b = int(c["start"] // bucket_sec)
         buckets.setdefault(b, []).append(c)
-    per_bucket = max(12, max_total // max(1, len(buckets)))
+    per_bucket = max(16, max_total // max(1, len(buckets)))
     kept = []
     for b in sorted(buckets.keys()):
         arr = buckets[b]
@@ -303,14 +749,15 @@ def balance_cues_across_movie(cues, duration: float, max_total: int = 2400):
     return kept[:max_total]
 
 
-def write_webvtt(cues, out_path: str, duration: float, is_final: bool = True):
-    balanced = balance_cues_across_movie(list(cues), duration, max_total=2400)
+def write_webvtt(cues, out_path: str, duration: float, is_final: bool = True, model_names: list = None):
+    balanced = balance_cues_across_movie(list(cues), duration, max_total=3000)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     tmp_path = f"{out_path}.{os.getpid()}.tmp"
-    tag = "v3" if is_final else "v3-partial"
+    tag = "v4" if is_final else "v4-partial"
+    models_str = ",".join(model_names or []) or "dsp"
     with open(tmp_path, "w", encoding="utf-8") as f:
         f.write("WEBVTT\n")
-        f.write(f"NOTE oulo-fx {tag} cues={len(balanced)} duration={round(duration, 1)}\n\n")
+        f.write(f"NOTE oulo-fx {tag} models={models_str} cues={len(balanced)} duration={round(duration, 1)}\n\n")
         for c in balanced:
             st = fmt_vtt_time(c["start"])
             en = fmt_vtt_time(max(c["start"] + 0.18, c["end"]))
@@ -319,18 +766,33 @@ def write_webvtt(cues, out_path: str, duration: float, is_final: bool = True):
                 "intensity": c["intensity"],
                 "rgb": c.get("rgb", [255, 128, 40]),
             }
-            if c.get("haptic"):
-                payload["haptic"] = c["haptic"]
+            for opt_key in ("haptic", "pan", "dir", "mode", "shockwave", "bloom"):
+                if opt_key in c and c[opt_key] is not None and c[opt_key] is not False:
+                    payload[opt_key] = c[opt_key]
             f.write(f"{st} --> {en}\n")
             f.write(json.dumps(payload, separators=(",", ":")) + "\n\n")
     os.replace(tmp_path, out_path)
     return len(balanced)
 
 
-def run_chunk_worker(chunk_idx: int, start_sec: float, chunk_len: float, url: str, referer: str, ua: str, tmp_dir: str, progress_map: dict, progress_cb, timeout_sec: int = 120):
+def run_chunk_worker(
+    chunk_idx: int,
+    start_sec: float,
+    chunk_len: float,
+    url: str,
+    referer: str,
+    ua: str,
+    tmp_dir: str,
+    progress_map: dict,
+    progress_cb,
+    ai_models: AIModels,
+    clip_fps: float,
+    timeout_sec: int = 140,
+):
     """Extract & analyze a single time slice of the movie in parallel."""
     pcm_path = os.path.join(tmp_dir, f"c{chunk_idx}.pcm")
     rgb_path = os.path.join(tmp_dir, f"c{chunk_idx}.rgb")
+    clip_path = os.path.join(tmp_dir, f"c{chunk_idx}.clip")
     is_http = url.startswith("http://") or url.startswith("https://")
 
     cmd = ["ffmpeg", "-y", "-nostdin", "-loglevel", "error"]
@@ -350,9 +812,13 @@ def run_chunk_worker(chunk_idx: int, start_sec: float, chunk_len: float, url: st
         "-i", url,
         "-t", f"{chunk_len:.2f}",
         "-progress", "pipe:1",
-        "-map", "0:a:0?", "-ac", "1", "-ar", "4000", "-f", "s16le", pcm_path,
+        "-map", "0:a:0?", "-ac", "2", "-ar", "16000", "-f", "s16le", pcm_path,
         "-map", "0:v:0?", "-threads", "1", "-vf", "fps=1,scale=32:18:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", rgb_path,
     ]
+    if ai_models and ai_models.clip_ready:
+        cmd += [
+            "-map", "0:v:0?", "-threads", "1", "-vf", f"fps={clip_fps:.4f},scale=224:224:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", clip_path,
+        ]
 
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
     t0 = time.monotonic()
@@ -388,12 +854,14 @@ def run_chunk_worker(chunk_idx: int, start_sec: float, chunk_len: float, url: st
         if proc.stderr:
             proc.stderr.close()
 
-    audio_cues, audio_dur = detect_audio_cues(pcm_path, time_offset=start_sec)
+    audio_cues, audio_dur, yamnet_timeline = detect_audio_and_ai_cues(pcm_path, time_offset=start_sec, ai_models=ai_models)
     video_cues, palette = detect_video_cues(rgb_path, time_offset=start_sec)
+    clip_timeline = ai_models.run_clip_on_rgb224(clip_path, start_sec, clip_fps) if (ai_models and ai_models.clip_ready) else []
+    atmo_cues = fuse_atmosphere_cues(clip_timeline, yamnet_timeline, start_sec, max(audio_dur, local_sec, chunk_len))
     enrich_cues_with_palette(audio_cues, palette)
 
-    # Free chunk temp files immediately to keep /tmp footprint tiny
-    for p in (pcm_path, rgb_path):
+    # Free chunk temp files immediately
+    for p in (pcm_path, rgb_path, clip_path):
         try:
             if os.path.exists(p):
                 os.unlink(p)
@@ -403,16 +871,15 @@ def run_chunk_worker(chunk_idx: int, start_sec: float, chunk_len: float, url: st
     progress_map[chunk_idx] = max(chunk_len, audio_dur)
     return {
         "chunkIdx": chunk_idx,
-        "cues": audio_cues + video_cues,
+        "cues": audio_cues + video_cues + atmo_cues,
         "audioCues": len(audio_cues),
         "videoCues": len(video_cues),
+        "aiCues": len(atmo_cues),
         "dur": max(audio_dur, local_sec),
     }
 
 
-def extract_single_pass_fallback(url: str, referer: str, ua: str, max_duration: int, total_sec: float, tmp_dir: str, out_path: str):
-    pcm_path = os.path.join(tmp_dir, "single.pcm")
-    rgb_path = os.path.join(tmp_dir, "single.rgb")
+def extract_single_pass_fallback(url: str, referer: str, ua: str, max_duration: int, total_sec: float, tmp_dir: str, out_path: str, ai_models: AIModels, clip_fps: float):
     progress_map = {0: 0.0}
     last_emit = [0.0]
 
@@ -428,21 +895,22 @@ def extract_single_pass_fallback(url: str, referer: str, ua: str, max_duration: 
             pct = int(min(84, max(5, round(5 + 79 * (1 - math.exp(-cur / 1800.0))))))
         emit_progress(pct, cur, max(total_sec, cur), "scanning", 0, False)
 
-    res = run_chunk_worker(0, 0.0, float(max_duration), url, referer, ua, tmp_dir, progress_map, on_prog, timeout_sec=280)
+    res = run_chunk_worker(0, 0.0, float(max_duration), url, referer, ua, tmp_dir, progress_map, on_prog, ai_models, clip_fps, timeout_sec=280)
     duration = max(res["dur"], total_sec if res["dur"] > 0 else 0.0)
-    count = write_webvtt(res["cues"], out_path, duration, is_final=True)
-    return count, res["audioCues"], res["videoCues"], duration
+    count = write_webvtt(res["cues"], out_path, duration, is_final=True, model_names=ai_models.active_names())
+    return count, res["audioCues"], res["videoCues"], res["aiCues"], duration
 
 
 def main():
-    parser = argparse.ArgumentParser(description="oulo 4D FX Turbo Parallel Analyzer v3 -> WebVTT")
+    parser = argparse.ArgumentParser(description="oulo 4D FX AI Analyzer v4 (YAMNet + CLIP Vision) -> WebVTT")
     parser.add_argument("--url", required=True, help="Media URL or local path")
     parser.add_argument("--out", required=True, help="Output .vtt file path")
     parser.add_argument("--referer", default="", help="Optional HTTP Referer")
     parser.add_argument("--ua", default="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
     parser.add_argument("--duration", type=float, default=0.0, help="Known media duration hint in seconds")
     parser.add_argument("--max-duration", type=int, default=14400)
-    parser.add_argument("--workers", type=int, default=4, help="Parallel FFmpeg workers")
+    parser.add_argument("--workers", type=int, default=3, help="Parallel FFmpeg + AI workers")
+    parser.add_argument("--models-dir", default="", help="Path to models/ directory")
     args = parser.parse_args()
 
     if not shutil.which("ffmpeg"):
@@ -450,19 +918,31 @@ def main():
         sys.exit(2)
 
     t_start = time.monotonic()
+    models_dir = args.models_dir or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models")
+    ai_models = AIModels(models_dir)
+    model_names = ai_models.active_names()
+
     total_sec = float(args.duration or 0.0)
     if total_sec <= 1.0:
         total_sec = probe_duration_sec(args.url, args.referer, args.ua)
     if total_sec > args.max_duration:
         total_sec = float(args.max_duration)
 
+    # Adaptive CLIP Vision sampling rate: target ~180-240 frames per movie (~15s CPU on 1-vCPU ARM64)
+    if total_sec <= 60.0:
+        clip_fps = 0.5  # 1 frame every 2s for short clips
+    elif total_sec <= 600.0:
+        clip_fps = 0.2  # 1 frame every 5s for <10 min
+    elif total_sec <= 2400.0:
+        clip_fps = 0.1  # 1 frame every 10s
+    else:
+        clip_fps = max(0.045, min(0.08, 220.0 / max(1.0, total_sec)))
+
     tmp_dir = tempfile.mkdtemp(prefix="oulo_fx_")
     emit_progress(2, 0.0, total_sec, "scanning", 0, False)
 
     try:
-        # Use parallel chunking for any video >= 3 minutes with known duration!
         if total_sec >= 180.0:
-            # 8-12 chunks across 4 parallel workers: Chunk 0 finishes in ~3-5s for instant progressive effects!
             num_chunks = min(12, max(6, int(math.ceil(total_sec / 480.0))))
             chunk_len = total_sec / float(num_chunks)
             chunks = [(i, i * chunk_len, min(chunk_len + 0.5, total_sec - i * chunk_len)) for i in range(num_chunks)]
@@ -471,6 +951,7 @@ def main():
             all_cues = []
             total_audio_cues = 0
             total_video_cues = 0
+            total_ai_cues = 0
             completed_chunks = 0
             vtt_lock = threading.Lock()
             last_prog_emit = [0.0]
@@ -484,14 +965,15 @@ def main():
                 pct = int(min(96, max(3, round((done_sec / max(1.0, total_sec)) * 96.0))))
                 emit_progress(pct, min(done_sec, total_sec), total_sec, "scanning", len(all_cues), len(all_cues) > 0)
 
-            workers = max(1, min(int(args.workers or 4), num_chunks))
+            workers = max(1, min(int(args.workers or 3), num_chunks))
             with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
                 futures = [
                     ex.submit(
                         run_chunk_worker,
                         idx, st, clen,
                         args.url, args.referer, args.ua, tmp_dir,
-                        progress_map, emit_live_scan_progress, 140
+                        progress_map, emit_live_scan_progress,
+                        ai_models, clip_fps, 150,
                     )
                     for (idx, st, clen) in chunks
                 ]
@@ -502,39 +984,43 @@ def main():
                         all_cues.extend(res["cues"])
                         total_audio_cues += res["audioCues"]
                         total_video_cues += res["videoCues"]
-                        # Write progressive WebVTT immediately so browser can use effects while remaining chunks finish!
+                        total_ai_cues += res["aiCues"]
                         is_last = (completed_chunks >= num_chunks)
                         if all_cues or is_last:
-                            cur_count = write_webvtt(all_cues, args.out, total_sec, is_final=is_last)
+                            cur_count = write_webvtt(all_cues, args.out, total_sec, is_final=is_last, model_names=model_names)
                         else:
                             cur_count = 0
                         done_sec = min(total_sec, sum(progress_map.values()))
                         pct = 100 if is_last else int(min(98, max(5, round((done_sec / max(1.0, total_sec)) * 97.0))))
                         emit_progress(pct, done_sec, total_sec, "done" if is_last else "scanning", cur_count, cur_count > 0)
 
-            count = write_webvtt(all_cues, args.out, total_sec, is_final=True)
+            count = write_webvtt(all_cues, args.out, total_sec, is_final=True, model_names=model_names)
             elapsed = round(time.monotonic() - t_start, 2)
             print(json.dumps({
                 "ok": True,
+                "models": model_names,
                 "cueCount": count,
                 "audioCues": total_audio_cues,
                 "videoCues": total_video_cues,
+                "aiCues": total_ai_cues,
                 "duration": round(total_sec, 1),
                 "chunks": num_chunks,
                 "workers": workers,
                 "elapsedSec": elapsed,
             }), flush=True)
         else:
-            count, a_cnt, v_cnt, dur = extract_single_pass_fallback(
-                args.url, args.referer, args.ua, args.max_duration, total_sec, tmp_dir, args.out
+            count, a_cnt, v_cnt, ai_cnt, dur = extract_single_pass_fallback(
+                args.url, args.referer, args.ua, args.max_duration, total_sec, tmp_dir, args.out, ai_models, clip_fps
             )
             emit_progress(100, dur, max(total_sec, dur), "done", count, count > 0)
             elapsed = round(time.monotonic() - t_start, 2)
             print(json.dumps({
                 "ok": True,
+                "models": model_names,
                 "cueCount": count,
                 "audioCues": a_cnt,
                 "videoCues": v_cnt,
+                "aiCues": ai_cnt,
                 "duration": round(dur, 1),
                 "chunks": 1,
                 "workers": 1,

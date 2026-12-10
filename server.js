@@ -560,6 +560,23 @@ function clearAuthCookie(res, req) {
   );
 }
 
+function getAuthUserFromReq(req) {
+  try {
+    const cookies = parseCookies(req.headers.cookie);
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7)
+      : (cookies.ravelampa_token || '');
+    const payload = db.verifyToken(token);
+    if (!payload || !payload.id) return null;
+    const user = db.getUserById(payload.id);
+    if (!user || (user.username && user.username.startsWith('guest_'))) return null;
+    return user;
+  } catch {
+    return null;
+  }
+}
+
 // Auth Middleware (reads Server HttpOnly Cookie or Bearer token)
 function authMiddleware(req, res, next) {
   const cookies = parseCookies(req.headers.cookie);
@@ -1188,6 +1205,18 @@ app.post('/api/admin/users/:id/password', adminMiddleware, (req, res) => {
 app.put('/api/admin/users/:id', adminMiddleware, (req, res) => {
   try {
     const user = db.adminUpdateUser(req.params.id, req.body || {});
+    res.json({ ok: true, user });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+app.post('/api/admin/users/:id/plan', adminMiddleware, (req, res) => {
+  try {
+    const plan = req.body?.plan === 'premium' ? 'premium' : 'free';
+    const days = Number(req.body?.days) || 0;
+    const premiumUntil = (plan === 'premium' && days > 0) ? (Date.now() + days * 86400 * 1000) : null;
+    const user = db.adminUpdateUser(req.params.id, { plan, premiumUntil });
     res.json({ ok: true, user });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -2162,6 +2191,17 @@ function buildVersionedVttUrl(hash, filePath) {
   return `/api/fx/track/${hash}.vtt?v=${ver}`;
 }
 
+app.get('/api/fx/models', (req, res) => {
+  const yamnetOk = fs.existsSync(path.join(__dirname, 'models', 'yamnet', 'yamnet.tflite'));
+  const visionOk = fs.existsSync(path.join(__dirname, 'models', 'vision', 'vision_model_quantized.onnx'))
+    && fs.existsSync(path.join(__dirname, 'models', 'vision', 'scene_embeddings.npz'));
+  res.json({
+    yamnet: { installed: yamnetOk, name: 'YAMNet AudioSet-521' },
+    vision: { installed: visionOk, name: 'CLIP ViT-B/32 Vision' },
+    ready: yamnetOk || visionOk
+  });
+});
+
 app.get('/api/fx/track/:hash.vtt', (req, res) => {
   const hash = String(req.params.hash || '').replace(/[^a-f0-9]/gi, '').slice(0, 24);
   if (!hash) return res.status(400).send('Invalid track key');
@@ -2217,6 +2257,14 @@ app.get('/api/fx/status', (req, res) => {
 
 app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
   try {
+    // Premium gate: require authenticated Premium/Admin account for server AI 4D analysis
+    const authUser = getAuthUserFromReq(req);
+    if (!authUser || (!authUser.isPremium && !authUser.isAdmin)) {
+      return res.status(403).json({
+        code: 'PREMIUM_REQUIRED',
+        error: '4D AI-анализ сцен доступен по подписке oulo Premium'
+      });
+    }
     const rawKey = String(req.body?.key || '').trim();
     const rawStream = String(req.body?.streamUrl || '').trim();
     const rawReferer = String(req.body?.referer || '').trim();
@@ -2293,13 +2341,16 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
       totalSec: durationHint > 0 ? durationHint : 0,
       stage: 'scanning'
     });
-    const pyArgs = [scriptPath, '--url', targetInput, '--out', filePath, '--workers', '6'];
+    const pyArgs = [scriptPath, '--url', targetInput, '--out', filePath, '--workers', '3'];
     if (referer) pyArgs.push('--referer', referer);
     if (Number.isFinite(durationHint) && durationHint > 5 && durationHint < 86400) {
       pyArgs.push('--duration', String(Math.round(durationHint)));
     }
 
-    const pyCmd = process.platform === 'win32' ? 'python' : 'python3';
+    const venvPy = path.join(__dirname, '.fx-venv', 'bin', 'python');
+    const pyCmd = (process.platform !== 'win32' && fs.existsSync(venvPy))
+      ? venvPy
+      : (process.platform === 'win32' ? 'python' : 'python3');
     const child = spawn(pyCmd, pyArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
     let stdoutBuf = '';
     let lastSummaryLine = '';
