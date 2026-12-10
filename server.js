@@ -1720,10 +1720,28 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       fetchHeaders['Range'] = req.headers.range;
     }
 
-    const { response: upstream, finalUrl: finalTargetUrl } = await safeFetchPublic(targetUrl, {
-      headers: fetchHeaders,
-      signal: AbortSignal.timeout(25000)
-    }, { allowHttp: true, maxRedirects: 5 });
+    // Use a headers-only connect timeout so long-running MP4 video streams are NEVER aborted mid-playback after 25s
+    const upstreamController = new AbortController();
+    const connectTimer = setTimeout(() => upstreamController.abort(new Error('Upstream response timeout')), 20000);
+    const onClientAbort = () => {
+      if (res.writableEnded) return;
+      clearTimeout(connectTimer);
+      try { upstreamController.abort(); } catch {}
+    };
+    res.on('close', onClientAbort);
+
+    let upstream;
+    let finalTargetUrl;
+    try {
+      const fetched = await safeFetchPublic(targetUrl, {
+        headers: fetchHeaders,
+        signal: upstreamController.signal
+      }, { allowHttp: true, maxRedirects: 5 });
+      upstream = fetched.response;
+      finalTargetUrl = fetched.finalUrl;
+    } finally {
+      clearTimeout(connectTimer);
+    }
 
     if (rezka.isKnownStubStreamUrl && rezka.isKnownStubStreamUrl(finalTargetUrl)) {
       return res.status(404).json({ error: 'Этого фильма нет на данном источнике' });
@@ -1847,14 +1865,24 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       res.setHeader('Cache-Control', 'public, max-age=3600, immutable');
     } else {
       res.setHeader('Cache-Control', 'no-store');
+      // Disable Nginx buffering/disk temp-files for MP4 & Range byte streams so playback & seeking start instantly
+      res.setHeader('X-Accel-Buffering', 'no');
     }
 
-    if (!upstream.body) return res.end();
+    if (!upstream.body) {
+      res.off('close', onClientAbort);
+      return res.end();
+    }
     const nodeStream = Readable.fromWeb(upstream.body);
-    req.on('close', () => {
-      nodeStream.destroy();
-    });
+    const onStreamClose = () => {
+      if (!res.writableEnded) {
+        nodeStream.destroy();
+      }
+    };
+    res.on('close', onStreamClose);
     pipeline(nodeStream, res, () => {
+      res.off('close', onClientAbort);
+      res.off('close', onStreamClose);
       if (!res.writableEnded) {
         try { res.end(); } catch {}
       }
