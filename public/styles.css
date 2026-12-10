@@ -4619,6 +4619,97 @@ body.in-room-view.cursor-hidden * {
   color: #000000;
   transform: scale(1.06);
 }
+
+/* Inline Player OSD Volume Control & Slider */
+.tv-volume-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 8px 0 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid transparent;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+.tv-volume-control:hover,
+.tv-volume-control:focus-within {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--room-accent-border, rgba(255, 255, 255, 0.14));
+}
+.tv-vol-slider-wrap {
+  display: inline-flex;
+  align-items: center;
+  width: 78px;
+  height: 24px;
+}
+.tv-vol-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 99px;
+  outline: none;
+  cursor: pointer;
+  background: linear-gradient(
+    to right,
+    var(--room-accent, var(--accent, #00e676)) 0%,
+    var(--room-accent, var(--accent, #00e676)) var(--vol-pct, 100%),
+    rgba(255, 255, 255, 0.22) var(--vol-pct, 100%),
+    rgba(255, 255, 255, 0.22) 100%
+  );
+  transition: height 0.14s ease;
+}
+.tv-vol-slider.is-boost {
+  background: linear-gradient(to right, #f59e0b 0%, #f59e0b 100%);
+}
+.tv-volume-control:hover .tv-vol-slider {
+  height: 5px;
+}
+.tv-vol-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid var(--room-accent, var(--accent, #00e676));
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
+  cursor: pointer;
+  transition: transform 0.14s ease;
+}
+.tv-vol-slider.is-boost::-webkit-slider-thumb {
+  border-color: #f59e0b;
+}
+.tv-vol-slider:hover::-webkit-slider-thumb,
+.tv-vol-slider:active::-webkit-slider-thumb {
+  transform: scale(1.18);
+}
+.tv-vol-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid var(--room-accent, var(--accent, #00e676));
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
+  cursor: pointer;
+  transition: transform 0.14s ease;
+}
+.tv-vol-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 99px;
+  background: transparent;
+}
+.tv-vol-pct {
+  min-width: 34px;
+  text-align: right;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.82);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  pointer-events: none;
+}
 .tv-ctrl-ico {
   display: inline-flex;
   align-items: center;

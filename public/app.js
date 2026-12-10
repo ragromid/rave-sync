@@ -3939,6 +3939,11 @@
 
       const activeSource = state.z01.sources.find(s => s.key === state.z01.activeSourceKey);
       const streamUrl = pickStreamUrl(resolved);
+      if (!streamUrl) {
+        if (tryFallbackToNextBalancer()) return;
+        setPlayerOverlay(true, false, 'Источник не вернул рабочую ссылку на поток. Выберите другой источник.');
+        return;
+      }
       const isHlsResolved = /\.m3u8(\?|$)|\/manifests\/|manifest\.php/i.test(resolved.url || '') || String(resolved.url || '').includes('manifest.m3u8');
 
       const newMedia = {
@@ -4002,13 +4007,22 @@
       const initialPlaying = restoreHint ? !!restoreHint.playing : true;
       const initialPlayback = { playing: initialPlaying, currentTime: resumeSec };
       if (broadcastToRoom && state.room) {
+        const isHost = !state.room.hostOnlyControl || (state.user && state.room.hostId === state.user.id);
+        if (!isHost) {
+          setPlayerOverlay(false, false, '');
+          showToast('Только хост может менять видео в этой комнате');
+          return;
+        }
         state.room.media = newMedia;
         state.room.playback = { ...initialPlayback, rate: 1, updatedAt: Date.now() };
         if (resumeSec > 10) {
           showToast(`Продолжаем с ${formatTvTime(resumeSec)}`);
         }
+        // Always load locally right away so the player never stalls on "Извлекаем поток видео..." if socket is mid-reconnect
+        loadMediaIntoPlayer(newMedia, initialPlayback);
         if (socket.connected) {
           socket.emit('room:set_media', {
+            roomCode: state.room.code,
             media: newMedia,
             initialTime: resumeSec,
             playing: initialPlaying
@@ -4018,7 +4032,6 @@
             method: 'POST',
             body: JSON.stringify({ media: newMedia, initialTime: resumeSec, playing: initialPlaying })
           }).catch(() => {});
-          loadMediaIntoPlayer(newMedia, initialPlayback);
         }
       } else {
         loadMediaIntoPlayer(newMedia, initialPlayback);
@@ -4647,6 +4660,7 @@
   }
 
   function loadMediaIntoPlayer(media, playback = { playing: true, currentTime: 0 }) {
+    clearTimeout(state.streamStartWatchdog);
     destroyPlayers();
     state.loadedStreamKey = media?.streamUrl || media?.youtubeId || '';
     $('unmuteSyncBtn').classList.add('hidden');
@@ -4753,7 +4767,17 @@
     const markUserSeeked = () => { userActedSinceLoad = true; };
     video.addEventListener('seeking', markUserSeeked, { once: true });
 
+    let streamReady = false;
+    let triedStartupFallback = false;
+    const loadKeyForWatchdog = state.loadedStreamKey;
+    clearTimeout(state.streamStartWatchdog);
+    const clearStreamWatchdog = () => {
+      streamReady = true;
+      clearTimeout(state.streamStartWatchdog);
+    };
+
     const onLoaded = () => {
+      clearStreamWatchdog();
       state.suppressSyncEmit = true;
       state.justLoadedMediaUntil = Date.now() + 2200;
       if (playback.currentTime && Math.abs(video.currentTime - playback.currentTime) > 1.0) {
@@ -4773,15 +4797,28 @@
       video.src = streamUrl;
       video.addEventListener('loadedmetadata', onLoaded, { once: true });
       video.addEventListener('error', () => {
+        clearTimeout(state.streamStartWatchdog);
         if (media.proxyUrl && video.src !== new URL(media.proxyUrl, window.location.origin).href) {
           media.recommendedUrl = media.proxyUrl;
           media.streamUrl = media.proxyUrl;
           video.src = media.proxyUrl;
           video.load();
-        } else {
-          tryFallbackToNextBalancer();
+        } else if (!tryFallbackToNextBalancer()) {
+          setPlayerOverlay(true, false, 'Не удалось воспроизвести поток. Попробуйте другой источник.');
         }
       }, { once: true });
+      state.streamStartWatchdog = setTimeout(() => {
+        if (streamReady || state.loadedStreamKey !== loadKeyForWatchdog || video.readyState >= 1) return;
+        if (!triedStartupFallback && media.proxyUrl && video.src !== new URL(media.proxyUrl, window.location.origin).href) {
+          triedStartupFallback = true;
+          media.recommendedUrl = media.proxyUrl;
+          media.streamUrl = media.proxyUrl;
+          video.src = media.proxyUrl;
+          video.load();
+        } else if (!tryFallbackToNextBalancer()) {
+          setPlayerOverlay(true, false, 'Источник слишком долго не отвечает. Выберите другой источник.');
+        }
+      }, 12000);
     };
 
     const canNativeHls = Boolean(video.canPlayType && video.canPlayType('application/vnd.apple.mpegurl'));
@@ -4806,18 +4843,35 @@
           highBufferWatchdogPeriod: 2,
           nudgeOffset: 0.1,
           nudgeMaxRetry: 4,
-          manifestLoadingTimeOut: 12000,
-          levelLoadingTimeOut: 12000,
-          fragLoadingTimeOut: 25000,
-          fragLoadingMaxRetry: 4,
-          levelLoadingMaxRetry: 4
+          manifestLoadingTimeOut: 8000,
+          manifestLoadingMaxRetry: 1,
+          levelLoadingTimeOut: 9000,
+          fragLoadingTimeOut: 18000,
+          fragLoadingMaxRetry: 3,
+          levelLoadingMaxRetry: 2
         });
         state.hls = hls;
         let fatalRecoveries = 0;
         let triedProxyFallback = false;
         hls.loadSource(streamUrl);
         hls.attachMedia(video);
+        state.streamStartWatchdog = setTimeout(() => {
+          if (streamReady || state.loadedStreamKey !== loadKeyAtStart || state.hls !== hls) return;
+          if (!triedProxyFallback && media.proxyUrl && streamUrl !== media.proxyUrl) {
+            triedProxyFallback = true;
+            media.recommendedUrl = media.proxyUrl;
+            media.streamUrl = media.proxyUrl;
+            hls.loadSource(media.proxyUrl);
+            return;
+          }
+          hls.destroy();
+          state.hls = null;
+          if (!tryFallbackToNextBalancer()) {
+            setPlayerOverlay(true, false, 'Источник не отвечает. Выберите другой источник.');
+          }
+        }, 11000);
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          clearStreamWatchdog();
           fatalRecoveries = 0;
           const existingQKeys = Object.keys(state.z01.qualities || {});
           const hasUrlMap = existingQKeys.length > 1 && state.z01.qualities[existingQKeys[0]]?.raw;
@@ -4859,12 +4913,22 @@
         });
         hls.on(Hls.Events.ERROR, (_, data) => {
           if (!data.fatal) return;
+          // If an unproxied manifest immediately fails/blocks CORS, switch to proxy on the first attempt
+          if (!triedProxyFallback && media.proxyUrl && streamUrl !== media.proxyUrl &&
+              (data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR || data.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT)) {
+            triedProxyFallback = true;
+            fatalRecoveries = 0;
+            media.recommendedUrl = media.proxyUrl;
+            media.streamUrl = media.proxyUrl;
+            hls.loadSource(media.proxyUrl);
+            return;
+          }
           fatalRecoveries++;
-          if (fatalRecoveries <= 3 && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          if (fatalRecoveries <= 2 && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
             hls.startLoad();
             return;
           }
-          if (fatalRecoveries <= 3 && data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          if (fatalRecoveries <= 2 && data.type === Hls.ErrorTypes.MEDIA_ERROR) {
             hls.recoverMediaError();
             return;
           }
@@ -4876,6 +4940,7 @@
             hls.loadSource(media.proxyUrl);
             return;
           }
+          clearTimeout(state.streamStartWatchdog);
           hls.destroy();
           state.hls = null;
           if (!tryFallbackToNextBalancer()) {
@@ -5354,6 +5419,7 @@
 
     const effectiveVol = (typeof currentVolumeMultiplier === 'number') ? currentVolumeMultiplier : (mainVideo.volume ?? 1);
     const isMuted = mainVideo.muted || effectiveVol === 0;
+    const displayPctNum = isMuted ? 0 : Math.round(effectiveVol * 100);
     const volPct = mainVideo.muted ? 'Выкл' : `${Math.round(effectiveVol * 100)}%`;
     if (force || isMuted !== osdCache.muted) {
       osdCache.muted = isMuted;
@@ -5362,6 +5428,13 @@
     if (force || volPct !== osdCache.volPct) {
       osdCache.volPct = volPct;
       if ($('tvVolumeLabel')) $('tvVolumeLabel').textContent = volPct;
+      const slider = $('tvVolumeSlider');
+      if (slider) {
+        const sliderVal = Math.max(0, Math.min(100, displayPctNum));
+        if (Number(slider.value) !== sliderVal) slider.value = String(sliderVal);
+        slider.style.setProperty('--vol-pct', `${sliderVal}%`);
+        slider.classList.toggle('is-boost', !isMuted && effectiveVol > 1.01);
+      }
     }
   }
 
@@ -5474,8 +5547,9 @@
     }
   }
 
-  function setLocalVolume(targetVol, sendToOwnTv = false) {
-    let nextVol = Math.round(targetVol * 10) / 10;
+  function setLocalVolume(targetVol, sendToOwnTv = false, opts = {}) {
+    const precise = !!(opts && opts.precise);
+    let nextVol = precise ? Math.round(targetVol * 100) / 100 : Math.round(targetVol * 10) / 10;
     nextVol = Math.max(0, Math.min(2.5, nextVol));
 
     // Only activate Web Audio booster when user explicitly exceeds 100% AND stream is CORS-safe
@@ -5501,7 +5575,9 @@
     if (!mainVideo.muted) $('unmuteSyncBtn').classList.add('hidden');
     const pct = Math.round(nextVol * 100);
     const boostLabel = nextVol > 1 ? ' (Усиление)' : '';
-    showTvCenterFeedback(nextVol === 0 ? '🔇' : (nextVol > 1 ? '📢' : '🔊'), nextVol === 0 ? 'Без звука' : `Громкость ${pct}%${boostLabel}`);
+    if (!(opts && opts.silentHud)) {
+      showTvCenterFeedback(nextVol === 0 ? '🔇' : (nextVol > 1 ? '📢' : '🔊'), nextVol === 0 ? 'Без звука' : `Громкость ${pct}%${boostLabel}`);
+    }
     updateTvOsdUi(true);
     updateProfilePlaybackUI();
 
@@ -5702,6 +5778,28 @@
   $('tvPrevEpBtn')?.addEventListener('click', (e) => { e.stopPropagation(); switchTvEpisode(-1); });
   $('tvNextEpBtn')?.addEventListener('click', (e) => { e.stopPropagation(); switchTvEpisode(1); });
   $('tvMuteBtn')?.addEventListener('click', (e) => { e.stopPropagation(); toggleTvMute(); });
+  // Smooth inline volume slider + mouse wheel inside OSD
+  const tvVolSlider = $('tvVolumeSlider');
+  if (tvVolSlider) {
+    const applySliderVal = (e, showHud) => {
+      e.stopPropagation();
+      wakeTvOsd();
+      const pct = Math.max(0, Math.min(100, Number(tvVolSlider.value) || 0));
+      setLocalVolume(pct / 100, false, { precise: true, silentHud: !showHud });
+    };
+    tvVolSlider.addEventListener('pointerdown', (e) => { e.stopPropagation(); wakeTvOsd(); });
+    tvVolSlider.addEventListener('click', (e) => { e.stopPropagation(); });
+    tvVolSlider.addEventListener('input', (e) => applySliderVal(e, true));
+    tvVolSlider.addEventListener('change', (e) => applySliderVal(e, false));
+  }
+  $('tvVolumeControl')?.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    wakeTvOsd();
+    const step = e.deltaY < 0 ? 0.05 : -0.05;
+    const base = mainVideo.muted ? 0 : currentVolumeMultiplier;
+    setLocalVolume(Math.max(0, Math.min(1, base + step)), false, { precise: true });
+  }, { passive: false });
   $('tvCinemaBtn')?.addEventListener('click', (e) => { e.stopPropagation(); toggleTvCinemaMode(); });
   $('tvFullscreenBtn')?.addEventListener('click', (e) => { e.stopPropagation(); toggleTvFullscreen(); });
   $('tvSourceBtn')?.addEventListener('click', (e) => {
@@ -6506,7 +6604,11 @@
     state.room.media = media;
     state.room.playback = playback;
     renderRoomHeader(state.room);
-    loadMediaIntoPlayer(media, playback);
+    const incomingKey = media?.streamUrl || media?.youtubeId || '';
+    const alreadyJustLoaded = incomingKey && state.loadedStreamKey === incomingKey && Date.now() < (state.justLoadedMediaUntil || 0);
+    if (!alreadyJustLoaded) {
+      loadMediaIntoPlayer(media, playback);
+    }
     if (media && media.type === 'z01' && media.movie && (!state.z01.movie || String(state.z01.movie.id) !== String(media.movie.id))) {
       loadZ01ForMovieInRoom(media.movie, false);
     }

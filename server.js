@@ -1378,7 +1378,18 @@ function buildProxyStreamUrl(rawUrl, headers) {
 
 app.post('/api/z01/resolve', async (req, res) => {
   try {
-    const resolved = await z01.resolveZ01Stream(req.body || {});
+    let resolveTimer = null;
+    const resolved = await Promise.race([
+      z01.resolveZ01Stream(req.body || {}),
+      new Promise((_, reject) => {
+        resolveTimer = setTimeout(() => reject(new Error('Превышено время извлечения потока (18с)')), 18000);
+      })
+    ]).finally(() => {
+      if (resolveTimer) clearTimeout(resolveTimer);
+    });
+    if (!resolved || !resolved.url) {
+      return res.status(502).json({ error: 'Источник не вернул рабочую ссылку на видео' });
+    }
     const proxyUrl = buildProxyStreamUrl(resolved.url, resolved.headers);
     const proxiedQualities = {};
     const rawQKeys = Object.keys(resolved.qualities || {});
@@ -2690,11 +2701,16 @@ io.on('connection', (socket) => {
   });
 
   // Change media / Z01 balancer / voice / episode / custom link in room
-  socket.on('room:set_media', ({ media, initialTime, playing } = {}) => {
-    const meta = socketMeta.get(socket.id);
-    if (!meta || !meta.roomCode || !currentUser) return;
-    const room = rooms.get(meta.roomCode);
+  socket.on('room:set_media', ({ media, initialTime, playing, roomCode } = {}) => {
+    const meta = socketMeta.get(socket.id) || {};
+    const targetCode = meta.roomCode || (roomCode ? String(roomCode).toUpperCase().trim() : '');
+    if (!targetCode || !currentUser) return;
+    const room = rooms.get(targetCode);
     if (!room) return;
+    if (!meta.roomCode) {
+      socket.join(room.code);
+      socketMeta.set(socket.id, { ...meta, roomCode: room.code });
+    }
 
     if (room.hostOnlyControl && room.hostId !== currentUser.id) {
       return socket.emit('toast', { type: 'warn', text: 'Только хост может менять видео в этой комнате' });
