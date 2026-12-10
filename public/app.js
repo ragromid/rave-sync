@@ -10575,8 +10575,8 @@
         }
         const scale = Math.min(1.068, 1 + soundGlow * 0.024 + visualPunch * 0.042);
         const isOled = document.body.dataset.picPreset === 'oled';
-        const baseOp = isOled ? 0.44 : (canvas.classList.contains('mobile-css-blur') ? 0.86 : 0.76);
-        const op = Math.min(1, Math.max(baseOp - 0.06, baseOp - 0.04 + soundGlow * 0.14 + visualPunch * 0.18));
+        const baseOp = isOled ? 0.44 : (edgeBlendEnabled ? 0.92 : (canvas.classList.contains('mobile-css-blur') ? 0.86 : 0.76));
+        const op = Math.min(1, Math.max(baseOp - 0.05, baseOp - 0.03 + soundGlow * 0.08 + visualPunch * 0.12));
         canvas.style.transform = `scale(${scale.toFixed(4)})`;
         canvas.style.opacity = op.toFixed(3);
       } else {
@@ -10887,11 +10887,23 @@
           bctx.imageSmoothingEnabled = true;
           bctx.imageSmoothingQuality = 'high';
           bctx.drawImage(miniBuf, 0, 0, miniBuf.width, miniBuf.height, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
+        } else if (edgeBlendEnabled) {
+          // 2-layer optically matched Edge-Blend:
+          // Layer A: wide soft atmospheric halo bleeding outward into dark room
+          const padX = Math.max(7, Math.min(14, dw * 0.08));
+          const padY = Math.max(7, Math.min(14, dh * 0.10));
+          bctx.filter = 'blur(16px) saturate(1.48) brightness(1.04)';
+          bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
+          // Layer B: exact 1:1 edge-color match directly underneath #mainVideo's 60-76px feathered zone (zero brightness/color seam!)
+          const exactCropY = detectedLetterboxFrac > 0.04 ? Math.round(vh * detectedLetterboxFrac) : 0;
+          const exactSh = Math.max(1, vh - exactCropY * 2);
+          bctx.filter = 'blur(5px) saturate(1.06) brightness(1.01)';
+          bctx.drawImage(mainVideo, 0, exactCropY, vw, exactSh, dx, dy, dw, dh);
         } else {
-          // Desktop path: balanced ergonomic glow bleed under the 20-24px feathered squircle edge
-          const padX = edgeBlendEnabled ? Math.max(5, Math.min(10, dw * 0.06)) : Math.max(3, Math.min(8, dw * 0.05));
-          const padY = edgeBlendEnabled ? Math.max(5, Math.min(10, dh * 0.08)) : Math.max(3, Math.min(8, dh * 0.07));
-          bctx.filter = edgeBlendEnabled ? 'blur(14px) saturate(1.68) brightness(1.10)' : 'blur(13px) saturate(1.75) brightness(1.12)';
+          // Standard Ambilight desktop path (hard video border)
+          const padX = Math.max(3, Math.min(8, dw * 0.05));
+          const padY = Math.max(3, Math.min(8, dh * 0.07));
+          bctx.filter = 'blur(13px) saturate(1.75) brightness(1.12)';
           bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
         }
       } catch {
