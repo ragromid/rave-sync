@@ -4502,9 +4502,8 @@ body.mobile-landscape .chat-bubble {
   pointer-events: none;
 }
 .player-wrapper.osd-idle,
-.player-wrapper.osd-idle *,
-body.in-room-view.cursor-hidden,
-body.in-room-view.cursor-hidden * {
+.player-wrapper.osd-idle video,
+body.in-room-view.cursor-hidden {
   cursor: none !important;
 }
 

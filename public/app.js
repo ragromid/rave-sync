@@ -5475,9 +5475,15 @@
     const osd = $('tvPlayerOsd');
     const wrap = $('playerWrapper');
     if (!osd || !state.room || !state.room.media) return;
-    osd.classList.remove('hidden', 'osd-faded');
-    if (wrap) wrap.classList.remove('osd-idle');
-    updateTvOsdUi(true);
+    const wasHiddenOrFaded = osd.classList.contains('hidden') || osd.classList.contains('osd-faded');
+    if (wasHiddenOrFaded) {
+      osd.classList.remove('hidden', 'osd-faded');
+      if (wrap) wrap.classList.remove('osd-idle');
+      updateTvOsdUi(true);
+    } else {
+      if (wrap && wrap.classList.contains('osd-idle')) wrap.classList.remove('osd-idle');
+      updateTvOsdUi(false);
+    }
     clearTimeout(tvOsdHideTimer);
     if (focusFirstBtn) {
       const playBtn = $('tvPlayPauseBtn');
@@ -5912,7 +5918,7 @@
     emitPlayerSync('seek', { currentTime: target, playing: !mainVideo.paused });
   });
 
-  // Wake OSD on real mouse/pointer movement inside playerWrapper or fullscreen, and auto-hide smoothly when idle
+  // Wake OSD on real pointer movement inside playerWrapper or fullscreen, and auto-hide smoothly when idle
   let lastOsdMoveAt = 0;
   let lastOsdX = -1;
   let lastOsdY = -1;
@@ -5922,12 +5928,14 @@
       lastOsdX = e.clientX;
       lastOsdY = e.clientY;
     }
+    const osd = $('tvPlayerOsd');
+    const alreadyVisible = osd && !osd.classList.contains('hidden') && !osd.classList.contains('osd-faded');
     const now = Date.now();
-    if (now - lastOsdMoveAt < 90) return;
+    // Wake immediately when hidden; throttle timer resets to 220ms while already visible
+    if (alreadyVisible && now - lastOsdMoveAt < 220) return;
     lastOsdMoveAt = now;
     wakeTvOsd(false);
   };
-  $('playerWrapper')?.addEventListener('mousemove', onPlayerPointerMove, { passive: true });
   $('playerWrapper')?.addEventListener('pointermove', onPlayerPointerMove, { passive: true });
   $('playerWrapper')?.addEventListener('mouseenter', () => wakeTvOsd(false), { passive: true });
   $('playerWrapper')?.addEventListener('mouseleave', () => {
@@ -5952,13 +5960,15 @@
   // Global Room Cursor Auto-Hide: completely hides mouse cursor anywhere in the room after 2.2s of stillness during playback
   (function initRoomCursorAutoHide() {
     let cursorHideTimer = null;
+    let cursorHidden = false;
+    let lastRescheduleAt = 0;
     let lastX = -1;
     let lastY = -1;
 
     function canHideCursor() {
       if (state.currentView !== 'room' || state.tvMode) return false;
       if (!mainVideo || mainVideo.paused || mainVideo.ended || mainVideo.readyState < 2) return false;
-      if (document.querySelectorAll('.modal-backdrop:not(.hidden)').length > 0) return false;
+      if (document.querySelector('.modal-backdrop:not(.hidden)')) return false;
       const ae = document.activeElement;
       if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)) {
         return false;
@@ -5966,25 +5976,33 @@
       return true;
     }
 
-    function showCursorAndReschedule() {
-      document.body.classList.remove('cursor-hidden');
+    function showCursorAndReschedule(fromMove = false) {
+      if (cursorHidden) {
+        cursorHidden = false;
+        document.body.classList.remove('cursor-hidden');
+      }
+      const now = Date.now();
+      if (fromMove && cursorHideTimer && now - lastRescheduleAt < 260) return;
+      lastRescheduleAt = now;
       clearTimeout(cursorHideTimer);
       cursorHideTimer = null;
-      if (canHideCursor()) {
+      if (state.currentView === 'room' && !state.tvMode && mainVideo && !mainVideo.paused && !mainVideo.ended) {
         cursorHideTimer = setTimeout(() => {
+          cursorHideTimer = null;
           if (canHideCursor()) {
+            cursorHidden = true;
             document.body.classList.add('cursor-hidden');
           }
         }, 2200);
       }
     }
 
-    document.addEventListener('mousemove', (e) => {
+    document.addEventListener('pointermove', (e) => {
       if (state.currentView !== 'room') return;
       if (e.clientX === lastX && e.clientY === lastY) return;
       lastX = e.clientX;
       lastY = e.clientY;
-      showCursorAndReschedule();
+      showCursorAndReschedule(true);
     }, { passive: true });
 
     document.addEventListener('mousedown', () => {
@@ -5995,29 +6013,28 @@
       if (state.currentView === 'room') showCursorAndReschedule();
     }, { passive: true });
 
+    function revealCursorNow() {
+      clearTimeout(cursorHideTimer);
+      cursorHideTimer = null;
+      if (cursorHidden) {
+        cursorHidden = false;
+        document.body.classList.remove('cursor-hidden');
+      }
+    }
+
     document.addEventListener('focusin', (e) => {
       if (state.currentView !== 'room') return;
       const tag = e.target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) {
-        clearTimeout(cursorHideTimer);
-        document.body.classList.remove('cursor-hidden');
+        revealCursorNow();
       }
     });
 
     mainVideo.addEventListener('play', () => showCursorAndReschedule());
     mainVideo.addEventListener('playing', () => showCursorAndReschedule());
-    mainVideo.addEventListener('pause', () => {
-      clearTimeout(cursorHideTimer);
-      document.body.classList.remove('cursor-hidden');
-    });
-    mainVideo.addEventListener('ended', () => {
-      clearTimeout(cursorHideTimer);
-      document.body.classList.remove('cursor-hidden');
-    });
-    mainVideo.addEventListener('emptied', () => {
-      clearTimeout(cursorHideTimer);
-      document.body.classList.remove('cursor-hidden');
-    });
+    mainVideo.addEventListener('pause', revealCursorNow);
+    mainVideo.addEventListener('ended', revealCursorNow);
+    mainVideo.addEventListener('emptied', revealCursorNow);
   })();
   mainVideo.addEventListener('pause', () => wakeTvOsd(false));
   mainVideo.addEventListener('play', () => wakeTvOsd(false));
@@ -9268,15 +9285,15 @@
       }
       paintAmbientFrame(true, hasPaintedFrame ? 0.35 : 1);
       if (!mainVideo.paused && !mainVideo.ended) {
-        // 120ms EMA blend (globalAlpha=0.14): buttery-smooth Ambilight color glide with <0.15ms cost & zero breathing
+        // 220ms EMA blend (globalAlpha=0.22): smooth Ambilight color glide with half the GPU canvas load
         ambientTimer = setInterval(() => {
           if (!isAmbientAllowed() || mainVideo.paused || mainVideo.ended) {
             stopAmbientLoop();
             if (!isAmbientAllowed()) canvas.classList.remove('active');
             return;
           }
-          paintAmbientFrame(false, 0.14);
-        }, 120);
+          paintAmbientFrame(false, 0.22);
+        }, 220);
       }
     }
 
@@ -9411,10 +9428,15 @@
       ];
     }
 
-    function applyAccentCss(rgb) {
+    let lastAppliedAccentRgb = [-999, -999, -999];
+    function applyAccentCss(rgb, force = false) {
       const r = Math.max(0, Math.min(255, Math.round(rgb[0])));
       const g = Math.max(0, Math.min(255, Math.round(rgb[1])));
       const b = Math.max(0, Math.min(255, Math.round(rgb[2])));
+      // Skip :root style invalidation when scene color barely changed (prevents full-DOM recalc spikes)
+      const diff = Math.abs(r - lastAppliedAccentRgb[0]) + Math.abs(g - lastAppliedAccentRgb[1]) + Math.abs(b - lastAppliedAccentRgb[2]);
+      if (!force && diff < 9) return;
+      lastAppliedAccentRgb = [r, g, b];
       const [h, s, l] = rgbToHsl(r, g, b);
       const [hr, hg, hb] = hslToRgb(h, Math.min(0.42, s + 0.02), Math.max(0.40, l - 0.06));
       // Perceptual luminance for guaranteed crisp contrast on muted matte surfaces
@@ -9428,6 +9450,7 @@
 
     function resetAccentCss() {
       smoothRgb = [...DEFAULT_ACCENT];
+      lastAppliedAccentRgb = [-999, -999, -999];
       rootStyle.removeProperty('--scene-accent');
       rootStyle.removeProperty('--scene-accent-hover');
       rootStyle.removeProperty('--scene-accent-rgb');
@@ -9520,7 +9543,7 @@
             return;
           }
           sampleSceneAccent(false);
-        }, 480);
+        }, 1100);
       }
     }
 
@@ -9821,6 +9844,20 @@
       cursorEl.dataset.mode = mode;
     }
 
+    let pendingX = 0;
+    let pendingY = 0;
+    let cursorRaf = 0;
+    let pendingHoverTarget = null;
+
+    function flushCursorFrame() {
+      cursorRaf = 0;
+      moverEl.style.transform = `translate3d(${pendingX}px,${pendingY}px,0)`;
+      if (pendingHoverTarget && pendingHoverTarget !== lastHoverTarget) {
+        lastHoverTarget = pendingHoverTarget;
+        applyCursorMode(resolveCursorMode(pendingHoverTarget));
+      }
+    }
+
     function onMove(e) {
       if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') {
         if (active) {
@@ -9833,8 +9870,9 @@
       }
       if (state.tvMode) return;
 
-      // 0ms direct compositor position write (zero rAF lag, zero lerp trail!)
-      moverEl.style.transform = `translate3d(${e.clientX}px,${e.clientY}px,0)`;
+      pendingX = e.clientX;
+      pendingY = e.clientY;
+      pendingHoverTarget = e.target;
 
       if (!active) {
         active = true;
@@ -9845,20 +9883,12 @@
         cursorEl.classList.add('is-visible');
       }
 
-      // Skip DOM selector walks when still moving over the exact same element (~95% of events!)
-      if (e.target !== lastHoverTarget) {
-        lastHoverTarget = e.target;
-        applyCursorMode(resolveCursorMode(e.target));
+      // Coalesce high-rate mouse polling (500-4000Hz) to 1 GPU transform write per display frame
+      if (!cursorRaf) {
+        cursorRaf = requestAnimationFrame(flushCursorFrame);
       }
     }
 
-    // Use pointerrawupdate on Chromium for lowest possible hardware-poll latency when available
-    if ('onpointerrawupdate' in window) {
-      document.addEventListener('pointerrawupdate', (e) => {
-        if (state.tvMode || (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen')) return;
-        moverEl.style.transform = `translate3d(${e.clientX}px,${e.clientY}px,0)`;
-      }, { passive: true });
-    }
     document.addEventListener('pointermove', onMove, { passive: true });
 
     document.addEventListener('pointerdown', (e) => {
