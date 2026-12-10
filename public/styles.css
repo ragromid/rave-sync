@@ -508,10 +508,6 @@ button {
   top: 0; right: 0; bottom: 0; left: 0;
   background-size: cover;
   background-position: center 25%;
-  transition: transform 0.8s cubic-bezier(0.16, 1, 0.3, 1);
-}
-.hero-banner:hover .hero-backdrop {
-  transform: scale(1.03);
 }
 .hero-gradient {
   position: absolute;
@@ -789,16 +785,12 @@ button {
 /* Hover effects only on real mouse devices — on iPhone/iPad Safari a :hover style change makes the first tap only "hover" instead of clicking */
 @media (hover: hover) and (pointer: fine) {
   .poster-card:hover {
-    transform: translateY(-4px) scale(1.02);
+    transform: translateY(-4px);
     z-index: 4;
   }
   .poster-card:hover .poster-art {
     border-color: var(--accent);
-    box-shadow: 0 14px 28px -4px rgba(0, 0, 0, 0.8), 0 0 16px rgba(0, 230, 118, 0.25);
-  }
-  .poster-card:hover .poster-art img {
-    transform: scale(1.05);
-    filter: brightness(1.06) contrast(1.02);
+    box-shadow: 0 10px 20px rgba(0, 0, 0, 0.55);
   }
 }
 .poster-card:active {
@@ -820,14 +812,13 @@ button {
   background: var(--bg-card);
   border: 2px solid var(--border-subtle);
   contain: layout paint;
-  transition: border-color 0.2s ease, box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: border-color 0.16s ease;
 }
 .poster-art img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), filter 0.35s ease;
 }
 .poster-rating {
   position: absolute;
@@ -5979,9 +5970,8 @@ body {
   transform-origin: left center;
 }
 .hero-peek:hover {
-  opacity: 0.85;
-  transform: scale(0.99);
-  border-color: rgba(255, 255, 255, 0.16);
+  opacity: 0.88;
+  border-color: rgba(255, 255, 255, 0.18);
 }
 .hero-peek-bg {
   position: absolute;
@@ -5992,10 +5982,6 @@ body {
   background-size: cover;
   background-position: center 16%;
   background-repeat: no-repeat;
-  transition: transform 0.6s var(--cinema-ease);
-}
-.hero-peek:hover .hero-peek-bg {
-  transform: scale(1.03);
 }
 .hero-peek-prev::after {
   content: "";
@@ -6044,11 +6030,6 @@ body {
   background-size: cover;
   background-position: center 16%;
   background-repeat: no-repeat;
-  transform: scale(1.005);
-  transition: transform 0.9s var(--cinema-ease);
-}
-.hero-card:hover .hero-backdrop {
-  transform: scale(1.028);
 }
 .hero-backdrop.is-portrait-art,
 .hero-backdrop-prev.is-portrait-art {
@@ -6098,9 +6079,6 @@ body {
 }
 .hero-backdrop {
   z-index: 1;
-}
-.hero-banner:hover .hero-backdrop {
-  transform: scale(1.035);
 }
 
 .hero-backdrop-prev.hero-out-left {
@@ -6428,11 +6406,11 @@ body {
 }
 @media (hover: hover) and (pointer: fine) {
   .poster-card:hover {
-    transform: translateY(-6px) scale(1.02);
+    transform: translateY(-5px);
   }
   .poster-card:hover .poster-art {
-    border-color: rgba(34, 197, 94, 0.75);
-    box-shadow: 0 20px 36px -6px rgba(0, 0, 0, 0.88), 0 0 20px rgba(34, 197, 94, 0.22);
+    border-color: rgba(34, 197, 94, 0.78);
+    box-shadow: 0 10px 22px rgba(0, 0, 0, 0.6);
   }
   .poster-card:hover .poster-art::after {
     opacity: 0.35;

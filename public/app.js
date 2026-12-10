@@ -2316,6 +2316,12 @@
     return true;
   }
 
+  // Right-size TMDB CDN images to match their UI container (prevents 33MB 4K /original/ GPU decode stalls on hover!)
+  function sizeTmdbImg(url, size) {
+    if (!url || !size) return url || '';
+    return String(url).replace(/\/t\/p\/(?:original|w\d+)\//i, `/t/p/${size}/`);
+  }
+
   function updateHeroPeekCards() {
     const slides = state.heroSlides || [];
     const total = slides.length;
@@ -2331,8 +2337,8 @@
     nextBtn.classList.remove('hidden');
     const prevMovie = slides[(state.heroSlideIdx - 1 + total) % total];
     const nextMovie = slides[(state.heroSlideIdx + 1) % total];
-    const prevBg = prevMovie ? (prevMovie.backdrop || prevMovie.poster_hq || prevMovie.poster || '') : '';
-    const nextBg = nextMovie ? (nextMovie.backdrop || nextMovie.poster_hq || nextMovie.poster || '') : '';
+    const prevBg = sizeTmdbImg(prevMovie ? (prevMovie.backdrop || prevMovie.poster_hq || prevMovie.poster || '') : '', 'w780');
+    const nextBg = sizeTmdbImg(nextMovie ? (nextMovie.backdrop || nextMovie.poster_hq || nextMovie.poster || '') : '', 'w780');
     if ($('heroPeekPrevBg')) $('heroPeekPrevBg').style.backgroundImage = prevBg ? `url("${encodeURI(prevBg)}")` : 'none';
     if ($('heroPeekNextBg')) $('heroPeekNextBg').style.backgroundImage = nextBg ? `url("${encodeURI(nextBg)}")` : 'none';
     if ($('heroPeekPrevTitle')) $('heroPeekPrevTitle').textContent = prevMovie?.title || '';
@@ -2577,7 +2583,7 @@
     const bgEl = $('heroBackdrop');
     const prevEl = $('heroBackdropPrev');
     const contentEl = $('heroContent');
-    const bgUrl = movie.backdrop || movie.poster_hq || movie.poster || '';
+    const bgUrl = sizeTmdbImg(movie.backdrop || movie.poster_hq || movie.poster || '', 'w1280');
     const isPortraitOnly = movie.has_backdrop === false || (!movie.backdrop_path && !movie.backdrop);
     const nextBgCss = bgUrl ? `url("${encodeURI(bgUrl)}")` : 'none';
     if (bgEl) bgEl.classList.toggle('is-portrait-art', isPortraitOnly);
@@ -2682,16 +2688,38 @@
       const item = resolveCardItem(cardEl);
       if (item) openMovieModal(item);
     };
-    // Prefetch official title logo as soon as user hovers/focuses/touches a poster card (0ms when clicked!)
-    const prefetchCard = (e) => {
-      const card = e.target && e.target.closest ? e.target.closest('.poster-card') : null;
+    // Debounced hover-intent logo prefetch (avoids firing fetches & image decodes while sweeping across cards)
+    let prefetchHoverTimer = null;
+    let lastPrefetchCard = null;
+    const runPrefetchForCard = (card) => {
       if (!card) return;
       const item = resolveCardItem(card);
       if (item) prefetchMovieLogo(item);
     };
-    gridEl.addEventListener('mouseover', prefetchCard, { passive: true });
-    gridEl.addEventListener('focusin', prefetchCard, { passive: true });
-    gridEl.addEventListener('touchstart', prefetchCard, { passive: true });
+    const prefetchCardOnHover = (e) => {
+      const card = e.target && e.target.closest ? e.target.closest('.poster-card') : null;
+      if (!card || card === lastPrefetchCard) return;
+      lastPrefetchCard = card;
+      clearTimeout(prefetchHoverTimer);
+      prefetchHoverTimer = setTimeout(() => {
+        prefetchHoverTimer = null;
+        runPrefetchForCard(card);
+      }, 160);
+    };
+    gridEl.addEventListener('mouseover', prefetchCardOnHover, { passive: true });
+    gridEl.addEventListener('mouseleave', () => {
+      clearTimeout(prefetchHoverTimer);
+      prefetchHoverTimer = null;
+      lastPrefetchCard = null;
+    }, { passive: true });
+    gridEl.addEventListener('focusin', (e) => {
+      const card = e.target && e.target.closest ? e.target.closest('.poster-card') : null;
+      if (card) runPrefetchForCard(card);
+    }, { passive: true });
+    gridEl.addEventListener('touchstart', (e) => {
+      const card = e.target && e.target.closest ? e.target.closest('.poster-card') : null;
+      if (card) runPrefetchForCard(card);
+    }, { passive: true });
     gridEl.addEventListener('click', (e) => {
       const card = e.target.closest('.poster-card');
       if (card) activateCard(card);
@@ -2727,7 +2755,7 @@
       card.setAttribute('aria-label', item.title || 'Фильм');
       card.dataset.movieId = String(item.id);
       card.dataset.movieKey = movieKey(item);
-      const posterUrl = item.poster || item.backdrop || '';
+      const posterUrl = sizeTmdbImg(item.poster || item.backdrop || '', 'w342');
       const artHtml = posterUrl
         ? `<img src="${esc(posterUrl)}" width="200" height="300" loading="lazy" decoding="async" alt="${esc(item.title)}" />`
         : `<span class="poster-fallback-txt">${esc(item.title || 'Без постера')}</span>`;
@@ -10340,7 +10368,7 @@
       const isTv = movie.type === 'tv' || movie.serial === 1 || prog.season > 0;
       const pct = prog.duration > 0 ? Math.min(98, Math.max(4, Math.round((prog.currentTime / prog.duration) * 100))) : 25;
       const badge = formatResumeBadge(prog, isTv);
-      const thumb = movie.backdrop || movie.poster || '';
+      const thumb = sizeTmdbImg(movie.backdrop || movie.poster || '', 'w500');
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'cw-card tv-focusable';
