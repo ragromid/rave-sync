@@ -10078,7 +10078,14 @@
     const bassToggle = $('roomBassAmbientToggle');
     if (!stageEl || !canvas || !playerWrap) return;
 
-    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || canvas.getContext('2d');
+    const isIOSAmbient = /iP(?:hone|ad|od)/i.test(navigator.userAgent || '')
+      || (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
+    const shouldUseCssBlurAmbient = () => isIOSAmbient || window.innerWidth <= 900;
+
+    // Avoid desynchronized: true on iOS/WebKit where it can render blank frames from <video>
+    const ctx = (!isIOSAmbient ? canvas.getContext('2d', { alpha: false, desynchronized: true }) : null)
+      || canvas.getContext('2d', { alpha: false })
+      || canvas.getContext('2d');
     if (!ctx) return;
 
     // Offscreen scratch buffer so each frame is blurred into a clean dark background BEFORE EMA blending
@@ -10087,6 +10094,12 @@
     buf.height = canvas.height;
     const bctx = buf.getContext('2d', { alpha: false }) || buf.getContext('2d');
     if (!bctx) return;
+
+    // Ultra-tiny 24x14 pre-blur buffer for iOS/mobile (WebKit ignores/breaks ctx.filter on video draws)
+    const miniBuf = document.createElement('canvas');
+    miniBuf.width = 24;
+    miniBuf.height = 14;
+    const mctx = miniBuf.getContext('2d', { alpha: false }) || miniBuf.getContext('2d');
 
     let ambientTimer = null;
     let hasPaintedFrame = false;
@@ -10469,16 +10482,32 @@
       const sh = Math.max(1, vh - cropY * 2);
 
       // 1. Render blurred frame into scratch buffer on pure #06070A background (natural infinite Gaussian falloff — ZERO box edges!)
+      const useCssBlur = shouldUseCssBlurAmbient();
+      canvas.classList.toggle('mobile-css-blur', useCssBlur);
+      const isPortrait = winH > winW;
+
       bctx.save();
       bctx.filter = 'none';
       bctx.fillStyle = '#06070A';
       bctx.fillRect(0, 0, cw, ch);
       try {
-        // Subtle 4-6% bleed beyond exact video rect + 13px blur on 160x90 = silky smooth halo without expensive full-screen CSS blur
-        const padX = Math.max(3, Math.min(8, dw * 0.05));
-        const padY = Math.max(3, Math.min(8, dh * 0.07));
-        bctx.filter = 'blur(13px) saturate(1.75) brightness(1.12)';
-        bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
+        if (useCssBlur && mctx) {
+          // iPhone/iOS & mobile path: 24x14 downscale + generous portrait/landscape bleed + GPU CSS blur (100% WebKit/Metal compatible!)
+          mctx.drawImage(mainVideo, cropX, cropY, sw, sh, 0, 0, miniBuf.width, miniBuf.height);
+          const padX = Math.max(8, Math.min(26, dw * 0.14));
+          const padY = isPortrait
+            ? Math.max(12, Math.min(28, dh * 0.55))
+            : Math.max(8, Math.min(22, dh * 0.25));
+          bctx.imageSmoothingEnabled = true;
+          bctx.imageSmoothingQuality = 'high';
+          bctx.drawImage(miniBuf, 0, 0, miniBuf.width, miniBuf.height, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
+        } else {
+          // Desktop path: subtle 4-6% bleed beyond exact video rect + 13px baked blur on 160x90 = silky halo at lowest GPU cost
+          const padX = Math.max(3, Math.min(8, dw * 0.05));
+          const padY = Math.max(3, Math.min(8, dh * 0.07));
+          bctx.filter = 'blur(13px) saturate(1.75) brightness(1.12)';
+          bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
+        }
       } catch {
         bctx.restore();
         return;
@@ -10553,6 +10582,13 @@
     });
     mainVideo.addEventListener('play', () => startAmbientLoop());
     mainVideo.addEventListener('playing', () => startAmbientLoop());
+    // iOS Safari often decodes the first real video texture slightly after 'playing' -> ensure first frame paints cleanly
+    mainVideo.addEventListener('timeupdate', () => {
+      if (!hasPaintedFrame && isAmbientAllowed() && mainVideo.readyState >= 2 && mainVideo.videoWidth > 0) {
+        paintAmbientFrame(true, 1);
+        if (!ambientTimer && !mainVideo.paused && !mainVideo.ended) startAmbientLoop();
+      }
+    });
     mainVideo.addEventListener('seeked', () => {
       paintAmbientFrame(true, 0.5);
       setTimeout(detectAndCropLetterboxBars, 350);

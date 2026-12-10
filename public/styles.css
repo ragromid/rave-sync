@@ -6976,6 +6976,15 @@ body {
 .yt-cinematics-canvas-full.active {
   opacity: 0.78;
 }
+/* iPhone / iOS & Mobile GPU-blurred Ambilight (bypasses WebKit CanvasRenderingContext2D.filter bug) */
+.yt-cinematics-canvas-full.mobile-css-blur {
+  contain: none;
+  -webkit-filter: blur(42px) saturate(1.9) brightness(1.26);
+  filter: blur(42px) saturate(1.9) brightness(1.26);
+}
+.yt-cinematics-canvas-full.mobile-css-blur.active {
+  opacity: 0.9;
+}
 body.in-room-view.ambient-on {
   background: #06070A;
 }
@@ -7005,6 +7014,29 @@ body.in-room-view.ambient-on .z01-panel {
 body.in-room-view.ambient-on .room-sidebar {
   background: rgba(6, 7, 10, 0.48);
   border-left-color: rgba(255, 255, 255, 0.06);
+}
+@media (max-width: 900px) {
+  body.in-room-view.ambient-on .room-topbar,
+  body.in-room-view.ambient-on .mobile-room-tabs {
+    background: rgba(6, 7, 10, 0.24) !important;
+    border-color: rgba(255, 255, 255, 0.07);
+  }
+  body.in-room-view.ambient-on .room-sidebar {
+    background: linear-gradient(180deg, rgba(6, 7, 10, 0.16) 0%, rgba(6, 7, 10, 0.62) 38%, rgba(6, 7, 10, 0.92) 100%) !important;
+  }
+  body.in-room-view.ambient-on .z01-panel {
+    background: linear-gradient(180deg, rgba(6, 7, 10, 0.22) 0%, rgba(6, 7, 10, 0.78) 45%, rgba(6, 7, 10, 0.95) 100%) !important;
+  }
+  body.in-room-view.ambient-on .chat-input-row {
+    background: rgba(6, 7, 10, 0.72);
+  }
+  body.mobile-landscape.in-room-view.ambient-on .room-stage,
+  body.mobile-landscape.in-room-view.ambient-on .player-wrapper {
+    background: transparent !important;
+  }
+  body.mobile-landscape.in-room-view.ambient-on .room-sidebar {
+    background: rgba(6, 7, 10, 0.56) !important;
+  }
 }
 @media (min-width: 901px) {
   .room-stage .player-wrapper {
@@ -7107,8 +7139,7 @@ body.in-room-view.ambient-on .room-sidebar {
     object-fit: contain;
   }
 }
-body.tv-mode .yt-cinematics-canvas-full,
-body.mobile-landscape .yt-cinematics-canvas-full {
+body.tv-mode .yt-cinematics-canvas-full {
   display: none !important;
 }
 @media (prefers-reduced-motion: reduce) {
