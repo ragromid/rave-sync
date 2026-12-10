@@ -2163,8 +2163,10 @@ app.get('/api/fx/track/:hash.vtt', (req, res) => {
   if (!fs.existsSync(filePath)) {
     return res.status(404).send('FX track not found');
   }
+  const job = fxJobs.get(hash);
+  const isPartial = job && job.status === 'analyzing';
   res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Cache-Control', isPartial ? 'no-store' : 'public, max-age=86400');
   res.setHeader('Access-Control-Allow-Origin', '*');
   fs.createReadStream(filePath).pipe(res);
 });
@@ -2172,8 +2174,10 @@ app.get('/api/fx/track/:hash.vtt', (req, res) => {
 app.get('/api/fx/status', (req, res) => {
   const hash = fxKeyToHash(req.query.key || '');
   if (!hash) return res.status(400).json({ error: 'key required' });
+  const filePath = getFxCachePath(hash);
   const job = fxJobs.get(hash);
   if (job && job.status === 'analyzing') {
+    const hasPartial = !!(job.vttRev > 0 && fs.existsSync(filePath));
     return res.json({
       status: 'analyzing',
       hash,
@@ -2181,10 +2185,12 @@ app.get('/api/fx/status', (req, res) => {
       analyzedSec: job.analyzedSec || 0,
       totalSec: job.totalSec || 0,
       stage: job.stage || 'scanning',
+      cueCount: job.cueCount || 0,
+      vttRev: job.vttRev || 0,
+      vttUrl: hasPartial ? `/api/fx/track/${hash}.vtt?rev=${job.vttRev}` : '',
       startedAt: job.startedAt
     });
   }
-  const filePath = getFxCachePath(hash);
   if (fs.existsSync(filePath)) {
     let cueCount = job?.cueCount;
     if (typeof cueCount !== 'number') {
@@ -2276,12 +2282,13 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
       status: 'analyzing',
       startedAt: Date.now(),
       cueCount: 0,
+      vttRev: 0,
       progress: 1,
       analyzedSec: 0,
       totalSec: durationHint > 0 ? durationHint : 0,
       stage: 'scanning'
     });
-    const pyArgs = [scriptPath, '--url', targetInput, '--out', filePath];
+    const pyArgs = [scriptPath, '--url', targetInput, '--out', filePath, '--workers', '4'];
     if (referer) pyArgs.push('--referer', referer);
     if (Number.isFinite(durationHint) && durationHint > 5 && durationHint < 86400) {
       pyArgs.push('--duration', String(Math.round(durationHint)));
@@ -2308,6 +2315,10 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
               if (typeof p.analyzedSec === 'number') cur.analyzedSec = p.analyzedSec;
               if (typeof p.totalSec === 'number' && p.totalSec > 0) cur.totalSec = p.totalSec;
               if (p.stage) cur.stage = String(p.stage);
+              if (p.partialReady && typeof p.cueCount === 'number' && p.cueCount > (cur.cueCount || 0)) {
+                cur.cueCount = p.cueCount;
+                cur.vttRev = (cur.vttRev || 0) + 1;
+              }
             }
           } catch {}
         } else {

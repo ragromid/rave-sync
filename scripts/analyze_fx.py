@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-oulo 4D Cinema FX Auto-Analyzer v2
-Single-pass FFmpeg audio (4kHz mono) + keyframe RGB (32x18 @ 1fps) scanner with live progress.
-Covers 100% of full-length movies (up to 4h) and outputs a balanced WebVTT metadata cue track.
+oulo 4D Cinema FX Auto-Analyzer v3 (Turbo Parallel + Progressive WebVTT)
+- Splits full-length movies into chunks and scans 4 chunks in parallel using FFmpeg (-skip_frame nokey).
+- Atomically writes progressive .vtt updates after EVERY finished chunk so effects start working in ~3-5 seconds
+  while the rest of the movie finishes in ~10-20 seconds.
 """
 
 import argparse
 import bisect
+import concurrent.futures
 import json
 import math
 import os
@@ -14,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 try:
@@ -27,15 +30,20 @@ except ImportError:
     butter = None
     sosfilt = None
 
+_print_lock = threading.Lock()
 
-def emit_progress(pct: int, analyzed_sec: float, total_sec: float, stage: str):
+
+def emit_progress(pct: int, analyzed_sec: float, total_sec: float, stage: str, cue_count: int = 0, partial_ready: bool = False):
     payload = {
         "pct": max(0, min(100, int(pct))),
         "analyzedSec": round(max(0.0, float(analyzed_sec)), 1),
         "totalSec": round(max(0.0, float(total_sec)), 1),
         "stage": stage,
+        "cueCount": int(cue_count),
+        "partialReady": bool(partial_ready),
     }
-    print("PROGRESS " + json.dumps(payload, separators=(",", ":")), flush=True)
+    with _print_lock:
+        print("PROGRESS " + json.dumps(payload, separators=(",", ":")), flush=True)
 
 
 def fmt_vtt_time(sec: float) -> str:
@@ -80,72 +88,7 @@ def probe_duration_sec(url: str, referer: str, ua: str) -> float:
     return 0.0
 
 
-def extract_single_pass(url: str, referer: str, ua: str, max_duration: int, total_sec: float, pcm_path: str, rgb_path: str, timeout_sec: int = 300):
-    """Run ONE fast FFmpeg pass reading the remote stream once into compact PCM + 32x18 RGB files."""
-    is_http = url.startswith("http://") or url.startswith("https://")
-    cmd = ["ffmpeg", "-y", "-nostdin", "-loglevel", "error"]
-    if is_http:
-        cmd += [
-            "-reconnect", "1",
-            "-reconnect_streamed", "1",
-            "-reconnect_delay_max", "3",
-            "-rw_timeout", "20000000",
-        ]
-        cmd += build_http_header_args(url, referer, ua)
-
-    # -skip_frame nokey skips non-keyframe video decoding (15x faster CPU!) while decoding 100% of audio intact
-    cmd += [
-        "-skip_frame", "nokey",
-        "-i", url,
-        "-t", str(max_duration),
-        "-progress", "pipe:1",
-        "-map", "0:a:0?", "-ac", "1", "-ar", "4000", "-f", "s16le", pcm_path,
-        "-map", "0:v:0?", "-threads", "2", "-vf", "fps=1,scale=32:18:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", rgb_path,
-    ]
-
-    emit_progress(2, 0.0, total_sec, "scanning")
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
-    t0 = time.monotonic()
-    last_emit = 0.0
-    cur_sec = 0.0
-
-    try:
-        for line in proc.stdout:
-            if time.monotonic() - t0 > timeout_sec:
-                proc.kill()
-                break
-            line = line.strip()
-            if line.startswith("out_time_us="):
-                try:
-                    us = int(line.split("=", 1)[1])
-                    if us > 0:
-                        cur_sec = us / 1_000_000.0
-                except ValueError:
-                    pass
-            elif line.startswith("progress="):
-                now = time.monotonic()
-                if now - last_emit >= 0.75 or line == "progress=end":
-                    last_emit = now
-                    if total_sec > 1.0:
-                        pct = int(min(86, max(3, round((cur_sec / total_sec) * 86.0))))
-                    else:
-                        # Unknown duration fallback: gently climb up to 80%
-                        pct = int(min(80, max(5, round(5 + 75 * (1 - math.exp(-cur_sec / 1800.0))))))
-                    emit_progress(pct, cur_sec, max(total_sec, cur_sec), "scanning")
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-    finally:
-        if proc.stdout:
-            proc.stdout.close()
-        if proc.stderr:
-            proc.stderr.close()
-
-    return cur_sec
-
-
-def detect_audio_cues(pcm_path: str):
+def detect_audio_cues(pcm_path: str, time_offset: float = 0.0):
     if not os.path.exists(pcm_path) or np is None:
         return [], 0.0
     sr = 4000
@@ -181,7 +124,6 @@ def detect_audio_cues(pcm_path: str):
     crack_rms = np.sqrt(np.mean(crack_frames * crack_frames, axis=1) + 1e-12)
     full_rms = np.sqrt(np.mean(full_frames * full_frames, axis=1) + 1e-12)
 
-    # Adaptive sliding baseline (~4.5 sec window = 90 frames)
     win = 90
     kernel = np.ones(win, dtype=np.float32) / float(win)
     sub_base = np.convolve(sub_rms, kernel, mode="same")
@@ -197,7 +139,8 @@ def detect_audio_cues(pcm_path: str):
     last_shot_t = -9.0
 
     for i in range(4, n_frames - 4):
-        t = i * hop_sec
+        t_local = i * hop_sec
+        t = time_offset + t_local
         sr_val = float(sub_rms[i])
         sb_val = float(sub_base[i])
         cr_val = float(crack_rms[i])
@@ -257,7 +200,7 @@ def detect_audio_cues(pcm_path: str):
     return cues, duration
 
 
-def detect_video_cues(rgb_path: str):
+def detect_video_cues(rgb_path: str, time_offset: float = 0.0):
     if not os.path.exists(rgb_path) or np is None:
         return [], []
     w, h = 32, 18
@@ -268,9 +211,8 @@ def detect_video_cues(rgb_path: str):
         return [], []
 
     raw = np.fromfile(rgb_path, dtype=np.uint8, count=n_frames * frame_bytes).reshape(n_frames, h, w, 3)
-    # Crop 10% top/bottom to skip baked-in CinemaScope black bars
     crop = raw[:, 2 : h - 2, 2 : w - 2, :]
-    means = crop.mean(axis=(1, 2))  # shape (n_frames, 3)
+    means = crop.mean(axis=(1, 2))
 
     palette_timeline = []
     video_cues = []
@@ -280,7 +222,7 @@ def detect_video_cues(rgb_path: str):
     last_scene_t = -9.0
 
     for i in range(n_frames):
-        t = float(i)  # 1 fps -> exact 1.0s per frame
+        t = time_offset + float(i)
         r, g, b = float(means[i, 0]), float(means[i, 1]), float(means[i, 2])
         luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
         mx = max(r, g, b, 1.0)
@@ -342,7 +284,6 @@ def enrich_cues_with_palette(audio_cues, palette_timeline):
 
 
 def balance_cues_across_movie(cues, duration: float, max_total: int = 2400):
-    """Ensure even representation across the ENTIRE movie (no single loud intro crowding out the finale)."""
     if len(cues) <= max_total:
         cues.sort(key=lambda c: c["start"])
         return cues
@@ -362,14 +303,15 @@ def balance_cues_across_movie(cues, duration: float, max_total: int = 2400):
     return kept[:max_total]
 
 
-def write_webvtt(cues, out_path: str, duration: float):
-    cues = balance_cues_across_movie(cues, duration, max_total=2400)
+def write_webvtt(cues, out_path: str, duration: float, is_final: bool = True):
+    balanced = balance_cues_across_movie(list(cues), duration, max_total=2400)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    tmp_path = out_path + ".tmp"
+    tmp_path = f"{out_path}.{os.getpid()}.tmp"
+    tag = "v3" if is_final else "v3-partial"
     with open(tmp_path, "w", encoding="utf-8") as f:
         f.write("WEBVTT\n")
-        f.write(f"NOTE oulo-fx v2 cues={len(cues)} duration={round(duration, 1)}\n\n")
-        for c in cues:
+        f.write(f"NOTE oulo-fx {tag} cues={len(balanced)} duration={round(duration, 1)}\n\n")
+        for c in balanced:
             st = fmt_vtt_time(c["start"])
             en = fmt_vtt_time(max(c["start"] + 0.18, c["end"]))
             payload = {
@@ -382,17 +324,125 @@ def write_webvtt(cues, out_path: str, duration: float):
             f.write(f"{st} --> {en}\n")
             f.write(json.dumps(payload, separators=(",", ":")) + "\n\n")
     os.replace(tmp_path, out_path)
-    return len(cues)
+    return len(balanced)
+
+
+def run_chunk_worker(chunk_idx: int, start_sec: float, chunk_len: float, url: str, referer: str, ua: str, tmp_dir: str, progress_map: dict, progress_cb, timeout_sec: int = 120):
+    """Extract & analyze a single time slice of the movie in parallel."""
+    pcm_path = os.path.join(tmp_dir, f"c{chunk_idx}.pcm")
+    rgb_path = os.path.join(tmp_dir, f"c{chunk_idx}.rgb")
+    is_http = url.startswith("http://") or url.startswith("https://")
+
+    cmd = ["ffmpeg", "-y", "-nostdin", "-loglevel", "error"]
+    if is_http:
+        cmd += [
+            "-reconnect", "1",
+            "-reconnect_streamed", "1",
+            "-reconnect_delay_max", "2",
+            "-rw_timeout", "18000000",
+        ]
+        cmd += build_http_header_args(url, referer, ua)
+
+    if start_sec > 0.05:
+        cmd += ["-ss", f"{start_sec:.2f}"]
+    cmd += [
+        "-skip_frame", "nokey",
+        "-i", url,
+        "-t", f"{chunk_len:.2f}",
+        "-progress", "pipe:1",
+        "-map", "0:a:0?", "-ac", "1", "-ar", "4000", "-f", "s16le", pcm_path,
+        "-map", "0:v:0?", "-threads", "1", "-vf", "fps=1,scale=32:18:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", rgb_path,
+    ]
+
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+    t0 = time.monotonic()
+    last_ping = 0.0
+    local_sec = 0.0
+
+    try:
+        for line in proc.stdout:
+            if time.monotonic() - t0 > timeout_sec:
+                proc.kill()
+                break
+            line = line.strip()
+            if line.startswith("out_time_us="):
+                try:
+                    us = int(line.split("=", 1)[1])
+                    if us > 0:
+                        local_sec = min(chunk_len, us / 1_000_000.0)
+                except ValueError:
+                    pass
+            elif line.startswith("progress="):
+                now = time.monotonic()
+                if now - last_ping >= 0.7 or line == "progress=end":
+                    last_ping = now
+                    progress_map[chunk_idx] = chunk_len if line == "progress=end" else local_sec
+                    progress_cb()
+        try:
+            proc.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    finally:
+        if proc.stdout:
+            proc.stdout.close()
+        if proc.stderr:
+            proc.stderr.close()
+
+    audio_cues, audio_dur = detect_audio_cues(pcm_path, time_offset=start_sec)
+    video_cues, palette = detect_video_cues(rgb_path, time_offset=start_sec)
+    enrich_cues_with_palette(audio_cues, palette)
+
+    # Free chunk temp files immediately to keep /tmp footprint tiny
+    for p in (pcm_path, rgb_path):
+        try:
+            if os.path.exists(p):
+                os.unlink(p)
+        except Exception:
+            pass
+
+    progress_map[chunk_idx] = max(chunk_len, audio_dur)
+    return {
+        "chunkIdx": chunk_idx,
+        "cues": audio_cues + video_cues,
+        "audioCues": len(audio_cues),
+        "videoCues": len(video_cues),
+        "dur": max(audio_dur, local_sec),
+    }
+
+
+def extract_single_pass_fallback(url: str, referer: str, ua: str, max_duration: int, total_sec: float, tmp_dir: str, out_path: str):
+    pcm_path = os.path.join(tmp_dir, "single.pcm")
+    rgb_path = os.path.join(tmp_dir, "single.rgb")
+    progress_map = {0: 0.0}
+    last_emit = [0.0]
+
+    def on_prog():
+        now = time.monotonic()
+        if now - last_emit[0] < 0.75:
+            return
+        last_emit[0] = now
+        cur = progress_map[0]
+        if total_sec > 1.0:
+            pct = int(min(92, max(3, round((cur / total_sec) * 92.0))))
+        else:
+            pct = int(min(84, max(5, round(5 + 79 * (1 - math.exp(-cur / 1800.0))))))
+        emit_progress(pct, cur, max(total_sec, cur), "scanning", 0, False)
+
+    res = run_chunk_worker(0, 0.0, float(max_duration), url, referer, ua, tmp_dir, progress_map, on_prog, timeout_sec=280)
+    duration = max(res["dur"], total_sec if res["dur"] > 0 else 0.0)
+    count = write_webvtt(res["cues"], out_path, duration, is_final=True)
+    return count, res["audioCues"], res["videoCues"], duration
 
 
 def main():
-    parser = argparse.ArgumentParser(description="oulo 4D FX Analyzer v2 -> WebVTT")
+    parser = argparse.ArgumentParser(description="oulo 4D FX Turbo Parallel Analyzer v3 -> WebVTT")
     parser.add_argument("--url", required=True, help="Media URL or local path")
     parser.add_argument("--out", required=True, help="Output .vtt file path")
     parser.add_argument("--referer", default="", help="Optional HTTP Referer")
     parser.add_argument("--ua", default="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
     parser.add_argument("--duration", type=float, default=0.0, help="Known media duration hint in seconds")
     parser.add_argument("--max-duration", type=int, default=14400)
+    parser.add_argument("--workers", type=int, default=4, help="Parallel FFmpeg workers")
     args = parser.parse_args()
 
     if not shutil.which("ffmpeg"):
@@ -403,36 +453,93 @@ def main():
     total_sec = float(args.duration or 0.0)
     if total_sec <= 1.0:
         total_sec = probe_duration_sec(args.url, args.referer, args.ua)
+    if total_sec > args.max_duration:
+        total_sec = float(args.max_duration)
 
     tmp_dir = tempfile.mkdtemp(prefix="oulo_fx_")
-    pcm_path = os.path.join(tmp_dir, "audio.pcm")
-    rgb_path = os.path.join(tmp_dir, "video.rgb")
+    emit_progress(2, 0.0, total_sec, "scanning", 0, False)
 
     try:
-        scanned_sec = extract_single_pass(
-            args.url, args.referer, args.ua, args.max_duration, total_sec, pcm_path, rgb_path, timeout_sec=300
-        )
-        emit_progress(89, scanned_sec, max(total_sec, scanned_sec), "detecting")
-        audio_cues, audio_dur = detect_audio_cues(pcm_path)
-        duration = max(audio_dur, scanned_sec, total_sec if audio_dur > 0 else 0.0)
+        # Use parallel chunking for any video >= 3 minutes with known duration!
+        if total_sec >= 180.0:
+            # 8-12 chunks across 4 parallel workers: Chunk 0 finishes in ~3-5s for instant progressive effects!
+            num_chunks = min(12, max(6, int(math.ceil(total_sec / 480.0))))
+            chunk_len = total_sec / float(num_chunks)
+            chunks = [(i, i * chunk_len, min(chunk_len + 0.5, total_sec - i * chunk_len)) for i in range(num_chunks)]
 
-        emit_progress(95, duration, max(total_sec, duration), "detecting")
-        video_cues, palette = detect_video_cues(rgb_path)
-        enrich_cues_with_palette(audio_cues, palette)
+            progress_map = {i: 0.0 for i in range(num_chunks)}
+            all_cues = []
+            total_audio_cues = 0
+            total_video_cues = 0
+            completed_chunks = 0
+            vtt_lock = threading.Lock()
+            last_prog_emit = [0.0]
 
-        all_cues = audio_cues + video_cues
-        count = write_webvtt(all_cues, args.out, duration)
-        emit_progress(100, duration, max(total_sec, duration), "done")
+            def emit_live_scan_progress():
+                now = time.monotonic()
+                if now - last_prog_emit[0] < 0.7:
+                    return
+                last_prog_emit[0] = now
+                done_sec = sum(progress_map.values())
+                pct = int(min(96, max(3, round((done_sec / max(1.0, total_sec)) * 96.0))))
+                emit_progress(pct, min(done_sec, total_sec), total_sec, "scanning", len(all_cues), len(all_cues) > 0)
 
-        elapsed = round(time.monotonic() - t_start, 2)
-        print(json.dumps({
-            "ok": True,
-            "cueCount": count,
-            "audioCues": len(audio_cues),
-            "videoCues": len(video_cues),
-            "duration": round(duration, 1),
-            "elapsedSec": elapsed,
-        }), flush=True)
+            workers = max(1, min(int(args.workers or 4), num_chunks))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+                futures = [
+                    ex.submit(
+                        run_chunk_worker,
+                        idx, st, clen,
+                        args.url, args.referer, args.ua, tmp_dir,
+                        progress_map, emit_live_scan_progress, 140
+                    )
+                    for (idx, st, clen) in chunks
+                ]
+                for fut in concurrent.futures.as_completed(futures):
+                    res = fut.result()
+                    completed_chunks += 1
+                    with vtt_lock:
+                        all_cues.extend(res["cues"])
+                        total_audio_cues += res["audioCues"]
+                        total_video_cues += res["videoCues"]
+                        # Write progressive WebVTT immediately so browser can use effects while remaining chunks finish!
+                        is_last = (completed_chunks >= num_chunks)
+                        if all_cues or is_last:
+                            cur_count = write_webvtt(all_cues, args.out, total_sec, is_final=is_last)
+                        else:
+                            cur_count = 0
+                        done_sec = min(total_sec, sum(progress_map.values()))
+                        pct = 100 if is_last else int(min(98, max(5, round((done_sec / max(1.0, total_sec)) * 97.0))))
+                        emit_progress(pct, done_sec, total_sec, "done" if is_last else "scanning", cur_count, cur_count > 0)
+
+            count = write_webvtt(all_cues, args.out, total_sec, is_final=True)
+            elapsed = round(time.monotonic() - t_start, 2)
+            print(json.dumps({
+                "ok": True,
+                "cueCount": count,
+                "audioCues": total_audio_cues,
+                "videoCues": total_video_cues,
+                "duration": round(total_sec, 1),
+                "chunks": num_chunks,
+                "workers": workers,
+                "elapsedSec": elapsed,
+            }), flush=True)
+        else:
+            count, a_cnt, v_cnt, dur = extract_single_pass_fallback(
+                args.url, args.referer, args.ua, args.max_duration, total_sec, tmp_dir, args.out
+            )
+            emit_progress(100, dur, max(total_sec, dur), "done", count, count > 0)
+            elapsed = round(time.monotonic() - t_start, 2)
+            print(json.dumps({
+                "ok": True,
+                "cueCount": count,
+                "audioCues": a_cnt,
+                "videoCues": v_cnt,
+                "duration": round(dur, 1),
+                "chunks": 1,
+                "workers": 1,
+                "elapsedSec": elapsed,
+            }), flush=True)
     finally:
         try:
             shutil.rmtree(tmp_dir, ignore_errors=True)

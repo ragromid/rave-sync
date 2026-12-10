@@ -11535,6 +11535,7 @@
     let activeFxKey = '';
     let activeMediaRef = null;
     let activeCueCount = 0;
+    let lastMountedVttRev = 0;
     let pollTimer = null;
     let firedCueKeys = new Set();
     let lastSceneRgb = [142, 154, 170];
@@ -11591,6 +11592,7 @@
       pollTimer = null;
       firedCueKeys.clear();
       activeCueCount = 0;
+      lastMountedVttRev = 0;
       setFxProgressUi(false);
       if (activeTrackEl) {
         try { activeTrackEl.remove(); } catch {}
@@ -11931,7 +11933,30 @@
       }
     });
 
-    // --- 5. SERVER AUTO-ANALYZER & POLLING ---
+    // --- 5. SERVER AUTO-ANALYZER & PROGRESSIVE LIVE POLLING ---
+    function pickLowestQualityUrlForFx(media) {
+      const qMap = (media && media.qualities && Object.keys(media.qualities).length > 0)
+        ? media.qualities
+        : (state.z01?.qualities && Object.keys(state.z01.qualities).length > 0 ? state.z01.qualities : null);
+      if (qMap) {
+        const candidates = [];
+        for (const [label, val] of Object.entries(qMap)) {
+          const raw = typeof val === 'string'
+            ? val.trim()
+            : (val && typeof val === 'object' ? String(val.url || val.rawUrl || val.proxyUrl || '').trim() : '');
+          if (!raw || !(/^https?:\/\//i.test(raw) || raw.startsWith('/'))) continue;
+          const m = String(label).match(/(\d{3,4})/);
+          const score = m ? parseInt(m[1], 10) : 9999;
+          candidates.push({ score, label, url: raw });
+        }
+        if (candidates.length > 0) {
+          candidates.sort((a, b) => a.score - b.score);
+          return candidates[0].url;
+        }
+      }
+      return media ? pickStreamUrl(media) : '';
+    }
+
     async function checkServerFxStatus(key, autoPoll = false) {
       if (!key) return;
       try {
@@ -11952,9 +11977,14 @@
           const pct = Number(data.progress) || 2;
           const totalSec = Number(data.totalSec) || (Number.isFinite(mainVideo.duration) ? mainVideo.duration : 0);
           setFxProgressUi(true, pct, Number(data.analyzedSec) || 0, totalSec, data.stage || 'scanning');
-          setStatusText(`Анализ фильма: ${pct}%`);
+          setStatusText(`Анализ фильма: ${pct}%${data.cueCount ? ` · уже ${data.cueCount} эффектов` : ''}`);
           if (analyzeBtn) { analyzeBtn.disabled = true; analyzeBtn.textContent = `${pct}%`; }
-          pollTimer = setTimeout(() => checkServerFxStatus(key, true), 1500);
+          // Progressive WebVTT mount: light up markers & activate effects LIVE while remaining chunks finish!
+          if (data.vttUrl && Number(data.vttRev) > lastMountedVttRev) {
+            lastMountedVttRev = Number(data.vttRev);
+            mountFxMetadataTrack(data.vttUrl, data.cueCount || 0);
+          }
+          pollTimer = setTimeout(() => checkServerFxStatus(key, true), 1400);
         } else if (data.status === 'error') {
           clearTimeout(pollTimer);
           pollTimer = null;
@@ -11972,16 +12002,17 @@
     async function triggerServerFxAnalyze() {
       const media = activeMediaRef || state.room?.media;
       const key = computeFxKey(media);
-      const streamUrl = media ? pickStreamUrl(media) : '';
+      const streamUrl = pickLowestQualityUrlForFx(media);
       if (!key || !streamUrl || media?.youtubeId || media?.streamType === 'youtube' || media?.type === 'local') {
         showToast('Авто-разметка доступна для онлайн-фильмов и загруженных в комнату видео');
         return;
       }
       activeFxKey = key;
+      lastMountedVttRev = 0;
       const knownDur = Number.isFinite(mainVideo.duration) && mainVideo.duration > 5 ? mainVideo.duration : 0;
       if (analyzeBtn) { analyzeBtn.disabled = true; analyzeBtn.textContent = '1%'; }
       setFxProgressUi(true, 2, 0, knownDur, 'scanning');
-      setStatusText('Запускаем серверный анализ (аудио + сцены)...');
+      setStatusText('Запускаем ускоренный анализ (4 потока + 360p)...');
       try {
         const res = await fetch('/api/fx/analyze', {
           method: 'POST',
@@ -12008,7 +12039,7 @@
           mountFxMetadataTrack(data.vttUrl, data.cueCount || 0);
           showToast(`4D-разметка загружена: ${data.cueCount || 0} эффектов`);
         } else {
-          showToast('Анализируем весь фильм — прогресс виден на плеере');
+          showToast('Турбо-анализ запущен — первые эффекты появятся через пару секунд');
           pollTimer = setTimeout(() => checkServerFxStatus(key, true), 1200);
         }
       } catch {
