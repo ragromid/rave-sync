@@ -1177,16 +1177,42 @@ button {
 
 .sync-indicator {
   position: absolute;
-  top: 12px;
-  left: 12px;
-  padding: 5px 11px;
+  top: 14px;
+  left: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
   border-radius: 99px;
-  background: rgba(9, 10, 15, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  font-size: 0.76rem;
-  color: var(--accent-cyan);
+  background: rgba(8, 10, 14, 0.84);
+  border: 1px solid var(--room-accent-border, rgba(255, 255, 255, 0.13));
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  color: rgba(244, 246, 251, 0.9);
   z-index: 10;
   pointer-events: none;
+  animation: syncBadgeSlide 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes syncBadgeSlide {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.sync-indicator::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--room-accent, #00e676);
+  box-shadow: 0 0 8px var(--room-accent-soft, rgba(0, 230, 118, 0.38));
+  flex-shrink: 0;
 }
 
 .unmute-sync-btn {
@@ -4209,45 +4235,249 @@ body.mobile-landscape .chat-bubble {
 
 /* ================= SMART TV / TV REMOTE OSD & REMOTE DECK ================= */
 
-/* Center Big Action Indicator (⏪ -10с / ⏩ +10с / ▶️ / ⏸️ / 🔊) */
+/* Cinema On-Video Action HUD (Play / Pause / Seek / Volume / Modes) */
 .tv-center-feedback {
   position: absolute;
   top: 50%;
   left: 50%;
-  transform: translate(-50%, -50%);
-  padding: 18px 28px;
-  border-radius: 22px;
-  background: rgba(8, 10, 18, 0.86);
-  border: 1.5px solid rgba(255, 255, 255, 0.22);
-  display: flex;
-  flex-direction: column;
+  transform: translate(-50%, -50%) scale(0.94);
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  gap: 11px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(9, 11, 16, 0.86);
+  border: 1px solid var(--room-accent-border, rgba(255, 255, 255, 0.14));
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   z-index: 25;
   pointer-events: none;
-  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.75);
-  animation: tvFeedbackPop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1), transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
-@keyframes tvFeedbackPop {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(0.82);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
-  }
+.tv-center-feedback.is-active {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
 }
+.tv-center-feedback.is-leaving {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.96);
+}
+
 .tv-feedback-icon {
-  font-size: 2.3rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--room-accent, #00e676);
+  flex-shrink: 0;
   line-height: 1;
 }
+.tv-feedback-icon svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+.tv-feedback-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
 .tv-feedback-text {
-  font-size: 1rem;
-  font-weight: 800;
-  color: #fff;
-  letter-spacing: 0.02em;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: rgba(246, 248, 252, 0.95);
+  letter-spacing: 0.015em;
+  line-height: 1.2;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.tv-feedback-meta {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: rgba(212, 220, 235, 0.68);
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.tv-feedback-bar {
+  width: 132px;
+  height: 4px;
+  margin-top: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.tv-feedback-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 99px;
+  background: var(--room-accent, #00e676);
+  transition: width 0.14s ease-out;
+}
+.tv-feedback-bar-fill.is-boost {
+  background: #f59e0b;
+}
+
+/* Mode 1: Play / Pause — Centered Obsidian Medallion with Expanding Accent Ring */
+.tv-center-feedback.mode-state {
+  top: 50%;
+  left: 50%;
+  flex-direction: column;
+  gap: 9px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  transform: translate(-50%, -50%) scale(0.84);
+}
+.tv-center-feedback.mode-state.is-active {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+.tv-center-feedback.mode-state.is-leaving {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(1.08);
+}
+.tv-center-feedback.mode-state .tv-feedback-icon {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: rgba(9, 11, 16, 0.84);
+  border: 1px solid var(--room-accent-border, rgba(255, 255, 255, 0.18));
+  color: #f6f8fc;
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(255, 255, 255, 0.04) inset,
+    0 0 28px var(--room-accent-soft, rgba(0, 230, 118, 0.16));
+}
+.tv-center-feedback.mode-state .tv-feedback-icon::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: 50%;
+  border: 1.5px solid var(--room-accent, #00e676);
+  opacity: 0;
+  pointer-events: none;
+}
+.tv-center-feedback.mode-state.is-active .tv-feedback-icon::after {
+  animation: hudStateRipple 0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes hudStateRipple {
+  0% {
+    opacity: 0.65;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.42);
+  }
+}
+.tv-center-feedback.mode-state .tv-feedback-icon svg {
+  width: 26px;
+  height: 26px;
+}
+.tv-center-feedback.mode-state .tv-feedback-body {
+  align-items: center;
+}
+.tv-center-feedback.mode-state .tv-feedback-text {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: rgba(244, 246, 251, 0.82);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9);
+}
+
+/* Mode 2: Seek Rewind / Forward — Directional Thirds Pill */
+.tv-center-feedback.mode-seek-left {
+  top: 50%;
+  left: 22%;
+  padding: 10px 18px 10px 15px;
+  transform: translate(-50%, -50%) translateX(10px) scale(0.94);
+}
+.tv-center-feedback.mode-seek-left.is-active {
+  opacity: 1;
+  transform: translate(-50%, -50%) translateX(0) scale(1);
+}
+.tv-center-feedback.mode-seek-left.is-leaving {
+  opacity: 0;
+  transform: translate(-50%, -50%) translateX(-6px) scale(0.96);
+}
+.tv-center-feedback.mode-seek-right {
+  top: 50%;
+  left: 78%;
+  flex-direction: row-reverse;
+  padding: 10px 15px 10px 18px;
+  transform: translate(-50%, -50%) translateX(-10px) scale(0.94);
+}
+.tv-center-feedback.mode-seek-right .tv-feedback-body {
+  align-items: flex-end;
+}
+.tv-center-feedback.mode-seek-right.is-active {
+  opacity: 1;
+  transform: translate(-50%, -50%) translateX(0) scale(1);
+}
+.tv-center-feedback.mode-seek-right.is-leaving {
+  opacity: 0;
+  transform: translate(-50%, -50%) translateX(6px) scale(0.96);
+}
+.tv-center-feedback.mode-seek-left .tv-feedback-icon svg,
+.tv-center-feedback.mode-seek-right .tv-feedback-icon svg {
+  width: 21px;
+  height: 21px;
+}
+
+/* Mode 3: Volume / Mute — Sleek Upper-Center Capsule with Accent Meter */
+.tv-center-feedback.mode-volume {
+  top: 14%;
+  left: 50%;
+  border-radius: 14px;
+  padding: 10px 16px;
+  min-width: 196px;
+  gap: 12px;
+  transform: translate(-50%, -50%) translateY(-6px) scale(0.96);
+}
+.tv-center-feedback.mode-volume.is-active {
+  opacity: 1;
+  transform: translate(-50%, -50%) translateY(0) scale(1);
+}
+.tv-center-feedback.mode-volume.is-leaving {
+  opacity: 0;
+  transform: translate(-50%, -50%) translateY(-4px) scale(0.97);
+}
+.tv-center-feedback.mode-volume.is-muted .tv-feedback-icon {
+  color: rgba(248, 113, 113, 0.9);
+}
+
+/* Mode 4: Episodes / Cinema / Widescreen — Minimal Upper-Center Pill */
+.tv-center-feedback.mode-pill {
+  top: 14%;
+  left: 50%;
+  padding: 9px 16px;
+  gap: 9px;
+  transform: translate(-50%, -50%) translateY(-6px) scale(0.96);
+}
+.tv-center-feedback.mode-pill.is-active {
+  opacity: 1;
+  transform: translate(-50%, -50%) translateY(0) scale(1);
+}
+.tv-center-feedback.mode-pill.is-leaving {
+  opacity: 0;
+  transform: translate(-50%, -50%) translateY(-4px) scale(0.97);
+}
+.tv-center-feedback.mode-pill .tv-feedback-icon svg {
+  width: 17px;
+  height: 17px;
+}
+.tv-center-feedback.mode-pill .tv-feedback-text {
+  font-size: 0.82rem;
+  font-weight: 600;
 }
 
 /* Classic Modern Video Player On-Screen Display (OSD) Bottom Bar inside #playerWrapper */

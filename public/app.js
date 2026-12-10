@@ -5158,7 +5158,7 @@
       mainVideo.playbackRate = data.rate || 1.0;
       try { mainVideo.currentTime = targetTime; } catch {}
       if (data.actor) {
-        showSyncBadge(`${data.actor.avatar || '🍿'} ${data.actor.displayName} перемотал(а)`);
+        showSyncBadge(`${data.actor.displayName} перемотал(а)`);
       }
     }
 
@@ -5177,14 +5177,14 @@
         updateTvOsdUi(true);
       });
       if (!isHeartbeat && data.actor) {
-        showSyncBadge(`${data.actor.avatar || '▶️'} ${data.actor.displayName} нажал(а) Play`);
+        showSyncBadge(`${data.actor.displayName} нажал(а) Play`);
         showTvCenterFeedback('▶️', 'Воспроизведение');
       }
     } else if (!data.playing && !mainVideo.paused && !isHeartbeat) {
       mainVideo.pause();
       updateTvOsdUi(true);
       if (data.actor) {
-        showSyncBadge(`${data.actor.avatar || '⏸️'} ${data.actor.displayName} поставил(а) на паузу`);
+        showSyncBadge(`${data.actor.displayName} поставил(а) на паузу`);
         showTvCenterFeedback('⏸️', 'Пауза');
       }
     }
@@ -5216,18 +5216,99 @@
     return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
   }
 
+  let tvFeedbackFadeTimer = null;
+  const HUD_ICONS = {
+    play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7.5 4.8c0-.9 1-1.45 1.78-.98l11.2 6.7c.74.44.74 1.52 0 1.96l-11.2 6.7c-.78.47-1.78-.08-1.78-.98V4.8z"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4.5" width="4.2" height="15" rx="1.4"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.4"/></svg>',
+    fwd: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 18 21 12 13 6 13 18" fill="currentColor" stroke="none"/><polygon points="4 18 12 12 4 6 4 18" fill="currentColor" stroke="none"/></svg>',
+    rew: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 18 3 12 11 6 11 18" fill="currentColor" stroke="none"/><polygon points="20 18 12 12 20 6 20 18" fill="currentColor" stroke="none"/></svg>',
+    vol: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>',
+    boost: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M22 12h-2"/></svg>',
+    mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>',
+    next: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 5 15 12 5 19 5 5"/><rect x="17" y="5" width="2.4" height="14" rx="1"/></svg>',
+    prev: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="19 5 9 12 19 19 19 5"/><rect x="4.6" y="5" width="2.4" height="14" rx="1"/></svg>',
+    screen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/></svg>',
+    cinema: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V16a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-1.3A7 7 0 0 0 12 2z"/></svg>',
+    film: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="18" rx="2.2"/><line x1="7" y1="3" x2="7" y2="21"/><line x1="17" y1="3" x2="17" y2="21"/><line x1="2" y1="12" x2="22" y2="12"/></svg>'
+  };
+
+  function resolveHudPreset(rawIcon) {
+    const s = String(rawIcon || '').trim();
+    if (s === '▶️' || s === '▶' || s === 'play') return { svg: HUD_ICONS.play, mode: 'mode-state' };
+    if (s === '⏸️' || s === '⏸' || s === 'pause') return { svg: HUD_ICONS.pause, mode: 'mode-state' };
+    if (s === '⏩' || s === 'fwd') return { svg: HUD_ICONS.fwd, mode: 'mode-seek-right' };
+    if (s === '⏪' || s === 'rew') return { svg: HUD_ICONS.rew, mode: 'mode-seek-left' };
+    if (s === '🔇' || s === 'mute') return { svg: HUD_ICONS.mute, mode: 'mode-volume', muted: true };
+    if (s === '📢' || s === 'boost') return { svg: HUD_ICONS.boost, mode: 'mode-volume' };
+    if (s === '🔊' || s === 'vol') return { svg: HUD_ICONS.vol, mode: 'mode-volume' };
+    if (s === '⏭' || s === '⏭️' || s === 'next') return { svg: HUD_ICONS.next, mode: 'mode-pill' };
+    if (s === '⏮' || s === '⏮️' || s === 'prev') return { svg: HUD_ICONS.prev, mode: 'mode-pill' };
+    if (s === '📺' || s === 'screen') return { svg: HUD_ICONS.screen, mode: 'mode-pill' };
+    if (s === '💡' || s === 'theater') return { svg: HUD_ICONS.cinema, mode: 'mode-pill' };
+    if (s === '🎬' || s === 'film') return { svg: HUD_ICONS.film, mode: 'mode-pill' };
+    return { svg: HUD_ICONS.film, mode: 'mode-pill' };
+  }
+
   function showTvCenterFeedback(icon, text) {
     const box = $('tvCenterFeedback');
     const icoEl = $('tvFeedbackIcon');
     const txtEl = $('tvFeedbackText');
+    const metaEl = $('tvFeedbackMeta');
+    const barEl = $('tvFeedbackBar');
+    const fillEl = $('tvFeedbackBarFill');
     if (!box || !icoEl || !txtEl) return;
-    icoEl.textContent = icon || '▶️';
-    txtEl.textContent = text || '';
-    box.classList.remove('hidden');
+
+    const preset = resolveHudPreset(icon);
+    const rawText = String(text || '').trim();
+    const displayText = typeof window.__ouloTr === 'function' ? window.__ouloTr(rawText) : rawText;
+
+    let mainLabel = displayText;
+    let subLabel = '';
+    // Split seek delta + timestamp cleanly: "+10 сек (14:22)" -> "+10 сек" & "14:22"
+    if (preset.mode === 'mode-seek-left' || preset.mode === 'mode-seek-right') {
+      const m = displayText.match(/^(.+?)\s*\(([^)]+)\)$/);
+      if (m) {
+        mainLabel = m[1].trim();
+        subLabel = m[2].trim();
+      }
+    }
+
+    icoEl.innerHTML = preset.svg;
+    txtEl.textContent = mainLabel;
+    if (metaEl) {
+      metaEl.textContent = subLabel;
+      metaEl.classList.toggle('hidden', !subLabel);
+    }
+
+    // Live accent bar for volume/mute HUD
+    if (barEl && fillEl) {
+      if (preset.mode === 'mode-volume') {
+        const pctMatch = rawText.match(/(\d+)\s*%/);
+        const pct = preset.muted ? 0 : (pctMatch ? Math.min(100, Math.round((Number(pctMatch[1]) / 100) * 100)) : 100);
+        const isBoost = pctMatch && Number(pctMatch[1]) > 100;
+        fillEl.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+        fillEl.classList.toggle('is-boost', !!isBoost);
+        barEl.classList.remove('hidden');
+      } else {
+        barEl.classList.add('hidden');
+      }
+    }
+
     clearTimeout(tvFeedbackTimer);
+    clearTimeout(tvFeedbackFadeTimer);
+    box.className = `tv-center-feedback ${preset.mode}${preset.muted ? ' is-muted' : ''}`;
+    // Force crisp re-trigger on rapid consecutive taps (e.g. +10s, +10s, +10s)
+    void box.offsetWidth;
+    box.classList.add('is-active');
+
+    const holdMs = preset.mode === 'mode-state' ? 760 : 1050;
     tvFeedbackTimer = setTimeout(() => {
-      box.classList.add('hidden');
-    }, 1150);
+      box.classList.add('is-leaving');
+      tvFeedbackFadeTimer = setTimeout(() => {
+        box.classList.add('hidden');
+        box.classList.remove('is-active', 'is-leaving');
+      }, 220);
+    }, holdMs);
   }
 
   // Memoized OSD updater (0 DOM innerHTML reparsing during playback when values haven't changed or OSD is hidden)
@@ -5643,9 +5724,10 @@
     if (!bar || !dur || !isFinite(dur)) return;
     const rect = bar.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const prevTime = mainVideo.currentTime || 0;
     const target = ratio * dur;
     try { mainVideo.currentTime = target; } catch {}
-    showTvCenterFeedback('⏩', formatTvTime(target));
+    showTvCenterFeedback(target < prevTime ? '⏪' : '⏩', formatTvTime(target));
     updateTvOsdUi();
     emitPlayerSync('seek', { currentTime: target, playing: !mainVideo.paused });
   });

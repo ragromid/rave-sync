@@ -14,7 +14,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://imagetmdb.com" crossorigin />
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_85" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_86" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -441,10 +441,16 @@
                   <div class="cinema-title-sub" id="cinemaTitleSub"></div>
                 </div>
 
-                <!-- Smart TV Center Action Feedback (⏪ -10с / ▶️ Play / ⏩ +10с / 🔊) -->
-                <div id="tvCenterFeedback" class="tv-center-feedback hidden">
-                  <div class="tv-feedback-icon" id="tvFeedbackIcon">▶️</div>
-                  <div class="tv-feedback-text" id="tvFeedbackText">Воспроизведение</div>
+                <!-- Cinema On-Video Action HUD (Play / Pause / Seek / Volume / Modes) -->
+                <div id="tvCenterFeedback" class="tv-center-feedback hidden" aria-hidden="true">
+                  <div class="tv-feedback-icon" id="tvFeedbackIcon"></div>
+                  <div class="tv-feedback-body">
+                    <div class="tv-feedback-text" id="tvFeedbackText"></div>
+                    <div class="tv-feedback-meta hidden" id="tvFeedbackMeta"></div>
+                    <div class="tv-feedback-bar hidden" id="tvFeedbackBar">
+                      <div class="tv-feedback-bar-fill" id="tvFeedbackBarFill"></div>
+                    </div>
+                  </div>
                 </div>
 
                 <!-- Custom Player Controls Overlay (OSD) -->
@@ -1555,11 +1561,11 @@
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_85';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_86';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_85';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_86';
       document.body.appendChild(s);
     })();
   </script>
