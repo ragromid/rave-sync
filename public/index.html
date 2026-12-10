@@ -14,7 +14,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://imagetmdb.com" crossorigin />
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_104" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_105" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -258,7 +258,7 @@
             <h2>Комнаты</h2>
             <div class="page-header-actions">
               <button id="joinByCodeBtn" class="btn glass">По коду</button>
-              <button id="customLinkBtn" class="btn glass">Своя ссылка</button>
+              <button id="customLinkBtn" class="btn glass">Своё видео / Ссылка</button>
               <button id="createCustomRoomBtn" class="btn primary">+ Создать комнату</button>
             </div>
           </div>
@@ -350,6 +350,10 @@
                 <span>История</span>
                 <span class="saved-count-pill" id="savedHistoryCount">0</span>
               </button>
+              <button type="button" class="saved-tab-btn my-video-launch-btn" id="openMyVideoBtn">
+                <svg class="saved-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span>Своё видео</span>
+              </button>
             </div>
           </div>
           <div id="savedGrid" class="poster-grid"></div>
@@ -398,7 +402,7 @@
                     <p id="playerStatusText">Выберите фильм из каталога или источник ниже</p>
                     <div class="player-empty-actions">
                       <button id="openCatalogFromRoomBtn" class="btn glass">Каталог фильмов</button>
-                      <button id="openLinkFromRoomBtn" class="btn glass">Вставить ссылку</button>
+                      <button id="openLinkFromRoomBtn" class="btn glass">Своё видео / Ссылка</button>
                     </div>
                   </div>
                 </div>
@@ -1130,27 +1134,85 @@
   </div>
 
   <!-- MODAL 3: CUSTOM LINK / JOIN CODE / INVITE FRIENDS -->
-  <div id="customLinkModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Своя ссылка на видео">
+  <div id="customLinkModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Своё видео или ссылка">
     <div class="modal-card small-modal-card">
       <button class="modal-close" data-close="customLinkModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-      <h3>Своя ссылка на видео</h3>
-      <p class="modal-hint">Поддерживаются YouTube, PornHub (автоконвертация в .m3u8), HLS-потоки (.m3u8), плейлисты (.m3u) и видео (.mp4)</p>
-      <form id="customLinkForm" class="auth-form">
-        <div class="form-group">
-          <label for="customLinkTitle">Название (необязательно)</label>
-          <input type="text" id="customLinkTitle" placeholder="Видео или плейлист по ссылке" />
+      <h3>Своё видео</h3>
+      <div class="cinema-preset-pills cols-2 custom-modal-tabs" id="customModalTabs" role="tablist">
+        <button type="button" class="cinema-preset-pill active" data-cmtab="file" role="tab" aria-selected="true">Файл с устройства</button>
+        <button type="button" class="cinema-preset-pill" data-cmtab="link" role="tab" aria-selected="false">Ссылка / M3U</button>
+      </div>
+
+      <!-- TAB 1: LOCAL / SHARED VIDEO FILE -->
+      <div id="customFilePane" class="custom-modal-pane">
+        <div class="local-video-dropzone" id="localVideoDropzone" tabindex="0" role="button" aria-label="Выбрать видеофайл">
+          <input type="file" id="localVideoFileInput" accept="video/*,.mp4,.webm,.mov,.m4v,.mkv,.ogg" class="hidden" />
+          <svg class="dropzone-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span class="dropzone-title">Выберите видеофайл с устройства</span>
+          <span class="dropzone-sub">MP4, WebM, MOV, MKV · нажмите или перетащите сюда</span>
         </div>
-        <div class="form-group">
-          <label for="customLinkUrl">URL видео или .m3u плейлиста</label>
-          <input type="url" id="customLinkUrl" placeholder="https://... (.mp4, .m3u8, .m3u, YouTube)" />
+
+        <div id="localVideoSelectedChip" class="local-video-chip hidden">
+          <div class="local-video-chip-info">
+            <span id="localVideoSelectedName" class="local-video-chip-name"></span>
+            <span id="localVideoSelectedSize" class="local-video-chip-size"></span>
+          </div>
+          <button type="button" id="localVideoClearBtn" class="icon-btn tiny" title="Убрать файл" aria-label="Убрать файл">×</button>
         </div>
+
+        <div class="form-group">
+          <label for="localVideoTitle">Название (необязательно)</label>
+          <input type="text" id="localVideoTitle" placeholder="Название видео" />
+        </div>
+
+        <div class="form-group">
+          <label>Режим просмотра</label>
+          <div class="cinema-preset-pills cols-2" id="localVideoModeSwitch" role="radiogroup" aria-label="Режим просмотра файла">
+            <button type="button" class="cinema-preset-pill active" data-vmode="local">Мгновенно (у меня)</button>
+            <button type="button" class="cinema-preset-pill" data-vmode="room">Для друзей (до 2 ГБ)</button>
+          </div>
+          <span class="fx-hint-text" id="localVideoModeHint">Открывается сразу с устройства без загрузки и без лимита размера</span>
+        </div>
+
         <div class="m3u-file-row">
-          <input type="file" id="customLinkM3uFile" accept=".m3u,.m3u8,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain" class="hidden" />
-          <button type="button" id="customLinkM3uFileBtn" class="btn glass full">Загрузить файл .m3u / .m3u8</button>
-          <span id="customLinkM3uFileName" class="m3u-file-name hidden"></span>
+          <input type="file" id="localSubFileInput" accept=".vtt,.srt,text/vtt,application/x-subrip,text/plain" class="hidden" />
+          <button type="button" id="localSubFileBtn" class="btn glass full">Добавить субтитры (.srt / .vtt)</button>
+          <span id="localSubFileName" class="m3u-file-name hidden"></span>
         </div>
-        <button type="submit" class="btn primary full">Запустить просмотр</button>
-      </form>
+
+        <div id="localVideoUploadProgress" class="local-upload-progress hidden">
+          <div class="local-upload-head">
+            <span id="localVideoUploadStatus">Загрузка на сервер...</span>
+            <button type="button" id="localVideoCancelUploadBtn" class="pill-btn tiny">Отмена</button>
+          </div>
+          <div class="local-upload-track">
+            <div id="localVideoUploadFill" class="local-upload-fill" style="width:0%"></div>
+          </div>
+        </div>
+
+        <button type="button" id="localVideoLaunchBtn" class="btn primary full">Запустить видео</button>
+      </div>
+
+      <!-- TAB 2: URL / M3U LINK -->
+      <div id="customLinkPane" class="custom-modal-pane hidden">
+        <p class="modal-hint">Поддерживаются YouTube, PornHub (автоконвертация в .m3u8), HLS-потоки (.m3u8), плейлисты (.m3u) и видео (.mp4)</p>
+        <form id="customLinkForm" class="auth-form">
+          <div class="form-group">
+            <label for="customLinkTitle">Название (необязательно)</label>
+            <input type="text" id="customLinkTitle" placeholder="Видео или плейлист по ссылке" />
+          </div>
+          <div class="form-group">
+            <label for="customLinkUrl">URL видео или .m3u плейлиста</label>
+            <input type="url" id="customLinkUrl" placeholder="https://... (.mp4, .m3u8, .m3u, YouTube)" />
+          </div>
+          <div class="m3u-file-row">
+            <input type="file" id="customLinkM3uFile" accept=".m3u,.m3u8,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain" class="hidden" />
+            <button type="button" id="customLinkM3uFileBtn" class="btn glass full">Загрузить файл .m3u / .m3u8</button>
+            <span id="customLinkM3uFileName" class="m3u-file-name hidden"></span>
+          </div>
+          <button type="submit" class="btn primary full">Запустить просмотр</button>
+        </form>
+      </div>
     </div>
   </div>
 
@@ -1470,6 +1532,19 @@
 
           <div class="settings-item">
             <div class="settings-item-left">
+              <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></span>
+              <div class="settings-item-info">
+                <span class="settings-item-title">Своё видео / Ссылка</span>
+                <span class="settings-item-sub">Включить свой файл с устройства или ссылку</span>
+              </div>
+            </div>
+            <button type="button" id="settingsCustomVideoBtn" class="pill-btn tiny">
+              <span>Открыть</span>
+            </button>
+          </div>
+
+          <div class="settings-item">
+            <div class="settings-item-left">
               <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg></span>
               <div class="settings-item-info">
                 <span class="settings-item-title">Синхронизация</span>
@@ -1696,11 +1771,11 @@
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_104';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_105';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_104';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_105';
       document.body.appendChild(s);
     })();
   </script>

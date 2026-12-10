@@ -62,7 +62,7 @@ const io = new Server(server, {
 // Built-in lightweight Brotli / Gzip response compression for text/JSON/JS/CSS (0 extra npm deps)
 const COMPRESSIBLE_RE = /^(?:text\/|application\/(?:javascript|json|manifest\+json|vnd\.apple\.mpegurl)|image\/svg\+xml)/i;
 app.use((req, res, next) => {
-  if (req.path === '/api/stream-proxy') return next();
+  if (req.path === '/api/stream-proxy' || req.path.startsWith('/api/uploads/stream/')) return next();
   const ae = String(req.headers['accept-encoding'] || '');
   const useBr = /\bbr\b/i.test(ae);
   const useGzip = !useBr && /\bgzip\b/i.test(ae);
@@ -2315,6 +2315,227 @@ app.post('/api/fx/upload', (req, res) => {
     return res.json({ ok: true, hash, vttUrl: `/api/fx/track/${hash}.vtt`, cueCount });
   } catch (e) {
     res.status(400).json({ error: e.message || 'Не удалось сохранить FX-трек' });
+  }
+});
+
+// ================= USER VIDEO CHUNKED UPLOAD & HTTP 206 RANGE STREAMING =================
+const USER_UPLOADS_DIR = path.join(__dirname, 'data', 'user-uploads');
+try { fs.mkdirSync(USER_UPLOADS_DIR, { recursive: true }); } catch {}
+
+const USER_UPLOAD_MAX_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB per video
+const USER_UPLOAD_POOL_CAP_BYTES = 15 * 1024 * 1024 * 1024; // 15 GB total rolling pool
+const USER_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000; // 24h TTL
+const ALLOWED_VIDEO_EXTS = {
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  mkv: 'video/x-matroska',
+  ogg: 'video/ogg',
+  ogv: 'video/ogg'
+};
+const activeUploads = new Map(); // id -> { id, userId, ext, title, totalSize, receivedBytes, partPath, finalPath, createdAt }
+const uploadInitLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 20 });
+
+function cleanupUserUploadsPool() {
+  try {
+    const now = Date.now();
+    // Clean stale incomplete sessions (>2h)
+    for (const [id, sess] of activeUploads.entries()) {
+      if (now - sess.createdAt > 2 * 60 * 60 * 1000) {
+        try { if (fs.existsSync(sess.partPath)) fs.unlinkSync(sess.partPath); } catch {}
+        activeUploads.delete(id);
+      }
+    }
+    const entries = fs.readdirSync(USER_UPLOADS_DIR)
+      .map((name) => {
+        const full = path.join(USER_UPLOADS_DIR, name);
+        try {
+          const st = fs.statSync(full);
+          return { name, full, size: st.size, mtimeMs: st.mtimeMs };
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean);
+
+    let total = 0;
+    const kept = [];
+    for (const f of entries) {
+      if (f.name.endsWith('.part')) {
+        if (now - f.mtimeMs > 2 * 60 * 60 * 1000) {
+          try { fs.unlinkSync(f.full); } catch {}
+        }
+        continue;
+      }
+      if (now - f.mtimeMs > USER_UPLOAD_TTL_MS) {
+        try { fs.unlinkSync(f.full); } catch {}
+        continue;
+      }
+      total += f.size;
+      kept.push(f);
+    }
+
+    if (total > USER_UPLOAD_POOL_CAP_BYTES) {
+      kept.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      for (const f of kept) {
+        if (total <= USER_UPLOAD_POOL_CAP_BYTES * 0.85) break;
+        try {
+          fs.unlinkSync(f.full);
+          total -= f.size;
+        } catch {}
+      }
+    }
+  } catch {}
+}
+setInterval(cleanupUserUploadsPool, 30 * 60 * 1000).unref();
+cleanupUserUploadsPool();
+
+app.post('/api/uploads/init', authMiddleware, uploadInitLimiter, (req, res) => {
+  try {
+    const rawName = String(req.body?.filename || 'video.mp4').trim();
+    const totalSize = Number(req.body?.size) || 0;
+    const title = String(req.body?.title || rawName.replace(/\.[^.]+$/, '')).trim().slice(0, 120) || 'Моё видео';
+    const extMatch = rawName.toLowerCase().match(/\.([a-z0-9]{2,5})$/);
+    const ext = (extMatch && ALLOWED_VIDEO_EXTS[extMatch[1]]) ? extMatch[1] : 'mp4';
+
+    if (!Number.isFinite(totalSize) || totalSize <= 0) {
+      return res.status(400).json({ error: 'Укажите корректный видеофайл' });
+    }
+    if (totalSize > USER_UPLOAD_MAX_BYTES) {
+      return res.status(413).json({ error: 'Максимальный размер для комнаты — 2 ГБ. Для больших файлов выберите режим «Мгновенно (у меня)».' });
+    }
+
+    cleanupUserUploadsPool();
+    const id = crypto.randomBytes(12).toString('hex');
+    const partPath = path.join(USER_UPLOADS_DIR, `${id}.part`);
+    const finalPath = path.join(USER_UPLOADS_DIR, `${id}.${ext}`);
+    fs.writeFileSync(partPath, Buffer.alloc(0));
+
+    activeUploads.set(id, {
+      id,
+      userId: req.user.id,
+      ext,
+      title,
+      totalSize,
+      receivedBytes: 0,
+      partPath,
+      finalPath,
+      createdAt: Date.now()
+    });
+
+    return res.json({ ok: true, uploadId: id, chunkSize: 8 * 1024 * 1024, ext });
+  } catch (e) {
+    res.status(500).json({ error: e.message || 'Не удалось начать загрузку видео' });
+  }
+});
+
+app.post('/api/uploads/:id/chunk', authMiddleware, express.raw({ type: 'application/octet-stream', limit: '12mb' }), (req, res) => {
+  try {
+    const id = String(req.params.id || '').replace(/[^a-f0-9]/gi, '');
+    const sess = activeUploads.get(id);
+    if (!sess) return res.status(404).json({ error: 'Сессия загрузки не найдена или истекла' });
+    if (sess.userId !== req.user.id) return res.status(403).json({ error: 'Нет доступа к этой загрузке' });
+
+    const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (!buf.length) return res.status(400).json({ error: 'Пустой фрагмент файла' });
+    if (sess.receivedBytes + buf.length > USER_UPLOAD_MAX_BYTES) {
+      try { fs.unlinkSync(sess.partPath); } catch {}
+      activeUploads.delete(id);
+      return res.status(413).json({ error: 'Превышен лимит 2 ГБ' });
+    }
+
+    fs.appendFileSync(sess.partPath, buf);
+    sess.receivedBytes += buf.length;
+    return res.json({ ok: true, receivedBytes: sess.receivedBytes });
+  } catch (e) {
+    res.status(500).json({ error: e.message || 'Ошибка записи фрагмента видео' });
+  }
+});
+
+app.post('/api/uploads/:id/complete', authMiddleware, (req, res) => {
+  try {
+    const id = String(req.params.id || '').replace(/[^a-f0-9]/gi, '');
+    const sess = activeUploads.get(id);
+    if (!sess) return res.status(404).json({ error: 'Сессия загрузки не найдена' });
+    if (sess.userId !== req.user.id) return res.status(403).json({ error: 'Нет доступа' });
+    if (!fs.existsSync(sess.partPath) || sess.receivedBytes <= 0) {
+      activeUploads.delete(id);
+      return res.status(400).json({ error: 'Файл не был загружен' });
+    }
+
+    fs.renameSync(sess.partPath, sess.finalPath);
+    activeUploads.delete(id);
+    const filename = `${id}.${sess.ext}`;
+    return res.json({
+      ok: true,
+      id,
+      url: `/api/uploads/stream/${filename}`,
+      size: sess.receivedBytes,
+      title: sess.title,
+      streamType: 'mp4'
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message || 'Не удалось завершить загрузку видео' });
+  }
+});
+
+app.delete('/api/uploads/:id', authMiddleware, (req, res) => {
+  const id = String(req.params.id || '').replace(/[^a-f0-9]/gi, '');
+  const sess = activeUploads.get(id);
+  if (sess && sess.userId === req.user.id) {
+    try { if (fs.existsSync(sess.partPath)) fs.unlinkSync(sess.partPath); } catch {}
+    activeUploads.delete(id);
+  }
+  return res.json({ ok: true });
+});
+
+app.get('/api/uploads/stream/:filename', (req, res) => {
+  const filename = String(req.params.filename || '');
+  const m = filename.match(/^([a-f0-9]{20,32})\.(mp4|m4v|webm|mov|mkv|ogg|ogv)$/i);
+  if (!m) return res.status(400).send('Invalid video filename');
+
+  const ext = m[2].toLowerCase();
+  const mime = ALLOWED_VIDEO_EXTS[ext] || 'video/mp4';
+  const filePath = path.join(USER_UPLOADS_DIR, `${m[1].toLowerCase()}.${ext}`);
+  if (!fs.existsSync(filePath)) return res.status(404).send('Video not found or expired');
+
+  let stat;
+  try { stat = fs.statSync(filePath); } catch { return res.status(404).send('Video not found'); }
+  const fileSize = stat.size;
+
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+
+  const range = req.headers.range;
+  if (range) {
+    const parts = range.replace(/bytes=/i, '').split('-');
+    const start = parseInt(parts[0], 10);
+    const end = parts[1] ? Math.min(fileSize - 1, parseInt(parts[1], 10)) : Math.min(fileSize - 1, start + 4 * 1024 * 1024 - 1);
+    if (!Number.isFinite(start) || start < 0 || start >= fileSize || end < start) {
+      res.status(416).setHeader('Content-Range', `bytes */${fileSize}`);
+      return res.end();
+    }
+    const chunkSize = (end - start) + 1;
+    res.writeHead(206, {
+      'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+      'Content-Length': chunkSize,
+      'Content-Type': mime
+    });
+    const stream = fs.createReadStream(filePath, { start, end });
+    res.on('close', () => { try { stream.destroy(); } catch {} });
+    stream.pipe(res);
+  } else {
+    res.writeHead(200, {
+      'Content-Length': fileSize,
+      'Content-Type': mime
+    });
+    const stream = fs.createReadStream(filePath);
+    res.on('close', () => { try { stream.destroy(); } catch {} });
+    stream.pipe(res);
   }
 });
 

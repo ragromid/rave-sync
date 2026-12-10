@@ -3905,12 +3905,93 @@
     joinRoomByCode(code);
   });
 
-  // Custom link (YouTube / MP4 / M3U8 / M3U playlists)
+  // Custom video file (local instant / room chunked upload) & Custom link (YouTube / MP4 / M3U8 / M3U playlists)
   let pendingM3uFileText = '';
   let pendingM3uFileName = '';
+  let pendingLocalVideoFile = null;
+  let pendingLocalSubText = '';
+  let pendingLocalSubName = '';
+  let localVideoMode = 'local'; // 'local' | 'room'
+  let activeLocalVideoBlobUrl = '';
+  let activeLocalSubBlobUrl = '';
+  let activeVideoUploadAbort = null;
+  let activeVideoUploadId = '';
+
+  function formatBytesCompact(bytes) {
+    const b = Number(bytes) || 0;
+    if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
+    if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} МБ`;
+    if (b >= 1024) return `${Math.round(b / 1024)} КБ`;
+    return `${b} Б`;
+  }
+
+  function convertSrtToWebVtt(rawText) {
+    const clean = String(rawText || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+    if (/^WEBVTT\b/i.test(clean)) return clean;
+    const body = clean.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2 --> $3.$4');
+    return 'WEBVTT\n\n' + body;
+  }
+
+  function setCustomModalTab(tab) {
+    const isFile = tab !== 'link';
+    $('customFilePane')?.classList.toggle('hidden', !isFile);
+    $('customLinkPane')?.classList.toggle('hidden', isFile);
+    document.querySelectorAll('#customModalTabs [data-cmtab]').forEach(btn => {
+      const act = (btn.dataset.cmtab === 'file') === isFile;
+      btn.classList.toggle('active', act);
+      btn.setAttribute('aria-selected', act ? 'true' : 'false');
+    });
+  }
+
+  function setLocalVideoMode(mode) {
+    localVideoMode = mode === 'room' ? 'room' : 'local';
+    document.querySelectorAll('#localVideoModeSwitch [data-vmode]').forEach(btn => {
+      const act = btn.dataset.vmode === localVideoMode;
+      btn.classList.toggle('active', act);
+      btn.setAttribute('aria-checked', act ? 'true' : 'false');
+    });
+    const hint = $('localVideoModeHint');
+    if (hint) {
+      const msg = localVideoMode === 'room'
+        ? 'Загружается на сервер (до 2 ГБ, хранится 24 ч) — все друзья в комнате увидят видео синхронно'
+        : 'Открывается сразу с устройства без загрузки и без лимита размера';
+      hint.textContent = typeof window.__ouloTr === 'function' ? window.__ouloTr(msg) : msg;
+    }
+  }
+
+  function setSelectedLocalVideoFile(file) {
+    pendingLocalVideoFile = file || null;
+    const chip = $('localVideoSelectedChip');
+    const dz = $('localVideoDropzone');
+    if (pendingLocalVideoFile) {
+      if ($('localVideoSelectedName')) $('localVideoSelectedName').textContent = pendingLocalVideoFile.name;
+      if ($('localVideoSelectedSize')) $('localVideoSelectedSize').textContent = formatBytesCompact(pendingLocalVideoFile.size);
+      chip?.classList.remove('hidden');
+      dz?.classList.add('has-file');
+      if ($('localVideoTitle') && !$('localVideoTitle').value.trim()) {
+        $('localVideoTitle').value = pendingLocalVideoFile.name.replace(/\.[^.]+$/, '');
+      }
+    } else {
+      chip?.classList.add('hidden');
+      dz?.classList.remove('has-file');
+      if ($('localVideoFileInput')) $('localVideoFileInput').value = '';
+    }
+  }
+
   function resetCustomLinkModalInputs() {
     pendingM3uFileText = '';
     pendingM3uFileName = '';
+    pendingLocalSubText = '';
+    pendingLocalSubName = '';
+    setSelectedLocalVideoFile(null);
+    if ($('localVideoTitle')) $('localVideoTitle').value = '';
+    if ($('localSubFileInput')) $('localSubFileInput').value = '';
+    if ($('localSubFileName')) {
+      $('localSubFileName').textContent = '';
+      $('localSubFileName').classList.add('hidden');
+    }
+    if ($('localVideoUploadProgress')) $('localVideoUploadProgress').classList.add('hidden');
+    if ($('localVideoLaunchBtn')) $('localVideoLaunchBtn').disabled = false;
     if ($('customLinkUrl')) $('customLinkUrl').value = '';
     if ($('customLinkTitle')) $('customLinkTitle').value = '';
     if ($('customLinkM3uFile')) $('customLinkM3uFile').value = '';
@@ -3919,13 +4000,274 @@
       $('customLinkM3uFileName').classList.add('hidden');
     }
   }
-  function openCustomLinkModal() {
+
+  function openCustomLinkModal(defaultTab = 'file', prefillFile = null) {
     resetCustomLinkModalInputs();
+    setCustomModalTab(defaultTab);
+    setLocalVideoMode(state.room && (state.room.viewers?.length || 0) > 1 ? 'room' : 'local');
+    if (prefillFile) setSelectedLocalVideoFile(prefillFile);
     openModal('customLinkModal');
   }
-  $('customLinkBtn')?.addEventListener('click', openCustomLinkModal);
-  $('openLinkFromRoomBtn')?.addEventListener('click', openCustomLinkModal);
+
+  $('customLinkBtn')?.addEventListener('click', () => openCustomLinkModal('file'));
+  $('openLinkFromRoomBtn')?.addEventListener('click', () => openCustomLinkModal('file'));
+  $('openMyVideoBtn')?.addEventListener('click', () => openCustomLinkModal('file'));
+  $('settingsCustomVideoBtn')?.addEventListener('click', () => {
+    closeModal('roomSettingsModal');
+    openCustomLinkModal('file');
+  });
   $('openCatalogFromRoomBtn')?.addEventListener('click', () => switchView('explore'));
+
+  $('customModalTabs')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-cmtab]');
+    if (!btn) return;
+    setCustomModalTab(btn.dataset.cmtab || 'file');
+  });
+  $('localVideoModeSwitch')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-vmode]');
+    if (!btn) return;
+    setLocalVideoMode(btn.dataset.vmode || 'local');
+  });
+
+  // Dropzone & file pickers for local video + subtitles
+  const localDropzone = $('localVideoDropzone');
+  const localFileInput = $('localVideoFileInput');
+  localDropzone?.addEventListener('click', () => localFileInput?.click());
+  localDropzone?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      localFileInput?.click();
+    }
+  });
+  localFileInput?.addEventListener('change', (e) => {
+    const file = e.target?.files?.[0];
+    if (file) setSelectedLocalVideoFile(file);
+  });
+  $('localVideoClearBtn')?.addEventListener('click', () => setSelectedLocalVideoFile(null));
+
+  if (localDropzone) {
+    ['dragenter', 'dragover'].forEach(ev => {
+      localDropzone.addEventListener(ev, (e) => {
+        e.preventDefault();
+        localDropzone.classList.add('drag-over');
+      });
+    });
+    ['dragleave', 'drop'].forEach(ev => {
+      localDropzone.addEventListener(ev, (e) => {
+        e.preventDefault();
+        localDropzone.classList.remove('drag-over');
+      });
+    });
+    localDropzone.addEventListener('drop', (e) => {
+      const file = e.dataTransfer?.files?.[0];
+      if (file) setSelectedLocalVideoFile(file);
+    });
+  }
+
+  // Drag & drop a local video file directly onto the video player in room view!
+  const playerDropTarget = $('playerWrapper');
+  if (playerDropTarget) {
+    playerDropTarget.addEventListener('dragover', (e) => {
+      if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files')) {
+        e.preventDefault();
+      }
+    });
+    playerDropTarget.addEventListener('drop', (e) => {
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      if (/^video\//i.test(file.type) || /\.(mp4|webm|mov|m4v|mkv|ogg|ogv)$/i.test(file.name)) {
+        e.preventDefault();
+        openCustomLinkModal('file', file);
+      }
+    });
+  }
+
+  $('localSubFileBtn')?.addEventListener('click', () => $('localSubFileInput')?.click());
+  $('localSubFileInput')?.addEventListener('change', async (e) => {
+    const file = e.target?.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      showToast('Файл субтитров слишком большой (макс. 5 МБ)');
+      return;
+    }
+    try {
+      pendingLocalSubText = convertSrtToWebVtt(await file.text());
+      pendingLocalSubName = file.name || 'subtitles.vtt';
+      if ($('localSubFileName')) {
+        $('localSubFileName').textContent = `Субтитры: ${pendingLocalSubName}`;
+        $('localSubFileName').classList.remove('hidden');
+      }
+    } catch {
+      showToast('Не удалось прочитать файл субтитров');
+    }
+  });
+
+  $('localVideoCancelUploadBtn')?.addEventListener('click', () => {
+    if (activeVideoUploadAbort) {
+      try { activeVideoUploadAbort.abort(); } catch {}
+    }
+  });
+
+  async function launchSelectedLocalVideo() {
+    if (!pendingLocalVideoFile) {
+      showToast('Выберите видеофайл с устройства');
+      return;
+    }
+    const file = pendingLocalVideoFile;
+    const title = ($('localVideoTitle')?.value || '').trim() || file.name.replace(/\.[^.]+$/, '') || 'Моё видео';
+
+    let subtitlesArr = [];
+    if (pendingLocalSubText) {
+      if (activeLocalSubBlobUrl) { try { URL.revokeObjectURL(activeLocalSubBlobUrl); } catch {} }
+      activeLocalSubBlobUrl = URL.createObjectURL(new Blob([pendingLocalSubText], { type: 'text/vtt;charset=utf-8' }));
+      subtitlesArr = [{
+        url: activeLocalSubBlobUrl,
+        label: pendingLocalSubName.replace(/\.[^.]+$/, '') || 'Субтитры',
+        lang: OULO_LANG || 'ru'
+      }];
+    }
+
+    // Mode 1: Instant Local Playback (0s upload, unlimited file size, works even without login!)
+    if (localVideoMode === 'local') {
+      if (activeLocalVideoBlobUrl) { try { URL.revokeObjectURL(activeLocalVideoBlobUrl); } catch {} }
+      activeLocalVideoBlobUrl = URL.createObjectURL(file);
+      const localMedia = {
+        type: 'local',
+        title,
+        balancerName: 'Локальный файл',
+        streamUrl: activeLocalVideoBlobUrl,
+        recommendedUrl: activeLocalVideoBlobUrl,
+        rawUrl: activeLocalVideoBlobUrl,
+        streamType: 'mp4',
+        subtitles: subtitlesArr,
+        defaultSubtitle: subtitlesArr.length ? (OULO_LANG || 'ru') : ''
+      };
+      state.m3uPlaylist = null;
+      if (!state.room || state.room.isLocalOnly) {
+        state.room = {
+          code: 'LOCAL',
+          name: title,
+          isLocalOnly: true,
+          isPublic: false,
+          hostId: state.user?.id || 'local',
+          media: localMedia,
+          viewers: [],
+          playback: { playing: true, currentTime: 0, rate: 1, updatedAt: Date.now() }
+        };
+      } else {
+        state.room.media = localMedia;
+        state.room.playback = { playing: true, currentTime: 0, rate: 1, updatedAt: Date.now() };
+      }
+      closeModal('customLinkModal');
+      switchView('room');
+      if ($('roomTitleText')) $('roomTitleText').textContent = title;
+      if ($('roomSubText')) $('roomSubText').textContent = `${formatBytesCompact(file.size)} · Локальный файл`;
+      if ($('roomPrivacyBadge')) $('roomPrivacyBadge').textContent = 'Локально';
+      if ($('z01Panel')) $('z01Panel').classList.add('hidden');
+      loadMediaIntoPlayer(localMedia, { playing: true, currentTime: 0 });
+      showToast(`Воспроизводим: ${title}`);
+      return;
+    }
+
+    // Mode 2: Chunked Upload for Watch Party Room (up to 2 GB, synced with all friends!)
+    if (!(await ensureAuthenticated())) return;
+    if (file.size > 2 * 1024 * 1024 * 1024) {
+      showToast('Файл больше 2 ГБ — используйте режим «Мгновенно (у меня)»');
+      return;
+    }
+
+    const progBox = $('localVideoUploadProgress');
+    const progFill = $('localVideoUploadFill');
+    const progStatus = $('localVideoUploadStatus');
+    const launchBtn = $('localVideoLaunchBtn');
+
+    activeVideoUploadAbort = new AbortController();
+    activeVideoUploadId = '';
+    if (launchBtn) launchBtn.disabled = true;
+    progBox?.classList.remove('hidden');
+    if (progFill) progFill.style.width = '2%';
+    if (progStatus) progStatus.textContent = 'Подготовка загрузки...';
+
+    try {
+      const initRes = await api('/api/uploads/init', {
+        method: 'POST',
+        body: JSON.stringify({ filename: file.name, size: file.size, title })
+      });
+      const uploadId = initRes.uploadId;
+      const chunkSize = initRes.chunkSize || (8 * 1024 * 1024);
+      activeVideoUploadId = uploadId;
+
+      let offset = 0;
+      const authHeaders = {};
+      if (state.token) authHeaders['Authorization'] = `Bearer ${state.token}`;
+
+      while (offset < file.size) {
+        if (activeVideoUploadAbort.signal.aborted) {
+          throw new Error('UPLOAD_CANCELLED');
+        }
+        const slice = file.slice(offset, Math.min(file.size, offset + chunkSize));
+        const resp = await fetch(`/api/uploads/${encodeURIComponent(uploadId)}/chunk`, {
+          method: 'POST',
+          headers: {
+            ...authHeaders,
+            'Content-Type': 'application/octet-stream'
+          },
+          body: slice,
+          signal: activeVideoUploadAbort.signal
+        });
+        if (!resp.ok) {
+          let errMsg = `HTTP ${resp.status}`;
+          try { const j = await resp.json(); if (j.error) errMsg = j.error; } catch {}
+          throw new Error(errMsg);
+        }
+        offset += slice.size;
+        const pct = Math.min(99, Math.round((offset / file.size) * 100));
+        if (progFill) progFill.style.width = `${pct}%`;
+        if (progStatus) progStatus.textContent = `Загрузка: ${pct}% (${formatBytesCompact(offset)} / ${formatBytesCompact(file.size)})`;
+      }
+
+      if (progStatus) progStatus.textContent = 'Завершаем...';
+      const done = await api(`/api/uploads/${encodeURIComponent(uploadId)}/complete`, {
+        method: 'POST',
+        body: '{}'
+      });
+      if (progFill) progFill.style.width = '100%';
+
+      const sharedMedia = {
+        type: 'upload',
+        title: done.title || title,
+        balancerName: 'Своё видео',
+        streamUrl: done.url,
+        recommendedUrl: done.url,
+        proxyUrl: done.url,
+        rawUrl: done.url,
+        streamType: 'mp4',
+        subtitles: subtitlesArr,
+        defaultSubtitle: subtitlesArr.length ? (OULO_LANG || 'ru') : ''
+      };
+      state.m3uPlaylist = null;
+      if ($('z01Panel')) $('z01Panel').classList.add('hidden');
+      closeModal('customLinkModal');
+      await broadcastOrCreateDirectRoom(sharedMedia, done.title || title);
+      showToast('Видео загружено и запущено в комнате!');
+    } catch (err) {
+      if (activeVideoUploadId) {
+        api(`/api/uploads/${encodeURIComponent(activeVideoUploadId)}`, { method: 'DELETE' }).catch(() => {});
+      }
+      if (err?.name === 'AbortError' || err?.message === 'UPLOAD_CANCELLED') {
+        showToast('Загрузка отменена');
+      } else {
+        showToast('Ошибка загрузки видео: ' + (err?.message || 'попробуйте снова'));
+      }
+    } finally {
+      activeVideoUploadAbort = null;
+      activeVideoUploadId = '';
+      if (launchBtn) launchBtn.disabled = false;
+      progBox?.classList.add('hidden');
+    }
+  }
+
+  $('localVideoLaunchBtn')?.addEventListener('click', launchSelectedLocalVideo);
   $('customLinkM3uFileBtn')?.addEventListener('click', () => $('customLinkM3uFile')?.click());
   $('customLinkM3uFile')?.addEventListener('change', async (e) => {
     const file = e.target?.files?.[0];
@@ -5574,7 +5916,7 @@
 
   function emitPlayerSync(action, extra = {}) {
     if (!state.room || state.suppressSyncEmit) return;
-    if (!state.room.media) return;
+    if (!state.room.media || state.room.isLocalOnly || state.room.media.type === 'local') return;
 
     const isYt = state.room.media.streamType === 'youtube' || !!state.room.media.youtubeId;
     const curPos = typeof extra.currentTime === 'number'

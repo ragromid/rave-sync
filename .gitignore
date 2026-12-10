@@ -7,4 +7,5 @@ data/*.bak
 data/.app_secret
 data/.admin_key
 data/fx-cache/
+data/user-uploads/
 scratch/

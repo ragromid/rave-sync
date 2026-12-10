@@ -7665,6 +7665,128 @@ body.in-room-view[data-pic-preset="oled"] .yt-cinematics-canvas-full.active {
 .cinema-preset-pills.cols-3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.cinema-preset-pills.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* Own Video Picker & Chunked Upload UI */
+.custom-modal-tabs {
+  margin: 10px 0 14px;
+}
+.custom-modal-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.custom-modal-pane.hidden {
+  display: none;
+}
+.local-video-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 20px 14px;
+  border-radius: 14px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.03);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+.local-video-dropzone:hover,
+.local-video-dropzone.drag-over {
+  border-color: var(--accent);
+  background: rgba(0, 230, 118, 0.07);
+}
+.local-video-dropzone.has-file {
+  padding: 12px 14px;
+  border-style: solid;
+  border-color: rgba(0, 230, 118, 0.35);
+}
+.dropzone-ico {
+  width: 26px;
+  height: 26px;
+  color: var(--accent);
+}
+.dropzone-title {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #f3f5f8;
+}
+.dropzone-sub {
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.54);
+}
+.local-video-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.local-video-chip.hidden {
+  display: none;
+}
+.local-video-chip-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.local-video-chip-name {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.local-video-chip-size {
+  font-size: 0.7rem;
+  color: rgba(255, 255, 255, 0.56);
+}
+.local-upload-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.local-upload-progress.hidden {
+  display: none;
+}
+.local-upload-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.85);
+}
+.local-upload-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+.local-upload-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.18s ease;
+}
+.my-video-launch-btn {
+  border-color: rgba(0, 230, 118, 0.28);
+  color: #dffef0;
+}
 .cinema-preset-pills.disabled-row {
   opacity: 0.42;
   pointer-events: none;
