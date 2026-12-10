@@ -10431,6 +10431,7 @@
     const playerWrap = $('playerWrapper');
     const roomToggle = $('roomAmbientToggle');
     const bassToggle = $('roomBassAmbientToggle');
+    const edgeBlendToggle = $('roomEdgeBlendToggle');
     if (!stageEl || !canvas || !playerWrap) return;
 
     const isIOSAmbient = /iP(?:hone|ad|od)/i.test(navigator.userAgent || '')
@@ -10459,6 +10460,7 @@
     let ambientTimer = null;
     let hasPaintedFrame = false;
     let ambientEnabled = localStorage.getItem('oulo_ambient_mode') !== '0';
+    let edgeBlendEnabled = localStorage.getItem('oulo_edge_blend') !== '0';
     let cachedWrapRect = null;
 
     // --- Audio-Reactive Ambilight (subtle broadband sound glow + adaptive sub-bass explosion bloom) ---
@@ -10812,11 +10814,15 @@
       const onFlag = ambientEnabled && !state.tvMode && !prefersReducedMotion();
       stageEl.classList.toggle('ambient-on', onFlag);
       document.body.classList.toggle('ambient-on', onFlag);
+      document.body.classList.toggle('edge-blend-on', onFlag && edgeBlendEnabled);
       if (roomToggle) {
         roomToggle.checked = ambientEnabled;
       }
       if (bassToggle) {
         bassToggle.checked = bassAmbientEnabled;
+      }
+      if (edgeBlendToggle) {
+        edgeBlendToggle.checked = edgeBlendEnabled;
       }
       if (!allowed || !hasPaintedFrame) {
         canvas.classList.remove('active');
@@ -10882,10 +10888,10 @@
           bctx.imageSmoothingQuality = 'high';
           bctx.drawImage(miniBuf, 0, 0, miniBuf.width, miniBuf.height, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
         } else {
-          // Desktop path: subtle 4-6% bleed beyond exact video rect + 13px baked blur on 160x90 = silky halo at lowest GPU cost
-          const padX = Math.max(3, Math.min(8, dw * 0.05));
-          const padY = Math.max(3, Math.min(8, dh * 0.07));
-          bctx.filter = 'blur(13px) saturate(1.75) brightness(1.12)';
+          // Desktop path: slightly wider bleed when Edge-Blend is active so feathered perimeter melts seamlessly into the glow
+          const padX = edgeBlendEnabled ? Math.max(5, Math.min(11, dw * 0.065)) : Math.max(3, Math.min(8, dw * 0.05));
+          const padY = edgeBlendEnabled ? Math.max(5, Math.min(11, dh * 0.09)) : Math.max(3, Math.min(8, dh * 0.07));
+          bctx.filter = edgeBlendEnabled ? 'blur(14px) saturate(1.82) brightness(1.16)' : 'blur(13px) saturate(1.75) brightness(1.12)';
           bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
         }
       } catch {
@@ -11022,6 +11028,14 @@
         stopBassReactiveLoop();
         showToast('Бас-импульс эмбиента выключен');
       }
+    });
+
+    edgeBlendToggle?.addEventListener('change', () => {
+      edgeBlendEnabled = !!edgeBlendToggle.checked;
+      try { localStorage.setItem('oulo_edge_blend', edgeBlendEnabled ? '1' : '0'); } catch {}
+      syncAmbientUiState();
+      if (hasPaintedFrame) paintAmbientFrame(true, 1);
+      showToast(edgeBlendEnabled ? 'Бесшовные края включены' : 'Бесшовные края выключены');
     });
 
     syncAmbientUiState();

@@ -8003,6 +8003,35 @@ body.mobile-landscape .player-wrapper.letterbox-cropped video {
   transform-origin: center center;
 }
 
+/* Seamless Edge-Blend: feathers the outermost video border directly into the Ambilight glow behind it */
+body.in-room-view.ambient-on.edge-blend-on .room-stage .player-wrapper:not(:fullscreen):not(:-webkit-full-screen) {
+  background: transparent !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+}
+body.in-room-view.ambient-on.edge-blend-on .yt-cinematics-canvas-full.active {
+  opacity: 0.86;
+}
+@media (min-width: 901px) {
+  body.in-room-view.ambient-on.edge-blend-on .room-stage .player-wrapper:not(:fullscreen):not(:-webkit-full-screen) #mainVideo {
+    border-radius: 0;
+    -webkit-mask-image:
+      linear-gradient(to right, transparent 0px, rgba(0, 0, 0, 0.34) 9px, rgba(0, 0, 0, 0.82) 19px, #000 30px, #000 calc(100% - 30px), rgba(0, 0, 0, 0.82) calc(100% - 19px), rgba(0, 0, 0, 0.34) calc(100% - 9px), transparent 100%),
+      linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.34) 8px, rgba(0, 0, 0, 0.82) 17px, #000 26px, #000 calc(100% - 26px), rgba(0, 0, 0, 0.82) calc(100% - 17px), rgba(0, 0, 0, 0.34) calc(100% - 8px), transparent 100%);
+    -webkit-mask-composite: source-in;
+    mask-image:
+      linear-gradient(to right, transparent 0px, rgba(0, 0, 0, 0.34) 9px, rgba(0, 0, 0, 0.82) 19px, #000 30px, #000 calc(100% - 30px), rgba(0, 0, 0, 0.82) calc(100% - 19px), rgba(0, 0, 0, 0.34) calc(100% - 9px), transparent 100%),
+      linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.34) 8px, rgba(0, 0, 0, 0.82) 17px, #000 26px, #000 calc(100% - 26px), rgba(0, 0, 0, 0.82) calc(100% - 17px), rgba(0, 0, 0, 0.34) calc(100% - 8px), transparent 100%);
+    mask-composite: intersect;
+  }
+}
+@media (max-width: 900px) {
+  body.in-room-view.ambient-on.edge-blend-on:not(.mobile-landscape) .room-stage .player-wrapper:not(:fullscreen):not(:-webkit-full-screen) #mainVideo {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.38) 7px, rgba(0, 0, 0, 0.86) 15px, #000 24px, #000 calc(100% - 24px), rgba(0, 0, 0, 0.86) calc(100% - 15px), rgba(0, 0, 0, 0.38) calc(100% - 7px), transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.38) 7px, rgba(0, 0, 0, 0.86) 15px, #000 24px, #000 calc(100% - 24px), rgba(0, 0, 0, 0.86) calc(100% - 15px), rgba(0, 0, 0, 0.38) calc(100% - 7px), transparent 100%);
+  }
+}
+
 /* Kinetic Screen Impact (tactile visual thump fallback on iPhone/iOS where Apple blocks Web Vibration API) */
 @keyframes ouloFxThump {
   0%   { transform: translate3d(0, 0, 0) scale(1); }
