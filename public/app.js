@@ -10922,13 +10922,35 @@
       canvas.classList.add('active');
     }
 
+    let ambientRaf = 0;
+    let lastAmbientFrameAt = 0;
+
     function stopAmbientLoop() {
       if (ambientTimer) {
         clearInterval(ambientTimer);
         ambientTimer = null;
       }
+      if (ambientRaf) {
+        cancelAnimationFrame(ambientRaf);
+        ambientRaf = 0;
+      }
       stopLetterboxScanner();
       stopBassReactiveLoop();
+    }
+
+    function runAmbientRafTick(now) {
+      ambientRaf = 0;
+      if (!isAmbientAllowed() || mainVideo.paused || mainVideo.ended) {
+        if (!isAmbientAllowed()) canvas.classList.remove('active');
+        return;
+      }
+      ambientRaf = requestAnimationFrame(runAmbientRafTick);
+      // High refresh rate synced to vsync: ~25fps (40ms) on desktop, ~15fps (66ms) on mobile
+      const intervalMs = shouldUseCssBlurAmbient() ? 66 : 40;
+      if (now - lastAmbientFrameAt < intervalMs) return;
+      lastAmbientFrameAt = now;
+      // Snappier EMA alpha at high fps so fast camera movement & Edge-Blend stay tightly locked with zero lag
+      paintAmbientFrame(false, edgeBlendEnabled ? 0.36 : 0.28);
     }
 
     function startAmbientLoop() {
@@ -10941,17 +10963,10 @@
         syncAmbientUiState();
         return;
       }
-      paintAmbientFrame(true, hasPaintedFrame ? 0.35 : 1);
+      paintAmbientFrame(true, hasPaintedFrame ? 0.45 : 1);
       if (!mainVideo.paused && !mainVideo.ended) {
-        // 220ms EMA blend (globalAlpha=0.22): smooth Ambilight color glide with half the GPU canvas load
-        ambientTimer = setInterval(() => {
-          if (!isAmbientAllowed() || mainVideo.paused || mainVideo.ended) {
-            if (ambientTimer) { clearInterval(ambientTimer); ambientTimer = null; }
-            if (!isAmbientAllowed()) canvas.classList.remove('active');
-            return;
-          }
-          paintAmbientFrame(false, 0.22);
-        }, 220);
+        lastAmbientFrameAt = performance.now();
+        ambientRaf = requestAnimationFrame(runAmbientRafTick);
       }
     }
 
@@ -10984,7 +10999,7 @@
     mainVideo.addEventListener('timeupdate', () => {
       if (!hasPaintedFrame && isAmbientAllowed() && mainVideo.readyState >= 2 && mainVideo.videoWidth > 0) {
         paintAmbientFrame(true, 1);
-        if (!ambientTimer && !mainVideo.paused && !mainVideo.ended) startAmbientLoop();
+        if (!ambientRaf && !mainVideo.paused && !mainVideo.ended) startAmbientLoop();
       }
     });
     mainVideo.addEventListener('seeked', () => {

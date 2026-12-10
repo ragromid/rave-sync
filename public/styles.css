@@ -8008,7 +8008,10 @@ body.in-room-view.ambient-on.edge-blend-on .room-stage .player-wrapper:not(:full
   background: transparent !important;
   box-shadow: none !important;
   border-color: transparent !important;
-  border-radius: 0 !important;
+  border-radius: 12px;
+}
+body.in-room-view.ambient-on.edge-blend-on .room-stage .player-wrapper:not(:fullscreen):not(:-webkit-full-screen) .tv-player-osd {
+  border-radius: 12px;
 }
 body.in-room-view.ambient-on.edge-blend-on .yt-cinematics-canvas-full.active {
   opacity: 0.96;
