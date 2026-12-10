@@ -8014,21 +8014,23 @@ body.in-room-view.ambient-on.edge-blend-on .yt-cinematics-canvas-full.active {
 }
 @media (min-width: 901px) {
   body.in-room-view.ambient-on.edge-blend-on .room-stage .player-wrapper:not(:fullscreen):not(:-webkit-full-screen) #mainVideo {
-    border-radius: 0;
+    border-radius: 28px;
     -webkit-mask-image:
-      linear-gradient(to right, transparent 0px, rgba(0, 0, 0, 0.34) 9px, rgba(0, 0, 0, 0.82) 19px, #000 30px, #000 calc(100% - 30px), rgba(0, 0, 0, 0.82) calc(100% - 19px), rgba(0, 0, 0, 0.34) calc(100% - 9px), transparent 100%),
-      linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.34) 8px, rgba(0, 0, 0, 0.82) 17px, #000 26px, #000 calc(100% - 26px), rgba(0, 0, 0, 0.82) calc(100% - 17px), rgba(0, 0, 0, 0.34) calc(100% - 8px), transparent 100%);
+      radial-gradient(ellipse 68% 70% at 50% 50%, #000 58%, rgba(0, 0, 0, 0.94) 74%, rgba(0, 0, 0, 0.56) 87%, rgba(0, 0, 0, 0.16) 95%, transparent 100%),
+      linear-gradient(to right, transparent 0px, rgba(0, 0, 0, 0.22) 14px, rgba(0, 0, 0, 0.65) 30px, rgba(0, 0, 0, 0.92) 44px, #000 58px, #000 calc(100% - 58px), rgba(0, 0, 0, 0.92) calc(100% - 44px), rgba(0, 0, 0, 0.65) calc(100% - 30px), rgba(0, 0, 0, 0.22) calc(100% - 14px), transparent 100%),
+      linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.22) 11px, rgba(0, 0, 0, 0.65) 24px, rgba(0, 0, 0, 0.92) 36px, #000 46px, #000 calc(100% - 46px), rgba(0, 0, 0, 0.92) calc(100% - 36px), rgba(0, 0, 0, 0.65) calc(100% - 24px), rgba(0, 0, 0, 0.22) calc(100% - 11px), transparent 100%);
     -webkit-mask-composite: source-in;
     mask-image:
-      linear-gradient(to right, transparent 0px, rgba(0, 0, 0, 0.34) 9px, rgba(0, 0, 0, 0.82) 19px, #000 30px, #000 calc(100% - 30px), rgba(0, 0, 0, 0.82) calc(100% - 19px), rgba(0, 0, 0, 0.34) calc(100% - 9px), transparent 100%),
-      linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.34) 8px, rgba(0, 0, 0, 0.82) 17px, #000 26px, #000 calc(100% - 26px), rgba(0, 0, 0, 0.82) calc(100% - 17px), rgba(0, 0, 0, 0.34) calc(100% - 8px), transparent 100%);
+      radial-gradient(ellipse 68% 70% at 50% 50%, #000 58%, rgba(0, 0, 0, 0.94) 74%, rgba(0, 0, 0, 0.56) 87%, rgba(0, 0, 0, 0.16) 95%, transparent 100%),
+      linear-gradient(to right, transparent 0px, rgba(0, 0, 0, 0.22) 14px, rgba(0, 0, 0, 0.65) 30px, rgba(0, 0, 0, 0.92) 44px, #000 58px, #000 calc(100% - 58px), rgba(0, 0, 0, 0.92) calc(100% - 44px), rgba(0, 0, 0, 0.65) calc(100% - 30px), rgba(0, 0, 0, 0.22) calc(100% - 14px), transparent 100%),
+      linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.22) 11px, rgba(0, 0, 0, 0.65) 24px, rgba(0, 0, 0, 0.92) 36px, #000 46px, #000 calc(100% - 46px), rgba(0, 0, 0, 0.92) calc(100% - 36px), rgba(0, 0, 0, 0.65) calc(100% - 24px), rgba(0, 0, 0, 0.22) calc(100% - 11px), transparent 100%);
     mask-composite: intersect;
   }
 }
 @media (max-width: 900px) {
   body.in-room-view.ambient-on.edge-blend-on:not(.mobile-landscape) .room-stage .player-wrapper:not(:fullscreen):not(:-webkit-full-screen) #mainVideo {
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.38) 7px, rgba(0, 0, 0, 0.86) 15px, #000 24px, #000 calc(100% - 24px), rgba(0, 0, 0, 0.86) calc(100% - 15px), rgba(0, 0, 0, 0.38) calc(100% - 7px), transparent 100%);
-    mask-image: linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.38) 7px, rgba(0, 0, 0, 0.86) 15px, #000 24px, #000 calc(100% - 24px), rgba(0, 0, 0, 0.86) calc(100% - 15px), rgba(0, 0, 0, 0.38) calc(100% - 7px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.24) 9px, rgba(0, 0, 0, 0.68) 20px, rgba(0, 0, 0, 0.93) 30px, #000 38px, #000 calc(100% - 38px), rgba(0, 0, 0, 0.93) calc(100% - 30px), rgba(0, 0, 0, 0.68) calc(100% - 20px), rgba(0, 0, 0, 0.24) calc(100% - 9px), transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.24) 9px, rgba(0, 0, 0, 0.68) 20px, rgba(0, 0, 0, 0.93) 30px, #000 38px, #000 calc(100% - 38px), rgba(0, 0, 0, 0.93) calc(100% - 30px), rgba(0, 0, 0, 0.68) calc(100% - 20px), rgba(0, 0, 0, 0.24) calc(100% - 9px), transparent 100%);
   }
 }
 
