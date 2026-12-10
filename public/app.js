@@ -5329,8 +5329,8 @@
     const isHls = media.streamType === 'hls' || /\.m3u8?(\?|$)/i.test(streamUrl);
     const isSameOriginStream = streamUrl.startsWith('/') || streamUrl.startsWith(window.location.origin);
 
-    // Only set crossorigin="anonymous" on same-origin/proxied streams when boost is active so direct non-CORS streams never lose audio!
-    if (isSameOriginStream && currentVolumeMultiplier > 1.01) {
+    // Only set crossorigin="anonymous" on same-origin/proxied streams when Web Audio features (boost, 3D audio, or bass ambient) are active so direct non-CORS streams never lose audio!
+    if (isSameOriginStream && (currentVolumeMultiplier > 1.01 || currentAudioMode !== 'standard' || bassAmbientEnabled)) {
       video.setAttribute('crossorigin', 'anonymous');
     } else if (!audioBoostGain) {
       video.removeAttribute('crossorigin');
@@ -5880,6 +5880,8 @@
     prev: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="19 5 9 12 19 19 19 5"/><rect x="4.6" y="5" width="2.4" height="14" rx="1"/></svg>',
     screen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/></svg>',
     cinema: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V16a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-1.3A7 7 0 0 0 12 2z"/></svg>',
+    spatial: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>',
+    night: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
     film: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="18" rx="2.2"/><line x1="7" y1="3" x2="7" y2="21"/><line x1="17" y1="3" x2="17" y2="21"/><line x1="2" y1="12" x2="22" y2="12"/></svg>'
   };
 
@@ -5896,6 +5898,8 @@
     if (s === '⏮' || s === '⏮️' || s === 'prev') return { svg: HUD_ICONS.prev, mode: 'mode-pill' };
     if (s === '📺' || s === 'screen') return { svg: HUD_ICONS.screen, mode: 'mode-pill' };
     if (s === '💡' || s === 'theater') return { svg: HUD_ICONS.cinema, mode: 'mode-pill' };
+    if (s === '🎧' || s === 'spatial') return { svg: HUD_ICONS.spatial, mode: 'mode-pill' };
+    if (s === '🌙' || s === 'night') return { svg: HUD_ICONS.night, mode: 'mode-pill' };
     if (s === '🎬' || s === 'film') return { svg: HUD_ICONS.film, mode: 'mode-pill' };
     return { svg: HUD_ICONS.film, mode: 'mode-pill' };
   }
@@ -6102,13 +6106,29 @@
   }
 
   // ================= OPT-IN CORS-SAFE LOCAL AUDIO BOOSTER (DEFAULT 100%, NEVER TAINT DIRECT STREAMS) =================
+  // ================= UNIFIED SPATIAL 3D CINEMA AUDIO ENGINE & SUB-BASS ANALYSER =================
   let audioBoostCtx = null;
   let audioBoostSource = null;
   let audioBoostGain = null;
   let audioBoostCompressor = null;
+  let audioModeCompressor = null;
+  let audioModeMakeupGain = null;
+  let audioEqLow = null;
+  let audioEqMid = null;
+  let audioEqHigh = null;
+  let audioDryGain = null;
+  let audioWetGain = null;
+  let audioWidenerGain = null;
+  let audioSubAnalyser = null;
+  let audioResumeHooked = false;
+
   const savedVolRaw = parseFloat(localStorage.getItem('oulo_volume_multiplier') || '1.0');
   let currentVolumeMultiplier = (isFinite(savedVolRaw) && savedVolRaw >= 0 && savedVolRaw <= 2.5) ? savedVolRaw : 1.0;
   mainVideo.volume = Math.min(1, currentVolumeMultiplier);
+
+  const savedAudioModeRaw = localStorage.getItem('oulo_audio_mode') || 'standard';
+  let currentAudioMode = ['standard', 'imax', 'night'].includes(savedAudioModeRaw) ? savedAudioModeRaw : 'standard';
+  let bassAmbientEnabled = localStorage.getItem('oulo_bass_ambient') !== '0';
 
   function canUseWebAudioBoost() {
     const src = mainVideo.currentSrc || mainVideo.src || '';
@@ -6116,31 +6136,358 @@
     return src.startsWith('/') || src.startsWith(window.location.origin) || src.startsWith('blob:');
   }
 
-  function initAudioBoosterIfSafe() {
-    if (audioBoostGain) return true;
+  function createCinemaImpulseResponse(ctx) {
+    // Procedural stereo IMAX/Cinema Hall impulse response (0.92s):
+    // 18ms crisp pre-delay (dialogue stays tight) + asymmetrical wall reflections + warm velvet low-passed tail
+    const sr = ctx.sampleRate || 48000;
+    const duration = 0.92;
+    const length = Math.max(1, Math.floor(sr * duration));
+    const ir = ctx.createBuffer(2, length, sr);
+    const preDelaySamples = Math.floor(sr * 0.018);
+
+    // Deterministic PRNG (Mulberry32) so hall acoustics are 100% consistent and glitch-free
+    let seed = 0x51a7c0de;
+    const rand = () => {
+      seed = (seed + 0x6D2B79F5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296 * 2 - 1;
+    };
+
+    const earlyReflections = [
+      { ms: 20, l: 0.52, r: 0.14 },
+      { ms: 29, l: -0.16, r: 0.48 },
+      { ms: 41, l: 0.36, r: -0.22 },
+      { ms: 56, l: -0.18, r: 0.32 },
+      { ms: 73, l: 0.24, r: 0.18 }
+    ];
+
+    for (let ch = 0; ch < 2; ch++) {
+      const data = ir.getChannelData(ch);
+      for (const tap of earlyReflections) {
+        const idx = Math.floor(sr * (tap.ms / 1000));
+        if (idx < length) data[idx] += (ch === 0 ? tap.l : tap.r);
+      }
+      let lp = 0;
+      const lpAlpha = 0.24; // Warm plush-hall high-frequency damping
+      for (let i = preDelaySamples; i < length; i++) {
+        const t = (i - preDelaySamples) / (length - preDelaySamples);
+        const env = Math.pow(1 - t, 2.35) * Math.exp(-t * 4.4);
+        const white = rand();
+        lp = lp + lpAlpha * (white - lp);
+        data[i] += lp * env * 0.28;
+      }
+    }
+    return ir;
+  }
+
+  function applyAudioModeParams(immediate = false) {
+    if (!audioBoostCtx || !audioEqLow || !audioModeCompressor) return;
+    const t = audioBoostCtx.currentTime;
+    const setParam = (param, val) => {
+      try {
+        if (immediate) {
+          param.cancelScheduledValues(t);
+          param.setValueAtTime(val, t);
+        } else {
+          param.setTargetAtTime(val, t, 0.045);
+        }
+      } catch {}
+    };
+
+    if (currentAudioMode === 'imax') {
+      // IMAX / Cinema 3D Hall: deep sub-bass weight, crisp dialogue center, airy highs, wide M/S stage & hall reflections
+      setParam(audioEqLow.frequency, 68);
+      setParam(audioEqLow.gain, 4.2);
+      setParam(audioEqMid.frequency, 2400);
+      setParam(audioEqMid.Q, 0.85);
+      setParam(audioEqMid.gain, 1.8);
+      setParam(audioEqHigh.frequency, 9800);
+      setParam(audioEqHigh.gain, 2.4);
+
+      setParam(audioDryGain.gain, 0.94);
+      setParam(audioWetGain.gain, 0.26);
+      setParam(audioWidenerGain.gain, 0.38);
+
+      setParam(audioModeCompressor.threshold, -14);
+      setParam(audioModeCompressor.knee, 12);
+      setParam(audioModeCompressor.ratio, 3.5);
+      setParam(audioModeCompressor.attack, 0.008);
+      setParam(audioModeCompressor.release, 0.22);
+      setParam(audioModeMakeupGain.gain, 0.98);
+    } else if (currentAudioMode === 'night') {
+      // Night Dialogue Mode: tame booming bass, lift whispers & speech clarity, tight DRC leveling
+      setParam(audioEqLow.frequency, 85);
+      setParam(audioEqLow.gain, -5.5);
+      setParam(audioEqMid.frequency, 2600);
+      setParam(audioEqMid.Q, 0.9);
+      setParam(audioEqMid.gain, 5.0);
+      setParam(audioEqHigh.frequency, 10000);
+      setParam(audioEqHigh.gain, -1.5);
+
+      setParam(audioDryGain.gain, 1.0);
+      setParam(audioWetGain.gain, 0.0);
+      setParam(audioWidenerGain.gain, 0.0);
+
+      setParam(audioModeCompressor.threshold, -28);
+      setParam(audioModeCompressor.knee, 18);
+      setParam(audioModeCompressor.ratio, 9.0);
+      setParam(audioModeCompressor.attack, 0.004);
+      setParam(audioModeCompressor.release, 0.18);
+      setParam(audioModeMakeupGain.gain, 1.46);
+    } else {
+      // Standard: transparent flat passthrough
+      setParam(audioEqLow.frequency, 68);
+      setParam(audioEqLow.gain, 0);
+      setParam(audioEqMid.frequency, 2400);
+      setParam(audioEqMid.Q, 0.85);
+      setParam(audioEqMid.gain, 0);
+      setParam(audioEqHigh.frequency, 9800);
+      setParam(audioEqHigh.gain, 0);
+
+      setParam(audioDryGain.gain, 1.0);
+      setParam(audioWetGain.gain, 0.0);
+      setParam(audioWidenerGain.gain, 0.0);
+
+      setParam(audioModeCompressor.threshold, -2);
+      setParam(audioModeCompressor.knee, 4);
+      setParam(audioModeCompressor.ratio, 1.2);
+      setParam(audioModeCompressor.attack, 0.005);
+      setParam(audioModeCompressor.release, 0.18);
+      setParam(audioModeMakeupGain.gain, 1.0);
+    }
+  }
+
+  function hookAudioContextResumeOnce() {
+    if (audioResumeHooked) return;
+    audioResumeHooked = true;
+    const resumeNow = () => {
+      if (audioBoostCtx && audioBoostCtx.state === 'suspended') {
+        audioBoostCtx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', resumeNow, { passive: true });
+    window.addEventListener('keydown', resumeNow, { passive: true });
+  }
+
+  function initAudioBoosterIfSafe(opts = {}) {
+    if (audioBoostGain) {
+      if (audioBoostCtx && audioBoostCtx.state === 'suspended') {
+        audioBoostCtx.resume().catch(() => {});
+      }
+      applyAudioModeParams(false);
+      return true;
+    }
     if (!canUseWebAudioBoost()) return false;
+    // Never attach AudioContext before a user gesture if caller is passive (prevents suspended-context silence on autoplay)
+    if (opts.passive && navigator.userActivation && !navigator.userActivation.hasBeenActive) {
+      return false;
+    }
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return false;
       audioBoostCtx = new AudioCtx();
+      hookAudioContextResumeOnce();
+
       audioBoostSource = audioBoostCtx.createMediaElementSource(mainVideo);
+
+      // 1. Sub-bass analysis tap (95Hz lowpass -> AnalyserNode) for Audio-Reactive Ambilight
+      const subLowpass = audioBoostCtx.createBiquadFilter();
+      subLowpass.type = 'lowpass';
+      subLowpass.frequency.setValueAtTime(95, audioBoostCtx.currentTime);
+      subLowpass.Q.setValueAtTime(0.85, audioBoostCtx.currentTime);
+      audioSubAnalyser = audioBoostCtx.createAnalyser();
+      audioSubAnalyser.fftSize = 512;
+      audioSubAnalyser.smoothingTimeConstant = 0.5;
+      audioBoostSource.connect(subLowpass);
+      subLowpass.connect(audioSubAnalyser);
+
+      // 2. 3-band Cinema EQ
+      audioEqLow = audioBoostCtx.createBiquadFilter();
+      audioEqLow.type = 'lowshelf';
+      audioEqMid = audioBoostCtx.createBiquadFilter();
+      audioEqMid.type = 'peaking';
+      audioEqHigh = audioBoostCtx.createBiquadFilter();
+      audioEqHigh.type = 'highshelf';
+
+      audioBoostSource.connect(audioEqLow);
+      audioEqLow.connect(audioEqMid);
+      audioEqMid.connect(audioEqHigh);
+
+      // 3. Dry branch
+      audioDryGain = audioBoostCtx.createGain();
+      audioEqHigh.connect(audioDryGain);
+
+      // 4. Spatial Cinema Hall Convolver branch (high-passed at 240Hz to keep sub-bass punchy)
+      const reverbHpf = audioBoostCtx.createBiquadFilter();
+      reverbHpf.type = 'highpass';
+      reverbHpf.frequency.setValueAtTime(240, audioBoostCtx.currentTime);
+      const convolver = audioBoostCtx.createConvolver();
+      convolver.buffer = createCinemaImpulseResponse(audioBoostCtx);
+      audioWetGain = audioBoostCtx.createGain();
+      audioEqHigh.connect(reverbHpf);
+      reverbHpf.connect(convolver);
+      convolver.connect(audioWetGain);
+
+      // 5. Phase-safe Mid/Side Stereo Widener (high-passed at 220Hz; mono center dialogue stays 100% pure)
+      const widenerHpf = audioBoostCtx.createBiquadFilter();
+      widenerHpf.type = 'highpass';
+      widenerHpf.frequency.setValueAtTime(220, audioBoostCtx.currentTime);
+      const splitter = audioBoostCtx.createChannelSplitter(2);
+      const merger = audioBoostCtx.createChannelMerger(2);
+      const msLL = audioBoostCtx.createGain(); msLL.gain.value = 1;
+      const msRL = audioBoostCtx.createGain(); msRL.gain.value = -1;
+      const msRR = audioBoostCtx.createGain(); msRR.gain.value = 1;
+      const msLR = audioBoostCtx.createGain(); msLR.gain.value = -1;
+      audioWidenerGain = audioBoostCtx.createGain();
+
+      audioEqHigh.connect(widenerHpf);
+      widenerHpf.connect(splitter);
+      splitter.connect(msLL, 0); msLL.connect(merger, 0, 0);
+      splitter.connect(msRL, 1); msRL.connect(merger, 0, 0);
+      splitter.connect(msRR, 1); msRR.connect(merger, 0, 1);
+      splitter.connect(msLR, 0); msLR.connect(merger, 0, 1);
+      merger.connect(audioWidenerGain);
+
+      // 6. Mode DRC compressor -> makeup gain -> user volume/boost gain -> safety peak limiter -> speakers
+      audioModeCompressor = audioBoostCtx.createDynamicsCompressor();
+      audioModeMakeupGain = audioBoostCtx.createGain();
       audioBoostGain = audioBoostCtx.createGain();
       audioBoostCompressor = audioBoostCtx.createDynamicsCompressor();
-      audioBoostCompressor.threshold.setValueAtTime(-4, audioBoostCtx.currentTime);
-      audioBoostCompressor.knee.setValueAtTime(8, audioBoostCtx.currentTime);
-      audioBoostCompressor.ratio.setValueAtTime(14, audioBoostCtx.currentTime);
+      audioBoostCompressor.threshold.setValueAtTime(-2.5, audioBoostCtx.currentTime);
+      audioBoostCompressor.knee.setValueAtTime(6, audioBoostCtx.currentTime);
+      audioBoostCompressor.ratio.setValueAtTime(16, audioBoostCtx.currentTime);
       audioBoostCompressor.attack.setValueAtTime(0.002, audioBoostCtx.currentTime);
-      audioBoostCompressor.release.setValueAtTime(0.2, audioBoostCtx.currentTime);
+      audioBoostCompressor.release.setValueAtTime(0.14, audioBoostCtx.currentTime);
 
-      audioBoostGain.gain.setValueAtTime(currentVolumeMultiplier, audioBoostCtx.currentTime);
-      audioBoostSource.connect(audioBoostGain);
+      audioDryGain.connect(audioModeCompressor);
+      audioWetGain.connect(audioModeCompressor);
+      audioWidenerGain.connect(audioModeCompressor);
+      audioModeCompressor.connect(audioModeMakeupGain);
+      audioModeMakeupGain.connect(audioBoostGain);
       audioBoostGain.connect(audioBoostCompressor);
       audioBoostCompressor.connect(audioBoostCtx.destination);
+
+      mainVideo.volume = 1.0;
+      audioBoostGain.gain.setValueAtTime(mainVideo.muted ? 0 : currentVolumeMultiplier, audioBoostCtx.currentTime);
+      applyAudioModeParams(true);
+      if (audioBoostCtx.state === 'suspended') {
+        audioBoostCtx.resume().catch(() => {});
+      }
       return true;
     } catch {
       return false;
     }
   }
+
+  function syncAudioModeUi() {
+    const modeGroup = $('roomAudioModeGroup');
+    if (modeGroup) {
+      modeGroup.querySelectorAll('[data-audio-mode]').forEach(btn => {
+        const isAct = btn.dataset.audioMode === currentAudioMode;
+        btn.classList.toggle('active', isAct);
+        btn.setAttribute('aria-checked', isAct ? 'true' : 'false');
+      });
+    }
+    const osdBtn = $('tvAudioModeBtn');
+    if (osdBtn) {
+      const active = currentAudioMode !== 'standard';
+      osdBtn.classList.toggle('active', active);
+      osdBtn.dataset.mode = currentAudioMode;
+      const titles = {
+        standard: 'Звук в зале: Стандарт (нажмите для Кинозал 3D)',
+        imax: 'Звук в зале: Кинозал 3D активен (нажмите для Ночь)',
+        night: 'Звук в зале: Ночной режим активен (нажмите для Стандарт)'
+      };
+      osdBtn.title = typeof window.__ouloTr === 'function' ? window.__ouloTr(titles[currentAudioMode]) : titles[currentAudioMode];
+    }
+  }
+
+  function reloadCurrentStreamThroughProxyForAudio() {
+    const media = state.room?.media;
+    if (!media || media.youtubeId || media.streamType === 'youtube') return false;
+    if (!media.proxyUrl) return false;
+    const curTime = Number.isFinite(mainVideo.currentTime) ? mainVideo.currentTime : 0;
+    const wasPlaying = !mainVideo.paused && !mainVideo.ended;
+    const patchedMedia = { ...media, recommendedUrl: media.proxyUrl, streamUrl: media.proxyUrl };
+    loadMediaIntoPlayer(patchedMedia, { playing: wasPlaying, currentTime: curTime });
+    return true;
+  }
+
+  function applyAudioMode(mode, announce = true) {
+    if (!['standard', 'imax', 'night'].includes(mode)) mode = 'standard';
+
+    if (mode !== 'standard' && state.currentView === 'room' && (mainVideo.currentSrc || mainVideo.src)) {
+      if (!canUseWebAudioBoost()) {
+        currentAudioMode = mode;
+        try { localStorage.setItem('oulo_audio_mode', currentAudioMode); } catch {}
+        syncAudioModeUi();
+        if (reloadCurrentStreamThroughProxyForAudio()) {
+          if (announce) showToast('Переключаем поток через прокси для 3D-звука...');
+          return;
+        }
+        currentAudioMode = 'standard';
+        try { localStorage.setItem('oulo_audio_mode', 'standard'); } catch {}
+        syncAudioModeUi();
+        if (announce) showToast('3D-звук доступен только для потоков через прокси');
+        return;
+      }
+      initAudioBoosterIfSafe();
+    }
+
+    currentAudioMode = mode;
+    try { localStorage.setItem('oulo_audio_mode', currentAudioMode); } catch {}
+    if (audioBoostGain) {
+      applyAudioModeParams(false);
+    }
+    syncAudioModeUi();
+
+    if (announce) {
+      const meta = {
+        standard: { icon: '🔊', label: 'Звук: Стандарт' },
+        imax: { icon: '🎧', label: 'Звук: Кинозал 3D' },
+        night: { icon: '🌙', label: 'Звук: Ночной режим' }
+      }[currentAudioMode];
+      if (state.currentView === 'room') {
+        showTvCenterFeedback(meta.icon, meta.label);
+      } else {
+        showToast(meta.label);
+      }
+    }
+  }
+
+  function cycleAudioMode() {
+    wakeTvOsd();
+    const order = ['standard', 'imax', 'night'];
+    const next = order[(order.indexOf(currentAudioMode) + 1) % order.length];
+    applyAudioMode(next, true);
+  }
+
+  $('tvAudioModeBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    cycleAudioMode();
+  });
+  $('roomAudioModeGroup')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-audio-mode]');
+    if (!btn) return;
+    applyAudioMode(btn.dataset.audioMode || 'standard', true);
+  });
+
+  // Auto-attach unified Web Audio graph on playback when user wants 3D audio, boost, or bass-reactive ambient
+  function tryAttachAudioEngineOnPlayback(fromGesture = false) {
+    if (state.currentView !== 'room') return;
+    if (currentAudioMode === 'standard' && !bassAmbientEnabled && currentVolumeMultiplier <= 1.01) return;
+    if (!canUseWebAudioBoost()) return;
+    initAudioBoosterIfSafe({ passive: !fromGesture });
+  }
+  mainVideo.addEventListener('play', () => tryAttachAudioEngineOnPlayback(false));
+  mainVideo.addEventListener('playing', () => tryAttachAudioEngineOnPlayback(false));
+  window.addEventListener('pointerdown', () => {
+    if (state.currentView === 'room' && !audioBoostGain && !mainVideo.paused && !mainVideo.ended) {
+      tryAttachAudioEngineOnPlayback(true);
+    }
+  }, { passive: true });
+  syncAudioModeUi();
 
   function setLocalVolume(targetVol, sendToOwnTv = false, opts = {}) {
     const precise = !!(opts && opts.precise);
@@ -9718,6 +10065,7 @@
     const canvas = $('ytCinematicsCanvas');
     const playerWrap = $('playerWrapper');
     const roomToggle = $('roomAmbientToggle');
+    const bassToggle = $('roomBassAmbientToggle');
     if (!stageEl || !canvas || !playerWrap) return;
 
     const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || canvas.getContext('2d');
@@ -9734,6 +10082,109 @@
     let hasPaintedFrame = false;
     let ambientEnabled = localStorage.getItem('oulo_ambient_mode') !== '0';
     let cachedWrapRect = null;
+
+    // --- Audio-Reactive Sub-Bass Transient Detector (zero dialogue breathing, pure explosion/bass shockwaves) ---
+    let bassRaf = 0;
+    let bassTimeBuf = null;
+    let bassBaseline = 0.06;
+    let visualPunch = 0;
+    let wasBassPulsing = false;
+    let lastBassTick = 0;
+    let lastHapticAt = 0;
+
+    function resetBassPulseVisual() {
+      visualPunch = 0;
+      if (wasBassPulsing) {
+        wasBassPulsing = false;
+        canvas.classList.remove('bass-pulsing');
+        canvas.style.transform = '';
+        canvas.style.opacity = '';
+      }
+    }
+
+    function stopBassReactiveLoop() {
+      if (bassRaf) {
+        cancelAnimationFrame(bassRaf);
+        bassRaf = 0;
+      }
+      resetBassPulseVisual();
+    }
+
+    function runBassReactiveTick(now) {
+      bassRaf = 0;
+      if (!isAmbientAllowed() || !bassAmbientEnabled || mainVideo.paused || mainVideo.ended) {
+        resetBassPulseVisual();
+        return;
+      }
+      // Schedule next tick only while playback & ambient are active
+      bassRaf = requestAnimationFrame(runBassReactiveTick);
+      if (now - lastBassTick < 30) return; // ~33fps lightweight cadence
+      lastBassTick = now;
+
+      if (!audioSubAnalyser || !audioBoostCtx || audioBoostCtx.state !== 'running' || mainVideo.muted || currentVolumeMultiplier <= 0.01) {
+        resetBassPulseVisual();
+        return;
+      }
+
+      const len = audioSubAnalyser.fftSize || 512;
+      if (!bassTimeBuf || bassTimeBuf.length !== len) {
+        bassTimeBuf = new Uint8Array(len);
+      }
+      audioSubAnalyser.getByteTimeDomainData(bassTimeBuf);
+
+      // Compute sub-bass RMS energy from the 95Hz low-passed waveform (0..1)
+      let sumSq = 0;
+      for (let i = 0; i < len; i++) {
+        const v = (bassTimeBuf[i] - 128) / 128;
+        sumSq += v * v;
+      }
+      const rms = Math.sqrt(sumSq / len);
+
+      // Slow adaptive moving baseline: normal dialogue & steady hum sit at baseline -> punch = 0 (ZERO breathing!)
+      bassBaseline += (rms - bassBaseline) * (rms > bassBaseline ? 0.04 : 0.14);
+      const threshold = Math.max(0.11, bassBaseline * 1.42 + 0.035);
+      const excess = rms - threshold;
+      const targetPunch = excess > 0 ? Math.min(1, excess * 4.2) : 0;
+
+      // Fast punch attack, silky exponential cinema decay
+      if (targetPunch > visualPunch) {
+        visualPunch += (targetPunch - visualPunch) * 0.62;
+      } else {
+        visualPunch *= 0.78;
+        if (visualPunch < 0.008) visualPunch = 0;
+      }
+
+      if (visualPunch > 0.008) {
+        if (!wasBassPulsing) {
+          wasBassPulsing = true;
+          canvas.classList.add('bass-pulsing');
+        }
+        const scale = 1 + visualPunch * 0.055;
+        const baseOp = document.body.dataset.picPreset === 'oled' ? 0.44 : 0.78;
+        const op = Math.min(1, baseOp + visualPunch * 0.22);
+        canvas.style.transform = `scale(${scale.toFixed(4)})`;
+        canvas.style.opacity = op.toFixed(3);
+
+        // Optional subtle tactile vibration on mobile peak bass hits (rate-limited)
+        if (targetPunch > 0.72 && now - lastHapticAt > 680 && window.innerWidth <= 900 && typeof navigator.vibrate === 'function') {
+          lastHapticAt = now;
+          try { navigator.vibrate(18); } catch {}
+        }
+      } else {
+        resetBassPulseVisual();
+      }
+    }
+
+    function startBassReactiveLoop() {
+      if (!isAmbientAllowed() || !bassAmbientEnabled || mainVideo.paused || mainVideo.ended) {
+        stopBassReactiveLoop();
+        return;
+      }
+      if (!bassRaf) {
+        lastBassTick = 0;
+        bassRaf = requestAnimationFrame(runBassReactiveTick);
+      }
+    }
     function refreshCachedRect() {
       const r = playerWrap.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) {
@@ -9774,10 +10225,17 @@
       if (roomToggle) {
         roomToggle.checked = ambientEnabled;
       }
+      if (bassToggle) {
+        bassToggle.checked = bassAmbientEnabled;
+      }
       if (!allowed || !hasPaintedFrame) {
         canvas.classList.remove('active');
+        stopBassReactiveLoop();
       } else {
         canvas.classList.add('active');
+        if (bassAmbientEnabled && !mainVideo.paused && !mainVideo.ended) {
+          startBassReactiveLoop();
+        }
       }
     }
 
@@ -9844,6 +10302,7 @@
         clearInterval(ambientTimer);
         ambientTimer = null;
       }
+      stopBassReactiveLoop();
     }
 
     function startAmbientLoop() {
@@ -9863,6 +10322,7 @@
           }
           paintAmbientFrame(false, 0.22);
         }, 220);
+        startBassReactiveLoop();
       }
     }
 
@@ -9924,6 +10384,21 @@
         canvas.classList.remove('active');
         syncAmbientUiState();
         showToast('Эмбиент-подсветка выключена');
+      }
+    });
+
+    bassToggle?.addEventListener('change', () => {
+      bassAmbientEnabled = !!bassToggle.checked;
+      try { localStorage.setItem('oulo_bass_ambient', bassAmbientEnabled ? '1' : '0'); } catch {}
+      if (bassAmbientEnabled) {
+        if (state.currentView === 'room' && canUseWebAudioBoost()) {
+          initAudioBoosterIfSafe();
+        }
+        startBassReactiveLoop();
+        showToast('Бас-импульс эмбиента включён');
+      } else {
+        stopBassReactiveLoop();
+        showToast('Бас-импульс эмбиента выключен');
       }
     });
 

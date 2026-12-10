@@ -6967,7 +6967,11 @@ body {
   image-rendering: auto;
   contain: strict;
   opacity: 0;
+  transform-origin: center center;
   transition: opacity 0.65s ease;
+}
+.yt-cinematics-canvas-full.bass-pulsing {
+  transition: none;
 }
 .yt-cinematics-canvas-full.active {
   opacity: 0.78;
@@ -7565,7 +7569,8 @@ body.in-room-view.dynamic-accent-on #roomSettingsModal .settings-item-icon {
   background: rgba(var(--scene-accent-rgb), 0.1);
   transition: color 0.85s ease, border-color 0.85s ease, background-color 0.85s ease;
 }
-#tvTheaterBtn.active {
+#tvTheaterBtn.active,
+#tvAudioModeBtn.active {
   color: var(--scene-accent);
   background: rgba(var(--scene-accent-rgb), 0.14);
   border-color: rgba(var(--scene-accent-rgb), 0.34);
@@ -7625,6 +7630,9 @@ body.in-room-view[data-pic-preset="oled"] .yt-cinematics-canvas-full.active {
   gap: 6px;
   width: 100%;
   margin-top: 8px;
+}
+.cinema-preset-pills.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .cinema-preset-pill {
   height: 32px;
