@@ -3491,12 +3491,220 @@
     }
   }
 
+  function isPornhubLink(url) {
+    const raw = String(url || '').trim();
+    if (!raw) return false;
+    return /(?:^|\/\/|\.)(pornhub|pornhubpremium|thumbzilla)\.(com|net|org)(?:\/|$|\?)/i.test(raw);
+  }
+
+  function buildMediaFromPhResult(phRes, preferredQuality = '', customTitle = '') {
+    const streams = Array.isArray(phRes?.streams) ? phRes.streams : [];
+    const chosen =
+      (preferredQuality && streams.find(s => s.label === preferredQuality || s.quality === preferredQuality)) ||
+      streams.find(s => s.type !== 'master') ||
+      streams[0] ||
+      null;
+    const rawUrl = chosen?.rawUrl || chosen?.url || phRes?.rawUrl || '';
+    const proxyUrl = chosen?.proxyUrl || phRes?.proxyUrl || '';
+    const qualityLabel = chosen?.label || chosen?.quality || phRes?.recommendedQuality || '';
+    const finalTitle = (customTitle && customTitle !== 'Видео по ссылке')
+      ? customTitle
+      : (phRes?.title || 'Видео по ссылке');
+    return {
+      type: 'direct',
+      title: finalTitle,
+      balancerName: 'PornHub HLS',
+      rawUrl,
+      proxyUrl,
+      recommendedUrl: proxyUrl || rawUrl,
+      streamUrl: proxyUrl || rawUrl,
+      streamType: 'hls',
+      needsProxy: true,
+      quality: qualityLabel,
+      qualities: phRes?.qualities || {}
+    };
+  }
+
+  let createRoomPhState = {
+    sourceUrl: '',
+    data: null,
+    selectedQuality: '',
+    nameAutoFilled: false,
+    extracting: false
+  };
+
+  function resetCreateRoomPhState() {
+    createRoomPhState = {
+      sourceUrl: '',
+      data: null,
+      selectedQuality: '',
+      nameAutoFilled: false,
+      extracting: false
+    };
+    if ($('createRoomVideoUrlInput')) $('createRoomVideoUrlInput').value = '';
+    if ($('createRoomPhResult')) $('createRoomPhResult').classList.add('hidden');
+    if ($('createRoomPhStatus')) $('createRoomPhStatus').textContent = '';
+    if ($('createRoomPhQualities')) $('createRoomPhQualities').innerHTML = '';
+    if ($('createRoomPhM3u8Preview')) {
+      $('createRoomPhM3u8Preview').value = '';
+      $('createRoomPhM3u8Preview').classList.add('hidden');
+    }
+    if ($('createRoomCopyM3u8Btn')) $('createRoomCopyM3u8Btn').classList.add('hidden');
+    if ($('createRoomConvertPhBtn')) {
+      $('createRoomConvertPhBtn').disabled = false;
+      $('createRoomConvertPhBtn').textContent = 'M3U8';
+    }
+  }
+
+  function renderCreateRoomPhResult() {
+    const box = $('createRoomPhResult');
+    const statusEl = $('createRoomPhStatus');
+    const qWrap = $('createRoomPhQualities');
+    const previewEl = $('createRoomPhM3u8Preview');
+    const copyBtn = $('createRoomCopyM3u8Btn');
+    const data = createRoomPhState.data;
+    if (!box || !data || !Array.isArray(data.streams) || !data.streams.length) return;
+
+    box.classList.remove('hidden');
+    const chosen =
+      data.streams.find(s => s.label === createRoomPhState.selectedQuality) ||
+      data.streams.find(s => s.type !== 'master') ||
+      data.streams[0];
+    createRoomPhState.selectedQuality = chosen?.label || '';
+
+    if (statusEl) {
+      statusEl.textContent = `${data.title || 'Видео'} · ${data.streams.length} M3U8`;
+      statusEl.title = data.title || '';
+    }
+    if (qWrap) {
+      qWrap.innerHTML = '';
+      data.streams.forEach((s) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `proxy-opt-btn${s.label === createRoomPhState.selectedQuality ? ' active' : ''}`;
+        btn.textContent = s.label || s.quality || 'HLS';
+        btn.addEventListener('click', () => {
+          createRoomPhState.selectedQuality = s.label;
+          renderCreateRoomPhResult();
+        });
+        qWrap.appendChild(btn);
+      });
+    }
+    if (previewEl) {
+      previewEl.value = chosen?.rawUrl || chosen?.url || '';
+      previewEl.classList.toggle('hidden', !previewEl.value);
+    }
+    if (copyBtn) {
+      copyBtn.classList.toggle('hidden', !(chosen?.rawUrl || chosen?.url));
+    }
+  }
+
+  async function extractCreateRoomPhUrl(rawUrl, silent = false) {
+    const url = String(rawUrl || '').trim();
+    if (!url) return null;
+    if (createRoomPhState.extracting) return null;
+
+    createRoomPhState.extracting = true;
+    const convBtn = $('createRoomConvertPhBtn');
+    const box = $('createRoomPhResult');
+    const statusEl = $('createRoomPhStatus');
+    const qWrap = $('createRoomPhQualities');
+    const previewEl = $('createRoomPhM3u8Preview');
+    const copyBtn = $('createRoomCopyM3u8Btn');
+
+    if (convBtn) {
+      convBtn.disabled = true;
+      convBtn.textContent = '...';
+    }
+    if (box) box.classList.remove('hidden');
+    if (statusEl) statusEl.textContent = 'Извлекаем .m3u8 качества...';
+    if (qWrap) qWrap.innerHTML = '';
+    if (previewEl) previewEl.classList.add('hidden');
+    if (copyBtn) copyBtn.classList.add('hidden');
+
+    try {
+      const data = await api('/api/ph/extract', {
+        method: 'POST',
+        timeoutMs: 18000,
+        body: JSON.stringify({ url })
+      });
+      createRoomPhState.sourceUrl = url;
+      createRoomPhState.data = data;
+      createRoomPhState.selectedQuality = data.recommendedQuality || data.streams?.[0]?.label || '';
+      renderCreateRoomPhResult();
+
+      const nameInput = $('createRoomNameInput');
+      const defaultName = state.user ? `Комната ${state.user.displayName}` : '';
+      if (nameInput && data.title && (!nameInput.value.trim() || nameInput.value.trim() === defaultName || createRoomPhState.nameAutoFilled)) {
+        nameInput.value = String(data.title).trim().slice(0, 60);
+        createRoomPhState.nameAutoFilled = true;
+      }
+      return data;
+    } catch (err) {
+      createRoomPhState.data = null;
+      createRoomPhState.sourceUrl = '';
+      if (statusEl) statusEl.textContent = `Ошибка: ${err.message || 'не удалось извлечь .m3u8'}`;
+      if (!silent) showToast(err.message || 'Не удалось извлечь .m3u8');
+      return null;
+    } finally {
+      createRoomPhState.extracting = false;
+      if (convBtn) {
+        convBtn.disabled = false;
+        convBtn.textContent = 'M3U8';
+      }
+    }
+  }
+
   $('createCustomRoomBtn').addEventListener('click', async () => {
     if (!(await ensureAuthenticated())) return;
+    resetCreateRoomPhState();
     if ($('createRoomNameInput')) {
       $('createRoomNameInput').value = `Комната ${state.user.displayName}`;
     }
     openModal('createRoomModal');
+  });
+
+  $('createRoomNameInput')?.addEventListener('input', () => {
+    createRoomPhState.nameAutoFilled = false;
+  });
+
+  $('createRoomVideoUrlInput')?.addEventListener('input', () => {
+    const cur = ($('createRoomVideoUrlInput')?.value || '').trim();
+    if (createRoomPhState.sourceUrl && cur !== createRoomPhState.sourceUrl) {
+      createRoomPhState.data = null;
+      createRoomPhState.sourceUrl = '';
+      createRoomPhState.selectedQuality = '';
+      if ($('createRoomPhResult')) $('createRoomPhResult').classList.add('hidden');
+    }
+  });
+
+  $('createRoomVideoUrlInput')?.addEventListener('paste', () => {
+    setTimeout(() => {
+      const cur = ($('createRoomVideoUrlInput')?.value || '').trim();
+      if (cur && isPornhubLink(cur)) {
+        extractCreateRoomPhUrl(cur, true);
+      }
+    }, 30);
+  });
+
+  $('createRoomConvertPhBtn')?.addEventListener('click', async () => {
+    if (!(await ensureAuthenticated())) return;
+    const raw = ($('createRoomVideoUrlInput')?.value || '').trim();
+    if (!raw) {
+      showToast('Вставьте ссылку PornHub для конвертации в .m3u8');
+      return;
+    }
+    await extractCreateRoomPhUrl(raw, false);
+  });
+
+  $('createRoomCopyM3u8Btn')?.addEventListener('click', () => {
+    const m3u8Url = ($('createRoomPhM3u8Preview')?.value || '').trim();
+    if (!m3u8Url) return;
+    copyTextSafe(m3u8Url).then(() => {
+      showToast(`Ссылка .m3u8 скопирована (${createRoomPhState.selectedQuality || 'HLS'})`);
+    }).catch(() => {
+      showToast('Не удалось скопировать ссылку');
+    });
   });
 
   $('createRoomPrivacySwitch')?.addEventListener('click', (e) => {
@@ -3518,26 +3726,104 @@
     if (!(await ensureAuthenticated())) return;
     createRoomBusy = true;
     const submitBtn = $('createRoomForm')?.querySelector('button[type="submit"]');
+    const origSubmitText = submitBtn ? submitBtn.textContent : '';
     if (submitBtn) submitBtn.disabled = true;
-    const name = ($('createRoomNameInput')?.value || '').trim() || `Комната ${state.user.displayName}`;
+    let name = ($('createRoomNameInput')?.value || '').trim() || `Комната ${state.user.displayName}`;
     const isPublic = $('createRoomPrivacySwitch')?.querySelector('.proxy-opt-btn.active')?.dataset.pub !== 'false';
     const hostOnlyControl = $('createRoomControlSwitch')?.querySelector('.proxy-opt-btn.active')?.dataset.hostonly === 'true';
+    const rawVideoUrl = ($('createRoomVideoUrlInput')?.value || '').trim();
+
+    let media = null;
+    let playback = null;
+
     try {
+      if (rawVideoUrl) {
+        const looksLikePh = isPornhubLink(rawVideoUrl) || /^[a-zA-Z0-9_-]{8,32}$/.test(rawVideoUrl);
+        if (looksLikePh) {
+          if (submitBtn) submitBtn.textContent = 'Конвертация в .m3u8...';
+          let phData = createRoomPhState.data && createRoomPhState.sourceUrl === rawVideoUrl
+            ? createRoomPhState.data
+            : null;
+          if (!phData) {
+            phData = await api('/api/ph/extract', {
+              method: 'POST',
+              timeoutMs: 18000,
+              body: JSON.stringify({ url: rawVideoUrl })
+            });
+          }
+          media = buildMediaFromPhResult(phData, createRoomPhState.selectedQuality, '');
+          playback = { playing: true, currentTime: 0 };
+          if (phData.title && name === `Комната ${state.user.displayName}`) {
+            name = String(phData.title).trim().slice(0, 60);
+          }
+        } else {
+          const ytId = extractYouTubeId(rawVideoUrl);
+          if (ytId) {
+            media = {
+              type: 'youtube',
+              title: name,
+              streamUrl: rawVideoUrl,
+              rawUrl: rawVideoUrl,
+              youtubeId: ytId,
+              streamType: 'youtube'
+            };
+            playback = { playing: true, currentTime: 0 };
+          } else {
+            const isHls = /\.m3u8?(\?|$)/i.test(rawVideoUrl);
+            if (isHls) {
+              if (submitBtn) submitBtn.textContent = 'Загрузка .m3u8...';
+              const parsed = await api('/api/m3u/parse', {
+                method: 'POST',
+                timeoutMs: 18000,
+                body: JSON.stringify({ url: rawVideoUrl })
+              });
+              const streamTarget = parsed.url || rawVideoUrl;
+              const proxyTarget = parsed.proxyUrl || '';
+              const chosenUrl = state.proxyMode === 'always' && proxyTarget ? proxyTarget : streamTarget;
+              media = {
+                type: 'direct',
+                title: name,
+                rawUrl: streamTarget,
+                proxyUrl: proxyTarget,
+                recommendedUrl: chosenUrl,
+                streamUrl: chosenUrl,
+                streamType: parsed.streamType || 'hls'
+              };
+            } else {
+              media = {
+                type: 'direct',
+                title: name,
+                streamUrl: rawVideoUrl,
+                rawUrl: rawVideoUrl,
+                streamType: 'mp4'
+              };
+            }
+            playback = { playing: true, currentTime: 0 };
+          }
+        }
+      }
+
       const res = await api('/api/rooms', {
         method: 'POST',
         body: JSON.stringify({
           name,
           isPublic,
-          hostOnlyControl
+          hostOnlyControl,
+          media,
+          playback
         })
       });
+      resetCreateRoomPhState();
       closeModal('createRoomModal');
       await joinRoomByCode(res.room.code);
     } catch (err) {
       showToast(err.message);
     } finally {
       createRoomBusy = false;
-      if (submitBtn) submitBtn.disabled = false;
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        if (origSubmitText) submitBtn.textContent = origSubmitText;
+      }
     }
   });
 
@@ -3749,6 +4035,33 @@
       } catch (err) {
         setPlayerOverlay(false, false, '');
         showToast('Не удалось загрузить ссылку HDRezka: ' + err.message);
+      }
+      return;
+    }
+
+    if (rawUrl && isPornhubLink(rawUrl)) {
+      try {
+        if (state.room) switchView('room');
+        setPlayerOverlay(true, true, 'Конвертируем PornHub в .m3u8...');
+        const phRes = await api('/api/ph/extract', {
+          method: 'POST',
+          timeoutMs: 18000,
+          body: JSON.stringify({ url: rawUrl })
+        });
+        state.m3uPlaylist = null;
+        state.z01.sources = [];
+        state.z01.videos = [];
+        const media = buildMediaFromPhResult(phRes, '', customTitle);
+        state.z01.qualities = media.qualities || {};
+        state.z01.activeQuality = media.quality || '';
+        await broadcastOrCreateDirectRoom(media, media.title);
+        if (Object.keys(media.qualities || {}).length > 1 && $('z01Panel')) {
+          $('z01Panel').classList.remove('hidden');
+          renderZ01Panel();
+        }
+      } catch (err) {
+        setPlayerOverlay(false, false, '');
+        showToast('Ошибка конвертации .m3u8: ' + (err.message || 'не удалось извлечь'));
       }
       return;
     }
@@ -4335,14 +4648,15 @@
     }
 
     const { sources, activeSourceKey, seasons, activeSeasonIdx, voices, activeVoiceIdx, videos, activeVideoIdx, qualities, activeQuality, openDropdown } = state.z01;
+    const standaloneQKeys = Object.keys(qualities || {});
 
-    if (!sources.length) {
+    if (!sources.length && standaloneQKeys.length <= 1) {
       dropGrid.classList.add('hidden');
       epStrip.classList.add('hidden');
       return;
     }
 
-    const activeSrc = sources.find(s => s.key === activeSourceKey) || sources[0];
+    const activeSrc = sources.length ? (sources.find(s => s.key === activeSourceKey) || sources[0]) : null;
 
     const addSegment = (key, label, value, badge = '') => {
       const seg = document.createElement('div');
@@ -4365,7 +4679,9 @@
     };
 
     // 1. Unified Source selector (HDRezka, KinoGo, and all Z01 balancers in one list)
-    addSegment('source', 'Источник', activeSrc ? activeSrc.name : 'Источник', activeSrc?.badge || '');
+    if (sources.length) {
+      addSegment('source', 'Источник', activeSrc ? activeSrc.name : 'Источник', activeSrc?.badge || '');
+    }
 
     // 2. Season segment (if series)
     if (seasons.length > 1) {
@@ -4935,9 +5251,18 @@
     video.muted = currentVolumeMultiplier === 0;
     state.justLoadedMediaUntil = Date.now() + 2600;
 
-    if (media.qualities && Object.keys(media.qualities).length > 0 && (!state.z01.qualities || Object.keys(state.z01.qualities).length === 0)) {
+    if (media.qualities && Object.keys(media.qualities).length > 0 && (!state.z01.qualities || Object.keys(state.z01.qualities).length === 0 || media.type !== 'z01')) {
+      if (media.type !== 'z01') {
+        state.z01.sources = [];
+        state.z01.seasons = [];
+        state.z01.voices = [];
+        state.z01.videos = [];
+      }
       state.z01.qualities = media.qualities;
       state.z01.activeQuality = media.quality || Object.keys(media.qualities)[0] || '';
+      if (Object.keys(media.qualities).length > 1 && $('z01Panel')) {
+        $('z01Panel').classList.remove('hidden');
+      }
       renderZ01Panel();
     }
 
@@ -6917,7 +7242,12 @@
         }
       } else {
         state.pendingRestoreState = null;
-        $('z01Panel').classList.add('hidden');
+        const hasStandaloneQualities = room.media.qualities && Object.keys(room.media.qualities).length > 1;
+        if (!hasStandaloneQualities) {
+          $('z01Panel').classList.add('hidden');
+        } else {
+          $('z01Panel').classList.remove('hidden');
+        }
         if (isAlreadyPlayingSameMedia) {
           applyRemoteSync(room.playback, false);
         } else {

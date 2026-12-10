@@ -1130,7 +1130,7 @@
     <div class="modal-card small-modal-card">
       <button class="modal-close" data-close="customLinkModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       <h3>Своя ссылка на видео</h3>
-      <p class="modal-hint">Поддерживаются YouTube, HLS-потоки (.m3u8), плейлисты (.m3u) и видео (.mp4)</p>
+      <p class="modal-hint">Поддерживаются YouTube, PornHub (автоконвертация в .m3u8), HLS-потоки (.m3u8), плейлисты (.m3u) и видео (.mp4)</p>
       <form id="customLinkForm" class="auth-form">
         <div class="form-group">
           <label for="customLinkTitle">Название (необязательно)</label>
@@ -1186,6 +1186,21 @@
           <div class="proxy-select-grid" id="createRoomControlSwitch" style="grid-template-columns:repeat(2,1fr);">
             <button type="button" class="proxy-opt-btn active" data-hostonly="false">Все зрители</button>
             <button type="button" class="proxy-opt-btn" data-hostonly="true">Только создатель</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="createRoomVideoUrlInput">Видео по ссылке / PornHub → M3U8 (необязательно)</label>
+          <div class="create-room-url-row">
+            <input type="text" id="createRoomVideoUrlInput" autocomplete="off" placeholder="https://pornhub.com/view_video.php?viewkey=... или .m3u8 / YouTube" />
+            <button type="button" id="createRoomConvertPhBtn" class="btn glass create-room-convert-btn" title="Извлечь .m3u8 качества">M3U8</button>
+          </div>
+          <div id="createRoomPhResult" class="create-room-ph-box hidden">
+            <div class="create-room-ph-head">
+              <span id="createRoomPhStatus" class="create-room-ph-status"></span>
+              <button type="button" id="createRoomCopyM3u8Btn" class="pill-btn tiny accent hidden">Копировать .m3u8</button>
+            </div>
+            <div id="createRoomPhQualities" class="create-room-ph-qualities"></div>
+            <input type="text" id="createRoomPhM3u8Preview" class="create-room-ph-preview hidden" readonly aria-label="Ссылка M3U8" />
           </div>
         </div>
         <button type="submit" class="btn primary full">Создать и войти</button>

@@ -1809,9 +1809,14 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
         }
         const baseUrl = new URL(finalTargetUrl);
 
+        const keepSignedQuery = !!(customHeaders && customHeaders['X-Oulo-Keep-Query'] === '1');
         const resolveAndWrap = (uri) => {
           try {
-            const abs = new URL(uri.trim(), baseUrl).toString();
+            const parsedAbs = new URL(uri.trim(), baseUrl);
+            if (keepSignedQuery && !parsedAbs.search && !uri.includes('?') && baseUrl.search) {
+              parsedAbs.search = baseUrl.search;
+            }
+            const abs = parsedAbs.toString();
             const q = new URLSearchParams();
             q.set('url', abs);
             if (rawHeadersParam) q.set('headers', rawHeadersParam);
@@ -2064,6 +2069,113 @@ app.post('/api/m3u/parse', async (req, res) => {
     });
   } catch (e) {
     res.status(400).json({ error: e.message || 'Не удалось разобрать M3U' });
+  }
+});
+
+// ================= PORNHUB -> M3U8 LINK CONVERTER ROUTE =================
+let phConverterModulePromise = null;
+function getPhConverterModule() {
+  if (!phConverterModulePromise) {
+    phConverterModulePromise = import('./m3u8-converter/src/index.js');
+  }
+  return phConverterModulePromise;
+}
+
+const phExtractLimiter = createRateLimiter({
+  windowMs: 60000,
+  max: 30,
+  message: 'Слишком много запросов на конвертацию ссылок. Попробуйте через минуту.'
+});
+
+app.post('/api/ph/extract', authMiddleware, phExtractLimiter, async (req, res) => {
+  try {
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    const customCookie = typeof req.body?.cookie === 'string' ? req.body.cookie.trim() : '';
+    if (!rawUrl) {
+      return res.status(400).json({ error: 'Укажите ссылку на видео' });
+    }
+
+    const { extractM3U8Links } = await getPhConverterModule();
+
+    const phSafeFetch = async (targetUrl, fetchOpts = {}) => {
+      const { response, finalUrl } = await safeFetchPublic(
+        targetUrl,
+        {
+          headers: fetchOpts.headers,
+          signal: fetchOpts.signal,
+          method: fetchOpts.method || 'GET'
+        },
+        { allowHttp: true, maxRedirects: 5 }
+      );
+      return {
+        ok: response.ok,
+        status: response.status,
+        statusText: response.statusText || '',
+        url: finalUrl || response.url || targetUrl,
+        headers: response.headers,
+        text: () => response.text(),
+        json: () => response.json()
+      };
+    };
+
+    const result = await extractM3U8Links(rawUrl, {
+      expandMaster: true,
+      cookie: customCookie || process.env.PH_COOKIE || '',
+      fetchImpl: phSafeFetch,
+      timeoutMs: 14000
+    });
+
+    const refererUrl = result.pageUrl || 'https://www.pornhub.com/';
+    let originUrl = 'https://www.pornhub.com';
+    try {
+      originUrl = new URL(refererUrl).origin;
+    } catch {}
+
+    const phHeaders = {
+      Referer: refererUrl,
+      Origin: originUrl,
+      'X-Oulo-Keep-Query': '1'
+    };
+
+    const qualities = {};
+    const streams = (result.streams || []).map((s) => {
+      const label = s.type === 'master' ? 'Авто' : (s.quality || 'HLS');
+      const proxyUrl = buildProxyStreamUrl(s.url, phHeaders);
+      if (!qualities[label]) {
+        qualities[label] = {
+          raw: s.url,
+          proxy: proxyUrl
+        };
+      }
+      return {
+        ...s,
+        label,
+        rawUrl: s.url,
+        proxyUrl
+      };
+    });
+
+    const primary = streams.find((s) => s.type !== 'master') || streams[0];
+    if (!primary) {
+      return res.status(404).json({ error: 'Не найдено рабочих .m3u8 потоков' });
+    }
+
+    res.json({
+      id: result.id,
+      title: result.title,
+      duration: result.duration,
+      pageUrl: result.pageUrl,
+      streams,
+      qualities,
+      recommendedQuality: primary.label,
+      rawUrl: primary.rawUrl,
+      proxyUrl: primary.proxyUrl,
+      recommendedUrl: primary.proxyUrl,
+      streamType: 'hls',
+      needsProxy: true
+    });
+  } catch (e) {
+    res.status(400).json({ error: e.message || 'Не удалось извлечь .m3u8 ссылки' });
   }
 });
 
