@@ -10888,10 +10888,10 @@
           bctx.imageSmoothingQuality = 'high';
           bctx.drawImage(miniBuf, 0, 0, miniBuf.width, miniBuf.height, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
         } else {
-          // Desktop path: wider soft glow bleed when Edge-Blend is active so curved feathered edges dissolve seamlessly
-          const padX = edgeBlendEnabled ? Math.max(7, Math.min(14, dw * 0.085)) : Math.max(3, Math.min(8, dw * 0.05));
-          const padY = edgeBlendEnabled ? Math.max(7, Math.min(14, dh * 0.11)) : Math.max(3, Math.min(8, dh * 0.07));
-          bctx.filter = edgeBlendEnabled ? 'blur(16px) saturate(1.86) brightness(1.18)' : 'blur(13px) saturate(1.75) brightness(1.12)';
+          // Desktop path: balanced ergonomic glow bleed under the 20-24px feathered squircle edge
+          const padX = edgeBlendEnabled ? Math.max(5, Math.min(10, dw * 0.06)) : Math.max(3, Math.min(8, dw * 0.05));
+          const padY = edgeBlendEnabled ? Math.max(5, Math.min(10, dh * 0.08)) : Math.max(3, Math.min(8, dh * 0.07));
+          bctx.filter = edgeBlendEnabled ? 'blur(14px) saturate(1.68) brightness(1.10)' : 'blur(13px) saturate(1.75) brightness(1.12)';
           bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
         }
       } catch {
