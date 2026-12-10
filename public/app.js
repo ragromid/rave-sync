@@ -1479,16 +1479,22 @@
         setTimeout(() => brand.classList.remove('easter-overdrive'), 2600);
       }
       try { localStorage.setItem('oulo_easter_unlocked', '1'); } catch {}
-      const secretPill = $('secretCollectionPill');
-      if (secretPill) secretPill.classList.remove('hidden');
       if (state.user) {
         api('/api/user/easter-unlock', { method: 'POST' }).catch(() => {});
       }
-      showToast('✦ Пасхалка найдена! Открыта «Секретная полка» культового кино');
-      // Switch Explore catalog directly into the unlocked Secret Smart Collection!
-      if (typeof selectSmartCollection === 'function') {
-        selectSmartCollection('smart_secret');
-      }
+      const msg = easterSecretQuotes[Math.floor(Math.random() * easterSecretQuotes.length)];
+      showToast(msg);
+      // Pick a surprise cult masterpiece from the secret smart collection!
+      api(`/api/catalog/feed?category=smart_secret&page=1&lang=${OULO_LANG}`).then(d => {
+        const list = (d?.results || []).filter(m => m && !m.is_upcoming);
+        if (list.length > 0) {
+          const pick = list[Math.floor(Math.random() * list.length)];
+          openMovieModal(pick);
+        }
+      }).catch(() => {
+        const cards = Array.from(document.querySelectorAll('#catalogGrid .poster-card'));
+        if (cards.length > 0) cards[Math.floor(Math.random() * cards.length)].click();
+      });
     } else {
       spawnBrandParticles(icon, 12 + brandClickCombo * 4, 55 + brandClickCombo * 12);
       playBrandEasterSound(brandClickCombo);
@@ -9873,10 +9879,11 @@
     }
   }
 
-  // ================= CONTINUE WATCHING, SHORT TRAILER, SMART COLLECTIONS, CINEMA PROFILE & PWA =================
+  // ================= CONTINUE WATCHING, SHORT AUTO-TRAILER, CINEMA PROFILE & PWA =================
   let modalTrailerStopTimer = null;
   let modalTrailerMuted = true;
-  let modalTrailerCurrentKey = '';
+  const TRAILER_SVG_MUTED = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+  const TRAILER_SVG_UNMUTED = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
 
   function stopModalTrailer() {
     clearTimeout(modalTrailerStopTimer);
@@ -9888,34 +9895,42 @@
       wrap.classList.add('hidden');
     }
     if (slot) slot.innerHTML = '';
-    if (modalTrailerCurrentKey && $('modalTrailerReplayBtn')) {
-      $('modalTrailerReplayBtn').classList.remove('hidden');
-    }
+    $('modalTrailerMuteBtn')?.classList.add('hidden');
   }
 
   function startModalTrailer(ytKey) {
     stopModalTrailer();
-    modalTrailerCurrentKey = ytKey || '';
-    if (!ytKey || state.tvMode || prefersReducedMotion()) return;
+    if (!ytKey || state.tvMode) return;
     const wrap = $('modalTrailerWrap');
     const slot = $('modalTrailerSlot');
     if (!wrap || !slot) return;
     modalTrailerMuted = true;
-    if ($('modalTrailerMuteBtn')) $('modalTrailerMuteBtn').textContent = '🔇';
-    if ($('modalTrailerReplayBtn')) $('modalTrailerReplayBtn').classList.add('hidden');
+    const muteBtn = $('modalTrailerMuteBtn');
+    if (muteBtn) {
+      muteBtn.innerHTML = TRAILER_SVG_MUTED;
+      muteBtn.classList.remove('hidden');
+    }
 
-    // Short punchy 35-second preview (start=10&end=45) so trailers never drag on
+    // Automatic short 35-second muted preview (start=10&end=45) whenever a movie card opens
     const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytKey)}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&start=10&end=45&playsinline=1&iv_load_policy=3&enablejsapi=1`;
     const ifr = document.createElement('iframe');
     ifr.id = 'modalTrailerIframe';
     ifr.src = src;
     ifr.allow = 'autoplay; encrypted-media';
     ifr.setAttribute('tabindex', '-1');
+    ifr.onload = () => {
+      if (slot.contains(ifr)) {
+        wrap.classList.remove('hidden');
+        requestAnimationFrame(() => wrap.classList.add('is-playing'));
+      }
+    };
     slot.appendChild(ifr);
     wrap.classList.remove('hidden');
-    requestAnimationFrame(() => wrap.classList.add('is-playing'));
+    setTimeout(() => {
+      if (slot.contains(ifr)) wrap.classList.add('is-playing');
+    }, 350);
 
-    // Auto-stop and gracefully return to cover after 36 seconds
+    // Auto-stop and return cleanly to cover after 36 seconds
     modalTrailerStopTimer = setTimeout(() => {
       stopModalTrailer();
     }, 36000);
@@ -9926,7 +9941,7 @@
     const ifr = $('modalTrailerIframe');
     if (!ifr || !ifr.contentWindow) return;
     modalTrailerMuted = !modalTrailerMuted;
-    $('modalTrailerMuteBtn').textContent = modalTrailerMuted ? '🔇' : '🔊';
+    $('modalTrailerMuteBtn').innerHTML = modalTrailerMuted ? TRAILER_SVG_MUTED : TRAILER_SVG_UNMUTED;
     try {
       ifr.contentWindow.postMessage(JSON.stringify({
         event: 'command',
@@ -9935,46 +9950,20 @@
       }), '*');
     } catch {}
   });
-  $('modalTrailerStopBtn')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    stopModalTrailer();
-  });
-  $('modalTrailerReplayBtn')?.addEventListener('click', () => {
-    if (modalTrailerCurrentKey) startModalTrailer(modalTrailerCurrentKey);
+
+  // Smooth horizontal mouse-wheel glide on sliders
+  ['continueWatchingStrip', 'modalSimilarGrid'].forEach(id => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('wheel', (e) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && el.scrollWidth > el.clientWidth) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaY * 1.15;
+      }
+    }, { passive: false });
   });
 
-  // Personal 1-10 Rating Bar in Movie Showcase Modal
-  function renderModalUserRating(movie) {
-    const starsBox = $('modalRatingStars');
-    const valEl = $('modalRatingScoreVal');
-    if (!starsBox || !movie) return;
-    const key = movieKey(movie);
-    const saved = state.ratings?.[key]?.score || 0;
-    if (valEl) valEl.textContent = saved ? `${saved} / 10` : '—';
-    starsBox.innerHTML = '';
-    for (let i = 1; i <= 10; i++) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = `rating-dot-btn ${saved >= i ? 'active' : ''}`;
-      b.textContent = String(i);
-      b.addEventListener('click', async () => {
-        if (!(await ensureAuthenticated())) return;
-        const nextScore = saved === i ? 0 : i;
-        try {
-          const res = await api('/api/user/rating', {
-            method: 'POST',
-            body: JSON.stringify({ movie: state.selectedMovie || movie, score: nextScore })
-          });
-          if (res?.ratings) state.ratings = res.ratings;
-          renderModalUserRating(state.selectedMovie || movie);
-          showToast(nextScore ? `Оценка сохранена: ${nextScore}/10` : 'Оценка удалена');
-        } catch (err) {
-          showToast(err.message);
-        }
-      });
-      starsBox.appendChild(b);
-    }
-  }
+  function renderModalUserRating() {}
 
   // Similar Movies inside Showcase Modal
   function renderModalSimilar(list) {
