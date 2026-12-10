@@ -7055,6 +7055,13 @@ body.in-room-view.ambient-on .room-sidebar {
     object-fit: cover;
     border-radius: inherit;
   }
+  .room-stage .z01-panel {
+    width: min(calc(100% - 32px), max(640px, calc(74vh * var(--vid-ar, 1.7778))));
+    max-width: calc(100% - 32px);
+    margin: 10px auto 20px;
+    padding: 8px 0 0;
+    border-top: none;
+  }
   body.tv-cinema-mode.in-room-view .topbar {
     display: none !important;
   }
@@ -7123,6 +7130,11 @@ body.in-room-view.ambient-on .room-sidebar {
     max-width: calc(100% - 40px);
     max-height: 88vh;
     margin: 14px auto 0;
+  }
+  body.tv-cinema-mode.in-room-view .room-stage .z01-panel {
+    width: min(calc(100% - 40px), max(640px, calc(88vh * var(--vid-ar, 1.7778))));
+    max-width: calc(100% - 40px);
+    margin: 12px auto 24px;
   }
   .room-stage .player-wrapper:fullscreen,
   .room-stage .player-wrapper:-webkit-full-screen {

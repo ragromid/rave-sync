@@ -10674,6 +10674,7 @@
         const ar = Math.min(2.48, Math.max(1.33, vw / effVh));
         playerWrap.style.aspectRatio = `${vw} / ${effVh}`;
         playerWrap.style.setProperty('--vid-ar', ar.toFixed(4));
+        stageEl.style.setProperty('--vid-ar', ar.toFixed(4));
         if (detectedLetterboxFrac > 0.04) {
           const zoom = Math.min(1.42, 1 / (1 - 2 * detectedLetterboxFrac));
           playerWrap.classList.add('letterbox-cropped');
@@ -10685,6 +10686,7 @@
       } else {
         playerWrap.style.aspectRatio = '';
         playerWrap.style.removeProperty('--vid-ar');
+        stageEl.style.removeProperty('--vid-ar');
         resetLetterboxCrop();
       }
       refreshCachedRect();
