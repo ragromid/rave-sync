@@ -7757,12 +7757,15 @@ body.in-room-view[data-pic-preset="oled"] .yt-cinematics-canvas-full.active {
 }
 .oulo-cursor {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: visible;
   z-index: 999999;
   pointer-events: none;
-  contain: strict;
   opacity: 0;
-  transition: opacity 0.18s ease;
+  transition: opacity 0.16s ease;
 }
 body.custom-cursor-active .oulo-cursor.is-visible {
   opacity: 1;

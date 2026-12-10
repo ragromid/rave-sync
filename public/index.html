@@ -14,7 +14,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://imagetmdb.com" crossorigin />
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_92" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_93" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -1569,11 +1569,11 @@
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_92';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_93';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_92';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_93';
       document.body.appendChild(s);
     })();
   </script>
