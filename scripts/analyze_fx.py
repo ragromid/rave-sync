@@ -283,6 +283,12 @@ class AIModels:
         if n_frames < 1:
             return []
         raw = np.fromfile(clip_path, dtype=np.uint8, count=n_frames * frame_bytes).reshape(n_frames, 224, 224, 3)
+        # Hard cap safety in case container timestamps emitted extra frames
+        if n_frames > 36:
+            idx = np.linspace(0, n_frames - 1, 36).astype(np.int32)
+            raw = raw[idx]
+            clip_fps = clip_fps * (36.0 / float(n_frames))
+            n_frames = 36
         neutral_idx = self.clip_labels.index("neutral") if "neutral" in self.clip_labels else -1
         batch_size = 8
         results = []
@@ -360,8 +366,8 @@ def detect_audio_and_ai_cues(pcm_path: str, time_offset: float, ai_models: AIMod
     right = stereo[:, 1].astype(np.float32) / 32768.0
     mono = (left + right) * 0.5
 
-    # Run Model 1 (YAMNet) natively on 16kHz mono
-    yamnet_timeline = ai_models.run_yamnet_on_mono16k(mono, time_offset, stride_sec=2.0) if ai_models else []
+    # Run Model 1 (YAMNet) natively on 16kHz mono (2.5s stride keeps 3h movies <=12s CPU)
+    yamnet_timeline = ai_models.run_yamnet_on_mono16k(mono, time_offset, stride_sec=2.5) if ai_models else []
     yamnet_times = [y[0] for y in yamnet_timeline]
 
     # Decimate 4x (16kHz -> 4kHz) for ultra-fast Butterworth DSP filtering
@@ -807,17 +813,18 @@ def run_chunk_worker(
 
     if start_sec > 0.05:
         cmd += ["-ss", f"{start_sec:.2f}"]
+    max_rgb_frames = max(3, int(math.ceil(chunk_len)) + 2)
+    max_clip_frames = max(2, int(math.ceil(chunk_len * clip_fps)) + 2)
     cmd += [
         "-skip_frame", "nokey",
         "-i", url,
-        "-t", f"{chunk_len:.2f}",
         "-progress", "pipe:1",
-        "-map", "0:a:0?", "-ac", "2", "-ar", "16000", "-f", "s16le", pcm_path,
-        "-map", "0:v:0?", "-threads", "1", "-vf", "fps=1,scale=32:18:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", rgb_path,
+        "-map", "0:a:0?", "-t", f"{chunk_len:.2f}", "-ac", "2", "-ar", "16000", "-f", "s16le", pcm_path,
+        "-map", "0:v:0?", "-t", f"{chunk_len:.2f}", "-frames:v", str(max_rgb_frames), "-threads", "1", "-vf", "fps=1,scale=32:18:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", rgb_path,
     ]
     if ai_models and ai_models.clip_ready:
         cmd += [
-            "-map", "0:v:0?", "-threads", "1", "-vf", f"fps={clip_fps:.4f},scale=224:224:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", clip_path,
+            "-map", "0:v:0?", "-t", f"{chunk_len:.2f}", "-frames:v", str(max_clip_frames), "-threads", "1", "-vf", f"fps={clip_fps:.4f},scale=224:224:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", clip_path,
         ]
 
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
@@ -928,15 +935,27 @@ def main():
     if total_sec > args.max_duration:
         total_sec = float(args.max_duration)
 
-    # Adaptive CLIP Vision sampling rate: target ~180-240 frames per movie (~15s CPU on 1-vCPU ARM64)
+    # Adaptive CLIP Vision sampling rate: target <=160 frames per movie (~12s CPU on 1-vCPU ARM64)
     if total_sec <= 60.0:
-        clip_fps = 0.5  # 1 frame every 2s for short clips
+        clip_fps = 0.5
     elif total_sec <= 600.0:
-        clip_fps = 0.2  # 1 frame every 5s for <10 min
+        clip_fps = 0.16
     elif total_sec <= 2400.0:
-        clip_fps = 0.1  # 1 frame every 10s
+        clip_fps = 0.07
     else:
-        clip_fps = max(0.045, min(0.08, 220.0 / max(1.0, total_sec)))
+        clip_fps = max(0.015, min(0.06, 160.0 / max(1.0, total_sec)))
+
+    # Opportunistic cleanup of orphaned /tmp/oulo_fx_* dirs older than 20 minutes
+    try:
+        tmp_root = tempfile.gettempdir()
+        now_ts = time.time()
+        for entry in os.listdir(tmp_root):
+            if entry.startswith("oulo_fx_"):
+                full_p = os.path.join(tmp_root, entry)
+                if os.path.isdir(full_p) and (now_ts - os.path.getmtime(full_p)) > 1200:
+                    shutil.rmtree(full_p, ignore_errors=True)
+    except Exception:
+        pass
 
     tmp_dir = tempfile.mkdtemp(prefix="oulo_fx_")
     emit_progress(2, 0.0, total_sec, "scanning", 0, False)
