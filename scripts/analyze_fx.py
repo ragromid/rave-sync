@@ -160,6 +160,8 @@ class AIModels:
             "scream": [],
             "wind": [],
             "ocean": [],
+            "music": [],
+            "speech": [],
         }
         try:
             with open(self.yamnet_csv, "r", encoding="utf-8") as f:
@@ -185,6 +187,10 @@ class AIModels:
                         groups["wind"].append(idx)
                     if "ocean" in name or "waves, surf" in name:
                         groups["ocean"].append(idx)
+                    if any(k in name for k in ("music", "drum", "singing", "choir", "orchestra", "guitar", "piano")):
+                        groups["music"].append(idx)
+                    if any(k in name for k in ("speech", "conversation", "narration", "laughter", "applause", "chatter", "hubbub")):
+                        groups["speech"].append(idx)
             # Smoke test interpreter creation on main thread
             interp = TFLiteInterpreter(model_path=self.yamnet_path, num_threads=1)
             interp.allocate_tensors()
@@ -240,7 +246,24 @@ class AIModels:
             out.append("clip")
         return out
 
-    def run_yamnet_on_mono16k(self, mono: "np.ndarray", time_offset: float, stride_sec: float = 2.0) -> list:
+    def classify_mono16k_at(self, mono: "np.ndarray", center_sample: int) -> dict:
+        """Frame-accurate YAMNet classification centered directly on a candidate DSP peak (3ms/call)."""
+        if not self.yamnet_ready or mono is None or len(mono) < 15600:
+            return {}
+        inst = self._get_thread_yamnet()
+        if inst is None:
+            return {}
+        interp, in_idx, out_idx = inst
+        win_len = 15600
+        start = max(0, min(len(mono) - win_len, int(center_sample) - win_len // 2))
+        seg = np.ascontiguousarray(mono[start : start + win_len], dtype=np.float32)
+        interp.set_tensor(in_idx, seg)
+        interp.invoke()
+        scores = interp.get_tensor(out_idx)
+        vec = scores[0] if scores.ndim == 2 else scores.reshape(-1)
+        return {k: float(np.max(vec[idxs])) for k, idxs in self.yamnet_groups.items()}
+
+    def run_yamnet_on_mono16k(self, mono: "np.ndarray", time_offset: float, stride_sec: float = 2.5) -> list:
         """Classify 0.975s (15600-sample) audio windows every stride_sec."""
         if not self.yamnet_ready or mono is None or len(mono) < 15600:
             return []
@@ -324,8 +347,27 @@ class AIModels:
                         best_sc = sc
                         best_lbl = lbl
                 margin = best_sc - neutral_score
-                if best_lbl != "neutral" and best_sc >= 0.235 and margin >= 0.022:
-                    conf = min(1.0, max(0.35, (best_sc - 0.20) * 6.0))
+                # Compute frame color/brightness sanity checks to eliminate false horror/snow labels
+                frame_u8 = raw[idx_global]
+                mr = float(frame_u8[:, :, 0].mean())
+                mg = float(frame_u8[:, :, 1].mean())
+                mb = float(frame_u8[:, :, 2].mean())
+                luma = (0.2126 * mr + 0.7152 * mg + 0.0722 * mb) / 255.0
+
+                accepted = False
+                if best_lbl == "horror":
+                    accepted = (best_sc >= 0.275 and margin >= 0.055 and luma <= 0.26)
+                elif best_lbl == "snow":
+                    accepted = (best_sc >= 0.272 and margin >= 0.048 and luma >= 0.34 and mb >= mr * 0.94)
+                elif best_lbl == "fire":
+                    accepted = (best_sc >= 0.262 and margin >= 0.042 and mr >= mb * 1.15)
+                elif best_lbl == "neon":
+                    accepted = (best_sc >= 0.272 and margin >= 0.050 and luma <= 0.45)
+                elif best_lbl != "neutral":
+                    accepted = (best_sc >= 0.265 and margin >= 0.045)
+
+                if accepted:
+                    conf = min(1.0, max(0.45, (best_sc - 0.21) * 6.5))
                     results.append((t, best_lbl, round(conf, 2)))
                 else:
                     results.append((t, "neutral", 0.25))
@@ -421,32 +463,54 @@ def detect_audio_and_ai_cues(pcm_path: str, time_offset: float, ai_models: AIMod
     last_thunder_t = -9.0
     last_heart_t = -12.0
 
-    # A. Direct YAMNet semantic events (thunder/lightning, heartbeat)
+    # A. Direct YAMNet semantic events (thunder/lightning, heartbeat) — aligned to exact local onset!
     for yt, yscores in yamnet_timeline:
-        if yscores.get("thunder", 0.0) >= 0.28 and (yt - last_thunder_t >= 3.2):
-            last_thunder_t = yt
+        music_sc = yscores.get("music", 0.0)
+        if yscores.get("thunder", 0.0) >= 0.30 and music_sc < 0.48 and (yt - last_thunder_t >= 4.0):
+            # Snap timestamp to exact loudest audio onset within +-1.1s so lightning matches the exact crack
+            center_f = int(round((yt - time_offset) / hop_sec))
+            lo_f = max(0, center_f - 22)
+            hi_f = min(n_frames, center_f + 22)
+            if hi_f > lo_f:
+                peak_f = lo_f + int(np.argmax(full_rms[lo_f:hi_f]))
+                t_exact = time_offset + peak_f * hop_sec
+            else:
+                t_exact = yt
+            last_thunder_t = t_exact
             sc = yscores["thunder"]
             cues.append({
-                "start": max(time_offset, yt - 0.15),
-                "end": yt + 1.15,
+                "start": max(time_offset, t_exact - 0.08),
+                "end": t_exact + 1.05,
                 "type": "lightning",
-                "intensity": round(min(1.0, max(0.55, sc * 1.45)), 2),
+                "intensity": round(min(1.0, max(0.6, sc * 1.45)), 2),
                 "rgb": [210, 234, 255],
                 "haptic": "lightning",
+                "bloom": True,
             })
-        if yscores.get("heartbeat", 0.0) >= 0.22 and (yt - last_heart_t >= 5.5):
+        if yscores.get("heartbeat", 0.0) >= 0.28 and music_sc < 0.35 and (yt - last_heart_t >= 7.0):
             last_heart_t = yt
             sc = yscores["heartbeat"]
             cues.append({
                 "start": max(time_offset, yt - 0.1),
                 "end": yt + 4.4,
                 "type": "heartbeat",
-                "intensity": round(min(1.0, max(0.45, sc * 1.6)), 2),
+                "intensity": round(min(1.0, max(0.5, sc * 1.5)), 2),
                 "rgb": [168, 20, 38],
                 "haptic": "heartbeat",
             })
 
-    # B. Frame-accurate DSP + YAMNet + Stereo L/R fusion (50ms grid)
+    # B. Frame-accurate DSP + Exact-Peak YAMNet AI Verification + Stereo L/R fusion (50ms grid)
+    yamnet_on = bool(ai_models and ai_models.yamnet_ready)
+    peak_ai_cache = {}
+
+    def verify_peak_ai(frame_idx: int) -> dict:
+        if not yamnet_on:
+            return {}
+        bucket = frame_idx // 4  # 200ms cache key so adjacent checks reuse exact inference
+        if bucket not in peak_ai_cache:
+            peak_ai_cache[bucket] = ai_models.classify_mono16k_at(mono, frame_idx * hop)
+        return peak_ai_cache[bucket]
+
     for i in range(4, n_frames - 4):
         t = time_offset + i * hop_sec
         sr_val = float(sub_rms[i])
@@ -455,35 +519,45 @@ def detect_audio_and_ai_cues(pcm_path: str, time_offset: float, ai_models: AIMod
         cb_val = float(crack_base[i])
         fr_val = float(full_rms[i])
         pan_val = float(np.mean(pan_arr[max(0, i - 1) : min(n_frames, i + 2)]))
-        yscores = lookup_nearest_yamnet(yamnet_timeline, yamnet_times, t)
 
-        # 1. Jumpscare: sudden +15..18dB spike after >=1.5s quietness (boosted by YAMNet scream)
-        if i >= 32 and (t - last_jump_t >= 8.5):
-            pre_quiet = float(np.mean(full_rms[i - 30 : i - 3]))
-            scream_sc = yscores.get("scream", 0.0)
-            ratio_req = 4.6 if scream_sc >= 0.22 else 6.0
-            if pre_quiet < 0.042 and fr_val >= 0.135 and (fr_val / max(pre_quiet, 0.004)) >= ratio_req and fr_val >= float(full_rms[i + 1]):
-                last_jump_t = t
-                norm = min(1.0, max(0.65, fr_val * 2.8 + scream_sc * 0.4))
-                cues.append({
-                    "start": t,
-                    "end": t + 0.45,
-                    "type": "jumpscare",
-                    "intensity": round(norm, 2),
-                    "rgb": [255, 240, 246],
-                    "haptic": "jumpscare",
-                })
-                continue
+        # 1. Jumpscare: genuine sudden spike from silence, verified by YAMNet (rejects normal music/dialogue cuts!)
+        if i >= 34 and (t - last_jump_t >= 24.0):
+            pre_quiet = float(np.mean(full_rms[i - 32 : i - 3]))
+            if pre_quiet < 0.032 and fr_val >= 0.155 and (fr_val / max(pre_quiet, 0.004)) >= 7.2 and fr_val >= float(full_rms[i + 1]):
+                yscores = verify_peak_ai(i)
+                scream_sc = yscores.get("scream", 0.0)
+                exp_sc = yscores.get("explosion", 0.0)
+                mus_sc = yscores.get("music", 0.0)
+                sp_sc = yscores.get("speech", 0.0)
+                is_real_scare = (not yamnet_on) or (scream_sc >= 0.14) or (exp_sc >= 0.22 and mus_sc < 0.30) or (mus_sc < 0.20 and sp_sc < 0.26 and fr_val >= 0.22)
+                if is_real_scare:
+                    last_jump_t = t
+                    norm = min(1.0, max(0.7, fr_val * 2.6 + scream_sc * 0.45))
+                    cues.append({
+                        "start": t,
+                        "end": t + 0.45,
+                        "type": "jumpscare",
+                        "intensity": round(norm, 2),
+                        "rgb": [255, 240, 246],
+                        "haptic": "jumpscare",
+                    })
+                    continue
 
-        # 2. Explosion + Shockwave (DSP sub-bass fused with YAMNet explosion)
-        y_exp = yscores.get("explosion", 0.0)
-        exp_mult = 1.85 if y_exp >= 0.26 else 2.3
-        exp_thresh = max(0.048 if y_exp >= 0.26 else 0.054, sb_val * exp_mult, sub_p95 * (0.98 if y_exp >= 0.26 else 1.15))
+        # 2. Explosion + Shockwave (exact-peak YAMNet verification suppresses music drums & speech!)
+        exp_thresh = max(0.056, sb_val * 2.35, sub_p95 * 1.15)
         if sr_val > exp_thresh and sr_val >= float(sub_rms[i - 1]) and sr_val >= float(sub_rms[i + 1]):
-            if t - last_exp_t >= 1.5:
-                norm = min(1.0, max(0.58, (sr_val - exp_thresh * 0.55) / max(0.04, sub_p99 - exp_thresh * 0.45 + 0.04) + y_exp * 0.25))
-                is_massive = (y_exp >= 0.28) or (sr_val > max(exp_thresh * 1.25, sub_p99 * 0.85)) or (fr_val > 0.15)
-                if is_massive:
+            if t - last_exp_t >= 2.2:
+                yscores = verify_peak_ai(i)
+                y_exp = yscores.get("explosion", 0.0)
+                y_th = yscores.get("thunder", 0.0)
+                y_mus = yscores.get("music", 0.0)
+                y_sp = yscores.get("speech", 0.0)
+
+                ai_confirmed = (y_exp >= 0.14) or (y_th >= 0.18)
+                ai_rejected = yamnet_on and (not ai_confirmed) and (y_mus >= 0.30 or y_sp >= 0.38 or sr_val < max(0.092, sub_p99 * 0.96))
+
+                if not ai_rejected:
+                    norm = min(1.0, max(0.62, (sr_val - exp_thresh * 0.5) / max(0.04, sub_p99 - exp_thresh * 0.4 + 0.04) + y_exp * 0.35))
                     last_exp_t = t
                     last_bass_t = t
                     cue = {
@@ -493,20 +567,20 @@ def detect_audio_and_ai_cues(pcm_path: str, time_offset: float, ai_models: AIMod
                         "intensity": round(min(1.0, norm), 2),
                         "rgb": [255, 118, 36],
                         "haptic": "explosion",
-                        "shockwave": norm >= 0.64,
-                        "bloom": norm >= 0.72,
+                        "shockwave": ai_confirmed or norm >= 0.78,
+                        "bloom": ai_confirmed or norm >= 0.80,
                     }
-                    if abs(pan_val) >= 0.14:
+                    if abs(pan_val) >= 0.18:
                         cue["pan"] = round(max(-1.0, min(1.0, pan_val)), 2)
                     cues.append(cue)
                     continue
 
         # 3. Punchy sub-bass drop
-        bass_thresh = max(0.044, sb_val * 2.05, sub_p95 * 0.96)
+        bass_thresh = max(0.052, sb_val * 2.2, sub_p95 * 1.05)
         if sr_val > bass_thresh and sr_val >= float(sub_rms[i - 1]) and sr_val >= float(sub_rms[i + 1]):
-            if t - last_bass_t >= 1.1 and t - last_exp_t >= 1.0:
+            if t - last_bass_t >= 1.6 and t - last_exp_t >= 1.2:
                 last_bass_t = t
-                norm = min(0.85, max(0.45, sr_val / max(0.08, sub_p99)))
+                norm = min(0.85, max(0.45, sr_val / max(0.09, sub_p99)))
                 cue = {
                     "start": t,
                     "end": t + 0.42,
@@ -515,36 +589,42 @@ def detect_audio_and_ai_cues(pcm_path: str, time_offset: float, ai_models: AIMod
                     "rgb": [255, 155, 65],
                     "haptic": "bass",
                 }
-                if abs(pan_val) >= 0.18:
+                if abs(pan_val) >= 0.22:
                     cue["pan"] = round(max(-1.0, min(1.0, pan_val)), 2)
                 cues.append(cue)
                 continue
 
-        # 4. Sharp gunshot / crack transient (DSP + YAMNet gunshot)
-        y_shot = yscores.get("gunshot", 0.0)
-        shot_thresh = max(0.044 if y_shot >= 0.24 else 0.052, cb_val * (2.5 if y_shot >= 0.24 else 3.1), crack_p99 * (0.76 if y_shot >= 0.24 else 0.90))
+        # 4. Sharp gunshot / crack transient (strict YAMNet verification eliminates speech/snare false positives!)
+        shot_thresh = max(0.052, cb_val * 3.0, crack_p99 * 0.86)
         prev_quiet = float(np.mean(crack_rms[max(0, i - 3) : i]))
-        if cr_val > shot_thresh and cr_val > prev_quiet * 2.25 and cr_val >= float(crack_rms[i + 1]):
-            if t - last_shot_t >= 0.55 and t - last_exp_t >= 0.5:
-                last_shot_t = t
-                norm = min(1.0, max(0.55, cr_val / max(0.08, crack_p99 * 1.15) + y_shot * 0.2))
-                cue = {
-                    "start": t,
-                    "end": t + 0.28,
-                    "type": "gunshot",
-                    "intensity": round(min(1.0, norm), 2),
-                    "rgb": [255, 224, 156],
-                    "haptic": "gunshot",
-                }
-                if abs(pan_val) >= 0.14:
-                    cue["pan"] = round(max(-1.0, min(1.0, pan_val)), 2)
-                cues.append(cue)
-                continue
+        if cr_val > shot_thresh and cr_val > prev_quiet * 2.3 and cr_val >= float(crack_rms[i + 1]):
+            if t - last_shot_t >= 0.75 and t - last_exp_t >= 0.6:
+                yscores = verify_peak_ai(i)
+                y_shot = yscores.get("gunshot", 0.0)
+                y_exp = yscores.get("explosion", 0.0)
+                y_mus = yscores.get("music", 0.0)
+                y_sp = yscores.get("speech", 0.0)
+                is_real_shot = (not yamnet_on) or (y_shot >= 0.14) or (y_exp >= 0.20 and y_mus < 0.32 and y_sp < 0.35)
+                if is_real_shot:
+                    last_shot_t = t
+                    norm = min(1.0, max(0.58, cr_val / max(0.08, crack_p99 * 1.15) + y_shot * 0.3))
+                    cue = {
+                        "start": t,
+                        "end": t + 0.28,
+                        "type": "gunshot",
+                        "intensity": round(min(1.0, norm), 2),
+                        "rgb": [255, 224, 156],
+                        "haptic": "gunshot",
+                    }
+                    if abs(pan_val) >= 0.16:
+                        cue["pan"] = round(max(-1.0, min(1.0, pan_val)), 2)
+                    cues.append(cue)
+                    continue
 
-        # 5. Stereo L/R Sweep directional glow
-        if fr_val > max(0.045, full_p75 * 1.15) and abs(pan_val) >= 0.34 and (t - last_sweep_t >= 1.5):
+        # 5. Stereo L/R Sweep directional glow (strong distinct L/R sound separation)
+        if fr_val > max(0.055, full_p75 * 1.35) and abs(pan_val) >= 0.42 and (t - last_sweep_t >= 2.2):
             last_sweep_t = t
-            norm = min(1.0, max(0.45, abs(pan_val) * 1.15))
+            norm = min(1.0, max(0.45, abs(pan_val) * 1.1))
             cues.append({
                 "start": t,
                 "end": t + 0.65,
@@ -558,31 +638,31 @@ def detect_audio_and_ai_cues(pcm_path: str, time_offset: float, ai_models: AIMod
     return cues, duration, yamnet_timeline
 
 
-def detect_video_cues(rgb_path: str, time_offset: float = 0.0):
+def detect_video_cues(rgb_path: str, time_offset: float = 0.0, video_fps: float = 2.0):
     if not os.path.exists(rgb_path) or np is None:
         return [], []
     w, h = 32, 18
     frame_bytes = w * h * 3
     file_size = os.path.getsize(rgb_path)
     n_frames = file_size // frame_bytes
-    if n_frames < 2:
+    if n_frames < 3:
         return [], []
 
     raw = np.fromfile(rgb_path, dtype=np.uint8, count=n_frames * frame_bytes).reshape(n_frames, h, w, 3)
     crop = raw[:, 2 : h - 2, 2 : w - 2, :]
     means = crop.mean(axis=(1, 2))
+    lumas = (0.2126 * means[:, 0] + 0.7152 * means[:, 1] + 0.0722 * means[:, 2]) / 255.0
 
     palette_timeline = []
     video_cues = []
-    prev_luma = None
     prev_rgb = None
     last_flash_t = -9.0
     last_scene_t = -9.0
 
     for i in range(n_frames):
-        t = time_offset + float(i)
+        t = time_offset + (float(i) / max(0.5, video_fps))
         r, g, b = float(means[i, 0]), float(means[i, 1]), float(means[i, 2])
-        luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+        luma = float(lumas[i])
         mx = max(r, g, b, 1.0)
         boost = min(1.65, 225.0 / mx) if mx > 24 else 1.0
         rgb = [
@@ -592,26 +672,32 @@ def detect_video_cues(rgb_path: str, time_offset: float = 0.0):
         ]
         palette_timeline.append((t, rgb, luma))
 
-        if prev_luma is not None and prev_rgb is not None:
-            dluma = luma - prev_luma
+        if i >= 1 and prev_rgb is not None:
+            dluma = luma - float(lumas[i - 1])
             drgb = math.sqrt(
                 ((r - prev_rgb[0]) / 255.0) ** 2
                 + ((g - prev_rgb[1]) / 255.0) ** 2
                 + ((b - prev_rgb[2]) / 255.0) ** 2
             )
-            if dluma >= 0.24 and luma >= 0.38 and (t - last_flash_t >= 1.5):
+            # True momentary flash MUST drop back down within 1.5s (rejects dark->daylight scene cuts!)
+            next_end = min(n_frames, i + int(round(video_fps * 1.5)) + 1)
+            min_after = float(np.min(lumas[i + 1 : next_end])) if i + 1 < next_end else luma
+            drop_after = luma - min_after
+            is_transient_spike = (dluma >= 0.28 and luma >= 0.48 and drop_after >= 0.20)
+
+            if is_transient_spike and (t - last_flash_t >= 2.2):
                 last_flash_t = t
-                is_cold = (b >= r * 0.94 and dluma >= 0.30 and luma >= 0.52)
+                is_cold = (b >= r * 0.98 and luma >= 0.62 and drop_after >= 0.28)
                 video_cues.append({
                     "start": t,
                     "end": t + (0.65 if is_cold else 0.42),
                     "type": "lightning" if is_cold else "flash",
-                    "intensity": round(min(1.0, max(0.55, dluma * 1.95)), 2),
+                    "intensity": round(min(1.0, max(0.6, dluma * 1.9)), 2),
                     "rgb": [212, 236, 255] if is_cold else rgb,
                     "haptic": "lightning" if is_cold else "flash",
                     "bloom": True,
                 })
-            elif drgb >= 0.25 and (t - last_scene_t >= 4.0) and mx > 28:
+            elif drgb >= 0.28 and (t - last_scene_t >= 5.0) and mx > 28:
                 last_scene_t = t
                 video_cues.append({
                     "start": t,
@@ -621,7 +707,6 @@ def detect_video_cues(rgb_path: str, time_offset: float = 0.0):
                     "rgb": rgb,
                 })
 
-        prev_luma = luma
         prev_rgb = (r, g, b)
 
     return video_cues, palette_timeline
@@ -651,54 +736,47 @@ def fuse_atmosphere_cues(clip_timeline: list, yamnet_timeline: list, time_offset
         conf = clip_conf
 
         # Audio reinforcement or override when sound is very clear
-        if yscores.get("thunder", 0.0) >= 0.32:
+        if yscores.get("thunder", 0.0) >= 0.34:
             mode = "rain"
             conf = max(conf, 0.72)
-        elif yscores.get("rain", 0.0) >= 0.28 and mode in ("neutral", "rain", "lightning"):
+        elif yscores.get("rain", 0.0) >= 0.34 and mode in ("neutral", "rain", "lightning"):
             mode = "rain"
             conf = max(conf, min(0.95, yscores["rain"] * 1.4))
-        elif yscores.get("fire", 0.0) >= 0.28 and mode in ("neutral", "fire"):
+        elif yscores.get("fire", 0.0) >= 0.32 and mode in ("neutral", "fire"):
             mode = "fire"
             conf = max(conf, min(0.95, yscores["fire"] * 1.4))
-        elif yscores.get("ocean", 0.0) >= 0.30 and mode == "neutral":
+        elif yscores.get("ocean", 0.0) >= 0.35 and mode == "neutral":
             mode = "ocean"
             conf = max(conf, min(0.9, yscores["ocean"] * 1.3))
+        elif mode == "horror" and yscores.get("music", 0.0) >= 0.42:
+            mode = "neutral"
         elif yscores.get("wind", 0.0) >= 0.35 and mode == "snow":
             conf = min(1.0, conf + 0.15)
 
         if mode == "lightning":
-            atmo_cues.append({
-                "start": t,
-                "end": t + 0.9,
-                "type": "lightning",
-                "intensity": round(min(1.0, max(0.6, conf)), 2),
-                "rgb": ATMO_COLORS["lightning"],
-                "haptic": "lightning",
-                "bloom": True,
-            })
             mode = "rain"
 
-        if mode != last_mode or (mode != "neutral" and (t - last_emit_t) >= 12.0):
+        if mode != last_mode or (mode != "neutral" and (t - last_emit_t) >= 14.0):
             last_mode = mode
             last_emit_t = t
-            span = 11.5 if mode != "neutral" else 4.0
+            span = 12.0 if mode != "neutral" else 4.0
             atmo_cues.append({
                 "start": t,
                 "end": min(time_offset + max(chunk_dur, 12.0), t + span),
                 "type": "atmosphere",
                 "mode": mode,
-                "intensity": round(min(1.0, max(0.35, conf)), 2),
+                "intensity": round(min(1.0, max(0.4, conf)), 2),
                 "rgb": ATMO_COLORS.get(mode, ATMO_COLORS["neutral"]),
             })
 
-        # Horror scene -> gentle tension heartbeat pulse
-        if mode == "horror" and conf >= 0.52 and (t - last_horror_hb_t >= 11.0):
+        # Horror scene -> gentle tension heartbeat pulse only when really tense & dark
+        if mode == "horror" and conf >= 0.62 and yscores.get("speech", 0.0) < 0.35 and (t - last_horror_hb_t >= 18.0):
             last_horror_hb_t = t
             atmo_cues.append({
                 "start": t + 0.4,
-                "end": t + 4.8,
+                "end": t + 4.6,
                 "type": "heartbeat",
-                "intensity": round(min(0.85, max(0.45, conf)), 2),
+                "intensity": round(min(0.85, max(0.5, conf)), 2),
                 "rgb": [168, 20, 38],
                 "haptic": "heartbeat",
             })
@@ -759,7 +837,7 @@ def write_webvtt(cues, out_path: str, duration: float, is_final: bool = True, mo
     balanced = balance_cues_across_movie(list(cues), duration, max_total=3000)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     tmp_path = f"{out_path}.{os.getpid()}.tmp"
-    tag = "v4" if is_final else "v4-partial"
+    tag = "v4.1" if is_final else "v4.1-partial"
     models_str = ",".join(model_names or []) or "dsp"
     with open(tmp_path, "w", encoding="utf-8") as f:
         f.write("WEBVTT\n")
@@ -813,14 +891,15 @@ def run_chunk_worker(
 
     if start_sec > 0.05:
         cmd += ["-ss", f"{start_sec:.2f}"]
-    max_rgb_frames = max(3, int(math.ceil(chunk_len)) + 2)
+    video_fps = 2.0
+    max_rgb_frames = max(4, int(math.ceil(chunk_len * video_fps)) + 2)
     max_clip_frames = max(2, int(math.ceil(chunk_len * clip_fps)) + 2)
     cmd += [
         "-skip_frame", "nokey",
         "-i", url,
         "-progress", "pipe:1",
         "-map", "0:a:0?", "-t", f"{chunk_len:.2f}", "-ac", "2", "-ar", "16000", "-f", "s16le", pcm_path,
-        "-map", "0:v:0?", "-t", f"{chunk_len:.2f}", "-frames:v", str(max_rgb_frames), "-threads", "1", "-vf", "fps=1,scale=32:18:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", rgb_path,
+        "-map", "0:v:0?", "-t", f"{chunk_len:.2f}", "-frames:v", str(max_rgb_frames), "-threads", "1", "-vf", f"fps={video_fps:.1f},scale=32:18:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", rgb_path,
     ]
     if ai_models and ai_models.clip_ready:
         cmd += [
@@ -862,7 +941,7 @@ def run_chunk_worker(
             proc.stderr.close()
 
     audio_cues, audio_dur, yamnet_timeline = detect_audio_and_ai_cues(pcm_path, time_offset=start_sec, ai_models=ai_models)
-    video_cues, palette = detect_video_cues(rgb_path, time_offset=start_sec)
+    video_cues, palette = detect_video_cues(rgb_path, time_offset=start_sec, video_fps=video_fps)
     clip_timeline = ai_models.run_clip_on_rgb224(clip_path, start_sec, clip_fps) if (ai_models and ai_models.clip_ready) else []
     atmo_cues = fuse_atmosphere_cues(clip_timeline, yamnet_timeline, start_sec, max(audio_dur, local_sec, chunk_len))
     enrich_cues_with_palette(audio_cues, palette)

@@ -2276,7 +2276,14 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
     }
 
     const filePath = getFxCachePath(hash);
+    let cacheIsStale = false;
     if (!forceReanalyze && fs.existsSync(filePath)) {
+      try {
+        const head = fs.readFileSync(filePath, 'utf8').slice(0, 140);
+        if (/NOTE oulo-fx v(?:3|4(?:\s|-))/.test(head)) cacheIsStale = true;
+      } catch {}
+    }
+    if (!forceReanalyze && !cacheIsStale && fs.existsSync(filePath)) {
       let cueCount = fxJobs.get(hash)?.cueCount;
       if (typeof cueCount !== 'number') {
         try { cueCount = countVttCues(fs.readFileSync(filePath, 'utf8')); } catch { cueCount = 0; }
