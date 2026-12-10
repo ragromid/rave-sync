@@ -2293,7 +2293,7 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
       totalSec: durationHint > 0 ? durationHint : 0,
       stage: 'scanning'
     });
-    const pyArgs = [scriptPath, '--url', targetInput, '--out', filePath, '--workers', '4'];
+    const pyArgs = [scriptPath, '--url', targetInput, '--out', filePath, '--workers', '6'];
     if (referer) pyArgs.push('--referer', referer);
     if (Number.isFinite(durationHint) && durationHint > 5 && durationHint < 86400) {
       pyArgs.push('--duration', String(Math.round(durationHint)));

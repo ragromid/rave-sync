@@ -11597,14 +11597,22 @@
     function computeFxKey(media) {
       if (!media) return '';
       if (media.youtubeId || media.streamType === 'youtube') return '';
-      const tmdbId = media.tmdbId || media.kpId || '';
-      if (tmdbId) {
-        const s = media.season ? `:s${media.season}` : '';
-        const e = media.episode ? `:e${media.episode}` : '';
-        return `media:${tmdbId}${s}${e}`;
+      const stableId = media.tmdbId || media.kpId || media.movie?.id || state.z01?.movie?.id || '';
+      const s = media.season ? `:s${media.season}` : '';
+      const e = media.episode ? `:e${media.episode}` : '';
+      if (stableId) {
+        return `media:${stableId}${s}${e}`;
       }
-      const url = String(media.rawUrl || media.streamUrl || media.recommendedUrl || '').split('?')[0].trim();
-      return url ? `url:${url.slice(0, 260)}` : '';
+      // For local/uploaded or direct URLs, prefer stable upload path or normalized title instead of expiring CDN tokens
+      const rawUrl = String(media.rawUrl || media.streamUrl || media.recommendedUrl || '').split('?')[0].trim();
+      if (rawUrl.startsWith('/api/uploads/stream/')) {
+        return `upload:${rawUrl}`;
+      }
+      const normTitle = String(media.title || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 120);
+      if (normTitle) {
+        return `title:${normTitle}${s}${e}`;
+      }
+      return rawUrl ? `url:${rawUrl.slice(0, 260)}` : '';
     }
 
     function setFxProgressUi(visible, pct = 0, analyzedSec = 0, totalSec = 0, stage = 'scanning') {
@@ -11984,7 +11992,7 @@
         for (const [label, val] of Object.entries(qMap)) {
           const raw = typeof val === 'string'
             ? val.trim()
-            : (val && typeof val === 'object' ? String(val.url || val.rawUrl || val.proxyUrl || '').trim() : '');
+            : (val && typeof val === 'object' ? String(val.raw || val.url || val.rawUrl || val.proxy || val.proxyUrl || '').trim() : '');
           if (!raw || !(/^https?:\/\//i.test(raw) || raw.startsWith('/'))) continue;
           const m = String(label).match(/(\d{3,4})/);
           const score = m ? parseInt(m[1], 10) : 9999;
