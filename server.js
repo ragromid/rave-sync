@@ -2156,6 +2156,12 @@ function unwrapStreamUrlForAnalyzer(rawUrl, fallbackRef = '') {
   return { url: targetUrl, referer };
 }
 
+function buildVersionedVttUrl(hash, filePath) {
+  let ver = Date.now();
+  try { ver = Math.round(fs.statSync(filePath).mtimeMs); } catch {}
+  return `/api/fx/track/${hash}.vtt?v=${ver}`;
+}
+
 app.get('/api/fx/track/:hash.vtt', (req, res) => {
   const hash = String(req.params.hash || '').replace(/[^a-f0-9]/gi, '').slice(0, 24);
   if (!hash) return res.status(400).send('Invalid track key');
@@ -2163,15 +2169,14 @@ app.get('/api/fx/track/:hash.vtt', (req, res) => {
   if (!fs.existsSync(filePath)) {
     return res.status(404).send('FX track not found');
   }
-  const job = fxJobs.get(hash);
-  const isPartial = job && job.status === 'analyzing';
   res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
-  res.setHeader('Cache-Control', isPartial ? 'no-store' : 'public, max-age=86400');
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.setHeader('Access-Control-Allow-Origin', '*');
   fs.createReadStream(filePath).pipe(res);
 });
 
 app.get('/api/fx/status', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const hash = fxKeyToHash(req.query.key || '');
   if (!hash) return res.status(400).json({ error: 'key required' });
   const filePath = getFxCachePath(hash);
@@ -2187,7 +2192,7 @@ app.get('/api/fx/status', (req, res) => {
       stage: job.stage || 'scanning',
       cueCount: job.cueCount || 0,
       vttRev: job.vttRev || 0,
-      vttUrl: hasPartial ? `/api/fx/track/${hash}.vtt?rev=${job.vttRev}` : '',
+      vttUrl: hasPartial ? `/api/fx/track/${hash}.vtt?rev=${job.vttRev}&t=${Date.now()}` : '',
       startedAt: job.startedAt
     });
   }
@@ -2199,7 +2204,7 @@ app.get('/api/fx/status', (req, res) => {
     return res.json({
       status: 'ready',
       hash,
-      vttUrl: `/api/fx/track/${hash}.vtt`,
+      vttUrl: buildVersionedVttUrl(hash, filePath),
       cueCount,
       progress: 100
     });
@@ -2228,7 +2233,7 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
       if (typeof cueCount !== 'number') {
         try { cueCount = countVttCues(fs.readFileSync(filePath, 'utf8')); } catch { cueCount = 0; }
       }
-      return res.json({ status: 'ready', hash, vttUrl: `/api/fx/track/${hash}.vtt`, cueCount, progress: 100 });
+      return res.json({ status: 'ready', hash, vttUrl: buildVersionedVttUrl(hash, filePath), cueCount, progress: 100 });
     }
 
     const existing = fxJobs.get(hash);
@@ -2395,7 +2400,7 @@ app.post('/api/fx/upload', (req, res) => {
     const filePath = getFxCachePath(hash);
     fs.writeFileSync(filePath, vttText, 'utf8');
     fxJobs.set(hash, { status: 'ready', cueCount, finishedAt: Date.now() });
-    return res.json({ ok: true, hash, vttUrl: `/api/fx/track/${hash}.vtt`, cueCount });
+    return res.json({ ok: true, hash, vttUrl: buildVersionedVttUrl(hash, filePath), cueCount });
   } catch (e) {
     res.status(400).json({ error: e.message || 'Не удалось сохранить FX-трек' });
   }

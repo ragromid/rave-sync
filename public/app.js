@@ -11960,7 +11960,7 @@
     async function checkServerFxStatus(key, autoPoll = false) {
       if (!key) return;
       try {
-        const res = await fetch(`/api/fx/status?key=${encodeURIComponent(key)}`);
+        const res = await fetch(`/api/fx/status?key=${encodeURIComponent(key)}`, { cache: 'no-store' });
         if (!res.ok) return;
         const data = await res.json();
         if (activeFxKey !== key) return;
