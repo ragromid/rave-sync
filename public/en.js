@@ -509,7 +509,15 @@
     'Для подключения oulo PRO обратитесь к администратору.': 'Contact the administrator to activate oulo PRO.',
     'Отлично': 'Awesome',
     'Автоматические 4D-эффекты для фильма доступны в подписке oulo PRO.': 'Automatic 4D cinema effects are available with oulo PRO.',
-    'Все 4D-эффекты кинозала доступны в подписке oulo PRO.': 'All 4D cinema effects are available with oulo PRO.'
+    'Все 4D-эффекты кинозала доступны в подписке oulo PRO.': 'All 4D cinema effects are available with oulo PRO.',
+    '3D Выход из кадра': '3D Frame Pop-Out',
+    'Персонажи выходят за края экрана поверх Ambilight (GPU · ПК)': 'Characters break out past the frame edges over Ambilight (GPU · Desktop)',
+    'Загружаем 3D AI-модель...': 'Loading 3D AI model...',
+    '3D Выход из кадра включён': '3D Frame Pop-Out enabled',
+    '3D Выход из кадра выключен': '3D Frame Pop-Out disabled',
+    '3D Выход из кадра доступен на ПК и ноутбуках': '3D Frame Pop-Out is available on desktop & laptops',
+    '3D Выход из кадра недоступен для этого источника (CORS)': '3D Frame Pop-Out is unavailable for this video source (CORS)',
+    'Не удалось загрузить 3D AI-модель (проверьте WebGL / сеть)': 'Could not load 3D AI model (check WebGL / connection)'
   };
 
   var EN_PATTERNS = [

@@ -10104,3 +10104,76 @@ body.tv-mode .fx-viewport-layers {
   background: rgba(239, 68, 68, 0.24) !important;
   color: #ffffff !important;
 }
+
+/* ================= 3D CHARACTER POP-OUT (IMAX SPLIT-DEPTH FRAME BREAK) ================= */
+.fx-popout-frame {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.fx-popout-frame::before,
+.fx-popout-frame::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 6.5%;
+  pointer-events: none;
+}
+.fx-popout-frame::before {
+  top: 0;
+  background: linear-gradient(180deg, rgba(4, 5, 8, 0.72) 0%, rgba(4, 5, 8, 0.22) 68%, rgba(4, 5, 8, 0) 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.fx-popout-frame::after {
+  bottom: 0;
+  background: linear-gradient(0deg, rgba(4, 5, 8, 0.56) 0%, rgba(4, 5, 8, 0) 100%);
+}
+body.fx-popout-on.in-room-view .fx-popout-frame.has-subject {
+  opacity: 1;
+}
+
+.fx-popout-canvas {
+  position: absolute;
+  top: -8%;
+  left: -4%;
+  width: 108%;
+  height: 112%;
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0;
+  transition: opacity 0.28s ease;
+  will-change: opacity;
+}
+body.fx-popout-on.in-room-view .fx-popout-canvas {
+  opacity: 1;
+}
+
+@media (min-width: 901px) {
+  body.fx-popout-on.in-room-view .room-stage .player-wrapper {
+    overflow: visible !important;
+  }
+  body.fx-popout-on.in-room-view .room-stage .player-wrapper .player-overlay,
+  body.fx-popout-on.in-room-view .room-stage .player-wrapper .tv-player-osd {
+    border-radius: inherit;
+  }
+}
+
+@media (max-width: 900px) {
+  .fx-popout-frame,
+  .fx-popout-canvas,
+  #roomFxPopoutRow {
+    display: none !important;
+  }
+}
+body.tv-mode .fx-popout-frame,
+body.tv-mode .fx-popout-canvas,
+body.tv-mode #roomFxPopoutRow {
+  display: none !important;
+}

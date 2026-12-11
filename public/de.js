@@ -509,7 +509,15 @@
     'Для подключения oulo PRO обратитесь к администратору.': 'Kontaktiere den Administrator, um oulo PRO zu aktivieren.',
     'Отлично': 'Super',
     'Автоматические 4D-эффекты для фильма доступны в подписке oulo PRO.': 'Automatische 4D-Kinoeffekte sind mit oulo PRO verfügbar.',
-    'Все 4D-эффекты кинозала доступны в подписке oulo PRO.': 'Alle 4D-Kinoeffekte sind mit oulo PRO verfügbar.'
+    'Все 4D-эффекты кинозала доступны в подписке oulo PRO.': 'Alle 4D-Kinoeffekte sind mit oulo PRO verfügbar.',
+    '3D Выход из кадра': '3D-Bildausbruch',
+    'Персонажи выходят за края экрана поверх Ambilight (GPU · ПК)': 'Figuren treten über die Bildränder ins Ambilight hinaus (GPU · Desktop)',
+    'Загружаем 3D AI-модель...': '3D-KI-Modell wird geladen...',
+    '3D Выход из кадра включён': '3D-Bildausbruch aktiviert',
+    '3D Выход из кадра выключен': '3D-Bildausbruch deaktiviert',
+    '3D Выход из кадра доступен на ПК и ноутбуках': '3D-Bildausbruch ist auf PCs und Laptops verfügbar',
+    '3D Выход из кадра недоступен для этого источника (CORS)': '3D-Bildausbruch für diese Videoquelle nicht verfügbar (CORS)',
+    'Не удалось загрузить 3D AI-модель (проверьте WebGL / сеть)': '3D-KI-Modell konnte nicht geladen werden (WebGL / Netzwerk prüfen)'
   };
 
   var DE_PATTERNS = [
