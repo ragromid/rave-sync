@@ -7960,9 +7960,10 @@
       return;
     }
 
-    // Smart TV Centered Scroll: keeps focused card comfortably visible above bottom #tvFocusHud
-    const hudReserveBottom = 94;
-    const topReserve = 74;
+    // Smart TV Centered Scroll: keeps focused card comfortably visible below fixed .topbar and above bottom #tvFocusHud
+    const hudReserveBottom = 98;
+    const topReserve = 92;
+    const isTopOfPageEl = !!(el.closest('.hero-banner, .page-header, .room-topbar'));
     let p = el.parentElement;
     while (p && p !== document.body && p !== document.documentElement) {
       let st;
@@ -7982,12 +7983,16 @@
             }
           }
           if (canScrollY) {
-            const safeTop = pr.top + 28;
-            const safeBottom = Math.min(pr.bottom - 28, window.innerHeight - hudReserveBottom);
-            if (er.top < safeTop) {
-              p.scrollTop -= (safeTop - er.top + 24);
-            } else if (er.bottom > safeBottom) {
-              p.scrollTop += (er.bottom - safeBottom + 28);
+            if (isTopOfPageEl && p.classList && p.classList.contains('view-page')) {
+              p.scrollTop = 0;
+            } else {
+              const safeTop = Math.max(pr.top + 30, topReserve);
+              const safeBottom = Math.min(pr.bottom - 28, window.innerHeight - hudReserveBottom);
+              if (er.top < safeTop) {
+                p.scrollTop = Math.max(0, p.scrollTop - (safeTop - er.top + 32));
+              } else if (er.bottom > safeBottom) {
+                p.scrollTop += (er.bottom - safeBottom + 32);
+              }
             }
           }
         }
@@ -7998,7 +8003,9 @@
     // Window vertical scroll fallback
     const rect = el.getBoundingClientRect();
     const vh = window.innerHeight || 720;
-    if (rect.top < topReserve) {
+    if (isTopOfPageEl && window.scrollY > 0) {
+      window.scrollTo(0, 0);
+    } else if (rect.top < topReserve) {
       window.scrollBy(0, Math.round(rect.top - Math.max(topReserve + 20, vh * 0.22)));
     } else if (rect.bottom > vh - hudReserveBottom) {
       window.scrollBy(0, Math.round(rect.bottom - (vh - hudReserveBottom - 26)));
@@ -8160,6 +8167,8 @@
 
     const inModal = document.querySelectorAll('.modal-backdrop:not(.hidden)').length > 0;
     const curInNav = !inModal && !!cur.closest('.nav-rail');
+    const curInTopbar = !inModal && !!cur.closest('.topbar');
+    const curInView = !inModal && !curInNav && !curInTopbar;
 
     // Smart Zone Jump 1: Moving RIGHT out of left sidebar (.nav-rail) returns to last focused content item
     if (curInNav && dir === 'right') {
@@ -8167,10 +8176,24 @@
         return setTvFocusedElement(tvFocusState.lastContentEl, { scroll: true });
       }
       const contentFirst = items.find(el =>
-        !el.closest('.nav-rail') &&
+        !el.closest('.nav-rail') && !el.closest('.topbar') &&
         (el.classList.contains('poster-card') || el.classList.contains('cw-card') || el.classList.contains('room-card') || el.id === 'heroWatchPartyBtn')
       );
       if (contentFirst) return setTvFocusedElement(contentFirst, { scroll: true });
+    }
+
+    // Smart Zone Jump 1b: Moving DOWN out of .topbar (Search / Header) enters topmost visible content item in active view
+    if (curInTopbar && dir === 'down') {
+      const viewCandidates = items.filter(el => !el.closest('.topbar') && !el.closest('.nav-rail'));
+      const onScreen = viewCandidates.filter(el => {
+        const r = el.getBoundingClientRect();
+        return r.bottom > 80 && r.top < (window.innerHeight || 720);
+      });
+      const pool = onScreen.length ? onScreen : viewCandidates;
+      if (pool.length) {
+        pool.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+        return setTvFocusedElement(pool[0], { scroll: true });
+      }
     }
 
     const curRect = cur.getBoundingClientRect();
@@ -8186,8 +8209,11 @@
 
     for (const el of items) {
       if (el === cur) continue;
-      // Keep Up/Down inside .nav-rail clean so sidebar doesn't jump diagonally into catalog
+      // Strict zone isolation so fixed .topbar (Search!) NEVER hijacks Up/Left/Right while scrolling inside page content!
       if (curInNav && !isHoriz && !el.closest('.nav-rail')) continue;
+      if (curInTopbar && isHoriz && !el.closest('.topbar')) continue;
+      if (curInTopbar && dir === 'up') continue;
+      if (curInView && (el.closest('.topbar') || el.closest('.nav-rail'))) continue;
 
       const r = el.getBoundingClientRect();
       const ex = r.left + r.width / 2;
@@ -8246,6 +8272,24 @@
       if (navItems.length > 0) {
         const activeNav = navItems.find(el => el.classList.contains('active')) || navItems[0];
         return setTvFocusedElement(activeNav, { scroll: true });
+      }
+    }
+
+    // Smart Zone Jump 3 (LAST RESORT ONLY!): Pressing UP when ZERO content elements remain above inside .view-page -> enter .topbar (Search / Header)!
+    if (curInView && dir === 'up') {
+      const activeView = cur.closest('.view-page');
+      if (activeView && activeView.scrollTop > 8) {
+        activeView.scrollTop = 0;
+        syncTvFocusBox(cur);
+        return true;
+      }
+      const topbarItems = items.filter(el => el.closest('.topbar'));
+      if (topbarItems.length > 0) {
+        const searchInput = $('globalSearchInput');
+        if (searchInput && topbarItems.includes(searchInput)) {
+          return setTvFocusedElement(searchInput, { scroll: false });
+        }
+        return setTvFocusedElement(topbarItems[0], { scroll: false });
       }
     }
 
