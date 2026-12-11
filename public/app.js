@@ -6655,7 +6655,10 @@
       const playBtn = $('tvPlayPauseBtn');
       if (playBtn && !osd.contains(document.activeElement)) {
         if (state.tvMode && typeof setTvFocusedElement === 'function') {
+          const stage = document.querySelector('.room-stage');
+          if (stage && stage.scrollTop > 0) stage.scrollTop = 0;
           setTvFocusedElement(playBtn, { scroll: false });
+          setTimeout(() => { if (typeof syncTvFocusBox === 'function') syncTvFocusBox(playBtn); }, 60);
         } else {
           playBtn.focus();
         }
@@ -6667,7 +6670,7 @@
         try { document.activeElement.blur(); } catch {}
       }
       hideTvOsdNow();
-    }, state.tvMode ? 4800 : 2400);
+    }, state.tvMode ? 7000 : 2400);
   }
 
   function toggleTvPlayPause() {
@@ -8268,7 +8271,12 @@
       if (state.tvMode && tag !== 'SELECT') {
         if (key === 'ArrowDown' || key === 'Down' || kc === 40) {
           e.preventDefault();
-          e.target.blur();
+          const fromEl = e.target;
+          fromEl.blur();
+          if (state.currentView === 'room' && !!(state.room?.media?.streamUrl || state.room?.media?.youtubeId) && fromEl.closest('.topbar')) {
+            wakeTvOsd(true);
+            return;
+          }
           moveSpatialDpadFocus('down');
           return;
         }
@@ -8440,8 +8448,62 @@
     if (anyModalOpen || state.currentView !== 'room' || !hasLoadedStream || inUiPanelOutsidePlayer) {
       if (dpadDir) {
         e.preventDefault();
+
+        // In Room view on Smart TV, NEVER skip over the video player when OSD is faded!
+        // Intercept directional transitions from #z01Panel (Up), .room-topbar/.topbar (Down), .nav-rail (Right), and .room-sidebar (Left) directly into the video player!
+        if (state.tvMode && !anyModalOpen && state.currentView === 'room' && hasLoadedStream && activeElForZone) {
+          const curR = activeElForZone.getBoundingClientRect();
+          const curCy = curR.top + curR.height / 2;
+          const curCx = curR.left + curR.width / 2;
+
+          // 1) Pressing UP from top row of #z01Panel -> enter video player OSD (never jump over player to Search!)
+          const z01 = activeElForZone.closest('#z01Panel');
+          if (dpadDir === 'up' && z01) {
+            const hasAboveInsideZ01 = Array.from(z01.querySelectorAll('button, .z01-seg, .z01-seg-btn, .z01-opt, .ep-btn, [tabindex]:not([tabindex="-1"])'))
+              .some(el => {
+                if (el === activeElForZone || !isElemVisible(el)) return false;
+                const r = el.getBoundingClientRect();
+                return (r.top + r.height / 2) < curCy - 12 && r.top < curR.top - 4;
+              });
+            if (!hasAboveInsideZ01) {
+              wakeTvOsd(true);
+              return;
+            }
+          }
+
+          // 2) Pressing DOWN from .room-topbar or .topbar (Search bar / Header) -> enter video player OSD!
+          if (dpadDir === 'down' && activeElForZone.closest('.room-topbar, .topbar')) {
+            wakeTvOsd(true);
+            return;
+          }
+
+          // 3) Pressing RIGHT from .nav-rail in room view -> enter video player OSD!
+          if (dpadDir === 'right' && activeElForZone.closest('.nav-rail')) {
+            wakeTvOsd(true);
+            return;
+          }
+
+          // 4) Pressing LEFT from left edge of .room-sidebar -> enter video player OSD (rightmost control button)!
+          const sidebar = activeElForZone.closest('.room-sidebar');
+          if (dpadDir === 'left' && sidebar) {
+            const hasLeftInsideSidebar = Array.from(sidebar.querySelectorAll('button, .side-tab, input, textarea, [tabindex]:not([tabindex="-1"])'))
+              .some(el => {
+                if (el === activeElForZone || !isElemVisible(el)) return false;
+                const r = el.getBoundingClientRect();
+                return (r.left + r.width / 2) < curCx - 10 && r.left < curR.left - 4;
+              });
+            if (!hasLeftInsideSidebar) {
+              wakeTvOsd(false);
+              const controlsRow = $('tvControlsRow');
+              const btns = controlsRow ? Array.from(controlsRow.querySelectorAll('.tv-ctrl-btn')).filter(isElemVisible) : [];
+              const targetBtn = btns.length ? btns[btns.length - 1] : $('tvPlayPauseBtn');
+              if (targetBtn) setTvFocusedElement(targetBtn, { scroll: false });
+              return;
+            }
+          }
+        }
+
         const moved = moveSpatialDpadFocus(dpadDir);
-        // Smooth return from #z01Panel / .room-topbar / .nav-rail back into player OSD in room view
         if (!moved && state.tvMode && state.currentView === 'room' && hasLoadedStream) {
           if (dpadDir === 'up' && activeElForZone?.closest('#z01Panel')) {
             wakeTvOsd(true);
