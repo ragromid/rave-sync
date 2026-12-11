@@ -527,7 +527,14 @@
     'Озвучка и серии': 'Ses ve Bölümler',
     'Поле ввода': 'Giriş alanı',
     'Нажмите «Назад» ещё раз для выхода': 'Çıkmak için Geri tuşuna tekrar basın',
-    'Нажмите «Назад» ещё раз для выхода': 'Çıkmak için Geri tuşuna tekrar basın',
+    'Перемотка': 'Sar',
+    'Меню': 'Menü',
+    'Пауза': 'Duraklat',
+    'Громкость': 'Ses',
+    'Кнопки': 'Kontroller',
+    'Звук': 'Sessiz',
+    'Нажать': 'Seç',
+    'Скрыть': 'Gizle',
     'Полноэкранный TV-режим (Назад — выход)': 'Tam ekran TV modu (Çıkmak için Geri)'
   };
 

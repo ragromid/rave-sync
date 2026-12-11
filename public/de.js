@@ -525,6 +525,14 @@
     'Озвучка и серии': 'Ton & Episoden',
     'Поле ввода': 'Eingabefeld',
     'Нажмите «Назад» ещё раз для выхода': 'Zum Beenden erneut Zurück drücken',
+    'Перемотка': 'Spulen',
+    'Меню': 'Menü',
+    'Пауза': 'Pause',
+    'Громкость': 'Lautstärke',
+    'Кнопки': 'Tasten',
+    'Звук': 'Ton',
+    'Нажать': 'Auswählen',
+    'Скрыть': 'Ausblenden',
     'Нажмите «Назад» ещё раз для выхода': 'Zurück erneut drücken zum Beenden',
     'Полноэкранный TV-режим (Назад — выход)': 'TV-Vollbildmodus (Zurück zum Beenden)'
   };

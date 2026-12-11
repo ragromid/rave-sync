@@ -525,7 +525,14 @@
     'Озвучка и серии': 'Audio & Episodes',
     'Поле ввода': 'Input field',
     'Нажмите «Назад» ещё раз для выхода': 'Press Back again to exit',
-    'Нажмите «Назад» ещё раз для выхода': 'Press Back again to exit',
+    'Перемотка': 'Seek',
+    'Меню': 'Menu',
+    'Пауза': 'Pause',
+    'Громкость': 'Volume',
+    'Кнопки': 'Controls',
+    'Звук': 'Mute',
+    'Нажать': 'Click',
+    'Скрыть': 'Hide',
     'Полноэкранный TV-режим (Назад — выход)': 'Fullscreen TV mode (Back to exit)'
   };
 

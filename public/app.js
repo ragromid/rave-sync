@@ -7874,7 +7874,17 @@
       return;
     }
 
-    const r = el.getBoundingClientRect();
+    // For movie cards, hug the poster artwork tightly (clean cinema style without empty box around title text)
+    let visualEl = el;
+    if (el.classList.contains('poster-card') || el.classList.contains('modal-sim-card')) {
+      const art = el.querySelector('.poster-art, .modal-sim-art');
+      if (art && isElemVisible(art)) visualEl = art;
+    } else if (el.classList.contains('cw-card')) {
+      const thumb = el.querySelector('.cw-thumb, .cw-poster');
+      if (thumb && isElemVisible(thumb)) visualEl = thumb;
+    }
+
+    const r = visualEl.getBoundingClientRect();
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 720;
     if (r.bottom < -4 || r.top > vh + 4 || r.right < -4 || r.left > vw + 4) {
@@ -7882,16 +7892,17 @@
       return;
     }
 
-    const pad = el.classList.contains('tv-timeline-bar') ? 3 : 4;
+    const isCompactTab = el.classList.contains('nav-item') || el.classList.contains('cat-pill') || el.classList.contains('side-tab') || el.classList.contains('bnav-item');
+    const pad = isCompactTab ? 0 : (el.classList.contains('tv-timeline-bar') ? 2 : 2);
     const left = Math.max(2, Math.round(r.left - pad));
     const top = Math.max(2, Math.round(r.top - pad));
     const width = Math.min(vw - left - 2, Math.round(r.width + pad * 2));
     const height = Math.min(vh - top - 2, Math.round(r.height + pad * 2));
 
-    let rad = 14;
+    let rad = 12;
     try {
-      const br = parseFloat(window.getComputedStyle(el).borderRadius);
-      if (!isNaN(br)) rad = Math.min(32, Math.max(8, Math.round(br + 4)));
+      const br = parseFloat(window.getComputedStyle(visualEl).borderRadius);
+      if (!isNaN(br)) rad = Math.min(999, Math.max(6, Math.round(br + pad)));
     } catch {}
 
     if (box) {
@@ -7906,8 +7917,21 @@
       const meta = getTvElementMeta(el);
       const zoneEl = $('tvFocusHudZone');
       const labelEl = $('tvFocusHudLabel');
+      const keysEl = $('tvFocusHudKeys');
       if (zoneEl) zoneEl.textContent = meta.zone;
       if (labelEl) labelEl.textContent = meta.label;
+      if (keysEl) {
+        const tr = (s) => (typeof window.ouloT === 'function' ? window.ouloT(s) : s);
+        if (el.id === 'tvTimelineBar') {
+          keysEl.innerHTML = `<span class="tv-hud-key"><kbd>◄►</kbd> ${tr('Перемотка')}</span><span class="tv-hud-key"><kbd>▲▼</kbd> ${tr('Меню')}</span><span class="tv-hud-key"><kbd>OK</kbd> ${tr('Пауза')}</span>`;
+        } else if (el.id === 'tvMuteBtn' || el.id === 'tvVolumeSlider') {
+          keysEl.innerHTML = `<span class="tv-hud-key"><kbd>▲▼</kbd> ${tr('Громкость')}</span><span class="tv-hud-key"><kbd>◄►</kbd> ${tr('Кнопки')}</span><span class="tv-hud-key"><kbd>OK</kbd> ${tr('Звук')}</span>`;
+        } else if (el.closest('#tvPlayerOsd')) {
+          keysEl.innerHTML = `<span class="tv-hud-key"><kbd>▲▼◄►</kbd> ${tr('Меню')}</span><span class="tv-hud-key"><kbd>OK</kbd> ${tr('Нажать')}</span><span class="tv-hud-key"><kbd>Назад</kbd> ${tr('Скрыть')}</span>`;
+        } else {
+          keysEl.innerHTML = `<span class="tv-hud-key"><kbd>▲▼◄►</kbd> ${tr('Выбор')}</span><span class="tv-hud-key"><kbd>OK</kbd> ${tr('Открыть')}</span><span class="tv-hud-key"><kbd>${tr('Назад')}</kbd></span>`;
+        }
+      }
       hud.classList.add('is-visible');
     }
   }
@@ -8101,6 +8125,7 @@
     const selector = '.poster-card, .cw-card, .room-card, .cat-pill, .ep-btn, .z01-seg, .z01-seg-btn, .z01-opt, .tv-ctrl-btn, .tv-timeline-bar, .nav-item, .bnav-item, .side-tab, .cinema-preset-pill, .user-row, label.switch-ui, button, input:not([type="hidden"]):not([type="checkbox"])';
     return Array.from(document.querySelectorAll(selector)).filter(el => {
       if (!isElemVisible(el)) return false;
+      if (state.tvMode && (el.classList.contains('hero-peek') || el.classList.contains('hero-dot') || el.classList.contains('hero-arrow-btn'))) return false;
       const viewPage = el.closest('.view-page');
       if (viewPage && !viewPage.classList.contains('active')) return false;
       // Skip hidden OSD controls when video OSD is faded
@@ -8312,6 +8337,17 @@
         closeModal(topModal.id);
         return;
       }
+      if (state.tvMode && state.currentView === 'room' && !e.repeat) {
+        const osd = $('tvPlayerOsd');
+        const osdVisible = osd && !osd.classList.contains('hidden') && !osd.classList.contains('osd-faded');
+        if (osdVisible && osd.contains(document.activeElement) && !mainVideo.paused) {
+          // Back while OSD is open -> dismiss OSD cleanly back to Watch Mode (quick seek/volume)
+          e.preventDefault();
+          try { document.activeElement.blur(); } catch {}
+          hideTvOsdNow();
+          return;
+        }
+      }
       if (state.tvCinemaMode && !e.repeat) {
         e.preventDefault();
         toggleTvCinemaMode();
@@ -8386,21 +8422,33 @@
     };
     const dpadDir = dirMap[key] || dirMap[kc] || null;
 
-    // 2. If any modal is open OR we are in Catalog / Rooms / Saved / Friends view -> D-Pad navigates cards & buttons!
+    // 2. If any modal is open OR we are in Catalog / Rooms / Saved / Friends view OR focus is in ANY UI panel outside the video player -> D-Pad navigates cards & buttons!
     const hasLoadedStream = !!(state.room?.media?.streamUrl || state.room?.media?.youtubeId);
-    const inZ01OrOverlay = document.activeElement && (
-      document.activeElement.closest('#z01Panel') ||
-      document.activeElement.closest('#playerEmptyOverlay') ||
-      document.activeElement.closest('.room-topbar')
-    );
+    const activeElForZone = (document.activeElement && document.activeElement !== document.body)
+      ? document.activeElement
+      : (tvFocusState.el && isElemVisible(tvFocusState.el) ? tvFocusState.el : null);
+    const inUiPanelOutsidePlayer = !!(activeElForZone && (
+      activeElForZone.closest('#z01Panel') ||
+      activeElForZone.closest('#playerEmptyOverlay') ||
+      activeElForZone.closest('.room-topbar') ||
+      activeElForZone.closest('.nav-rail') ||
+      activeElForZone.closest('.topbar') ||
+      activeElForZone.closest('.room-sidebar')
+    ));
 
-    if (anyModalOpen || state.currentView !== 'room' || !hasLoadedStream || inZ01OrOverlay) {
+    if (anyModalOpen || state.currentView !== 'room' || !hasLoadedStream || inUiPanelOutsidePlayer) {
       if (dpadDir) {
         e.preventDefault();
         const moved = moveSpatialDpadFocus(dpadDir);
-        // If pressing UP at the top of #z01Panel in room view, jump back into player controls!
-        if (!moved && state.tvMode && dpadDir === 'up' && state.currentView === 'room' && hasLoadedStream && document.activeElement?.closest('#z01Panel')) {
-          wakeTvOsd(true);
+        // Smooth return from #z01Panel / .room-topbar / .nav-rail back into player OSD in room view
+        if (!moved && state.tvMode && state.currentView === 'room' && hasLoadedStream) {
+          if (dpadDir === 'up' && activeElForZone?.closest('#z01Panel')) {
+            wakeTvOsd(true);
+          } else if (dpadDir === 'down' && activeElForZone?.closest('.room-topbar, .topbar')) {
+            wakeTvOsd(true);
+          } else if (dpadDir === 'right' && activeElForZone?.closest('.nav-rail')) {
+            wakeTvOsd(true);
+          }
         }
         return;
       }
@@ -8428,12 +8476,14 @@
       return;
     }
 
-    // 3. Room Video Player Keyboard & D-Pad Shortcuts when video is active in Room view
+    // 3. Room Video Player Keyboard & D-Pad Shortcuts (Dual-Mode on Smart TV: Watch Mode vs Navigation Mode)
     if (state.currentView === 'room' && state.room && !anyModalOpen) {
       const osd = $('tvPlayerOsd');
+      const osdHidden = !osd || osd.classList.contains('hidden') || osd.classList.contains('osd-faded');
       const controlsRow = $('tvControlsRow');
-      const activeInControls = controlsRow && controlsRow.contains(document.activeElement);
+      const activeInControls = !!(controlsRow && controlsRow.contains(document.activeElement));
       const isTimelineFocused = document.activeElement === $('tvTimelineBar');
+      const isVolumeFocused = document.activeElement === $('tvMuteBtn') || document.activeElement === $('tvVolumeSlider');
 
       // Space or K: Play/Pause anytime in room (unless a specific button is focused and Enter was pressed)
       if (key === ' ' || key === 'Spacebar' || key.toLowerCase() === 'k') {
@@ -8445,9 +8495,15 @@
       }
 
       // Enter / OK on TV remote:
-      // - If a player control button is focused in TV mode, click it reliably (supports Android TV 23/66 & Tizen 29443)
-      // - If no specific button is focused (or body/video/timeline is focused), toggle Play/Pause & wake OSD!
+      // - In Smart TV Watch Mode (OSD hidden while playing): OK wakes OSD & enters Navigation Mode cleanly!
+      // - In Smart TV Navigation Mode (OSD open with button focused): OK clicks the focused control!
+      // - Otherwise (timeline/desktop): toggles Play/Pause!
       if (isTvSelectKey(e)) {
+        if (state.tvMode && osdHidden) {
+          e.preventDefault();
+          wakeTvOsd(true);
+          return;
+        }
         if (state.tvMode && activeInControls && document.activeElement && document.activeElement !== $('tvTimelineBar')) {
           e.preventDefault();
           document.activeElement.click();
@@ -8463,20 +8519,26 @@
       }
 
       // Left / Right Arrows:
-      // - If focused inside TV control buttons row, move focus Left/Right between buttons!
-      // - Otherwise (or if focused on timeline/video/body), seek -10s / +10s!
+      // - Watch Mode (OSD hidden) or Timeline focused -> instant seek -10s / +10s!
+      // - Navigation Mode (OSD open & button focused) -> move cleanly between player buttons, and escape Left to .nav-rail / Right to .room-sidebar!
       if (dpadDir === 'left') {
-        if (document.activeElement === $('tvVolumeSlider')) {
+        if (document.activeElement === $('tvVolumeSlider') && !state.tvMode) {
           e.preventDefault();
           adjustTvVolume(-0.05);
           return;
         }
-        if (state.tvMode && activeInControls && !isTimelineFocused) {
+        if (state.tvMode && !osdHidden && activeInControls && !isTimelineFocused) {
           e.preventDefault();
           const btns = Array.from(controlsRow.querySelectorAll('.tv-ctrl-btn')).filter(isElemVisible);
           const idx = btns.indexOf(document.activeElement);
-          if (idx > 0) setTvFocusedElement(btns[idx - 1], { scroll: false });
-          wakeTvOsd();
+          if (idx > 0) {
+            setTvFocusedElement(btns[idx - 1], { scroll: false });
+            wakeTvOsd();
+          } else if (!state.tvCinemaMode) {
+            // Left edge of player buttons -> jump straight to left menu (.nav-rail) to browse movies!
+            const navTarget = document.querySelector('.nav-rail .nav-item.active, .nav-rail .nav-item');
+            if (navTarget && isElemVisible(navTarget)) setTvFocusedElement(navTarget, { scroll: true });
+          }
           return;
         }
         e.preventDefault();
@@ -8485,17 +8547,22 @@
       }
 
       if (dpadDir === 'right') {
-        if (document.activeElement === $('tvVolumeSlider')) {
+        if (document.activeElement === $('tvVolumeSlider') && !state.tvMode) {
           e.preventDefault();
           adjustTvVolume(0.05);
           return;
         }
-        if (state.tvMode && activeInControls && !isTimelineFocused) {
+        if (state.tvMode && !osdHidden && activeInControls && !isTimelineFocused) {
           e.preventDefault();
           const btns = Array.from(controlsRow.querySelectorAll('.tv-ctrl-btn')).filter(isElemVisible);
           const idx = btns.indexOf(document.activeElement);
-          if (idx >= 0 && idx < btns.length - 1) setTvFocusedElement(btns[idx + 1], { scroll: false });
-          wakeTvOsd();
+          if (idx >= 0 && idx < btns.length - 1) {
+            setTvFocusedElement(btns[idx + 1], { scroll: false });
+            wakeTvOsd();
+          } else if (!state.tvCinemaMode) {
+            const sideTarget = document.querySelector('.room-sidebar .side-tab, .room-sidebar button');
+            if (sideTarget && isElemVisible(sideTarget)) setTvFocusedElement(sideTarget, { scroll: true });
+          }
           return;
         }
         e.preventDefault();
@@ -8503,13 +8570,16 @@
         return;
       }
 
-      // Down Arrow in Room:
-      // - In Smart TV mode, navigates D-pad focus; on desktop, always decreases volume smoothly
+      // Down / Up Arrows in Room:
+      // - Watch Mode (OSD hidden): instant volume -10% / +10% (keeps quick volume control!)
+      // - Volume button focused in Navigation Mode: Up/Down also adjusts volume +10% / -10%!
+      // - Navigation Mode (OSD open): freely moves between .room-topbar <-> #tvTimelineBar <-> #tvControlsRow <-> #z01Panel!
       if (dpadDir === 'down') {
-        if (state.tvMode) {
-          if (osd && (osd.classList.contains('hidden') || osd.classList.contains('osd-faded'))) {
+        if (state.tvMode && !osdHidden) {
+          if (isVolumeFocused) {
             e.preventDefault();
-            wakeTvOsd(true);
+            adjustTvVolume(-0.1);
+            wakeTvOsd(false);
             return;
           }
           if (isTimelineFocused) {
@@ -8526,6 +8596,10 @@
               return;
             }
           }
+          if (activeInControls) {
+            e.preventDefault();
+            return;
+          }
         }
         e.preventDefault();
         adjustTvVolume(-0.1);
@@ -8533,10 +8607,11 @@
       }
 
       if (dpadDir === 'up') {
-        if (state.tvMode) {
-          if (osd && (osd.classList.contains('hidden') || osd.classList.contains('osd-faded'))) {
+        if (state.tvMode && !osdHidden) {
+          if (isVolumeFocused) {
             e.preventDefault();
-            wakeTvOsd(true);
+            adjustTvVolume(0.1);
+            wakeTvOsd(false);
             return;
           }
           if (activeInControls) {
@@ -8547,7 +8622,12 @@
           }
           if (isTimelineFocused && !state.tvCinemaMode) {
             e.preventDefault();
-            setTvFocusedElement($('leaveRoomBtn'), { scroll: true });
+            const topTarget = $('leaveRoomBtn') || document.querySelector('.room-topbar button, .topbar button');
+            if (topTarget && isElemVisible(topTarget)) setTvFocusedElement(topTarget, { scroll: true });
+            return;
+          }
+          if (isTimelineFocused) {
+            e.preventDefault();
             return;
           }
         }
@@ -11479,7 +11559,7 @@
 
     function isAmbientAllowed() {
       if (!ambientEnabled) return false;
-      if (state.tvMode || prefersReducedMotion()) return false;
+      if (prefersReducedMotion()) return false;
       if (document.hidden || state.currentView !== 'room') return false;
       if (isPlayerOnlyFullscreen()) return false;
       if (state.room?.media?.streamType === 'youtube' || state.room?.media?.youtubeId) return false;
@@ -11654,7 +11734,7 @@
 
     function syncAmbientUiState() {
       const allowed = isAmbientAllowed();
-      const onFlag = ambientEnabled && !state.tvMode && !prefersReducedMotion();
+      const onFlag = ambientEnabled && !prefersReducedMotion();
       stageEl.classList.toggle('ambient-on', onFlag);
       document.body.classList.toggle('ambient-on', onFlag);
       document.body.classList.toggle('edge-blend-on', onFlag && edgeBlendEnabled);
@@ -11788,8 +11868,8 @@
         return;
       }
       ambientRaf = requestAnimationFrame(runAmbientRafTick);
-      // High refresh rate synced to vsync: ~25fps (40ms) on desktop, ~15fps (66ms) on mobile
-      const intervalMs = shouldUseCssBlurAmbient() ? 66 : 40;
+      // High refresh rate synced to vsync: ~25fps (40ms) on desktop, ~15fps (66ms) on mobile, ~11fps (90ms) on Smart TV
+      const intervalMs = state.tvMode ? 90 : (shouldUseCssBlurAmbient() ? 66 : 40);
       if (now - lastAmbientFrameAt < intervalMs) return;
       lastAmbientFrameAt = now;
       // Snappier EMA alpha at high fps so fast camera movement & Edge-Blend stay tightly locked with zero lag
