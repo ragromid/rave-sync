@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const rezka = require('./rezka');
 const kinogo = require('./kinogo');
 const filmcehennemi = require('./filmcehennemi');
+const turkdizi = require('./turkdizi');
 const filmpalast = require('./filmpalast');
 const vidsrc = require('./vidsrc');
 const origsubs = require('./origsubs');
@@ -422,6 +423,15 @@ async function getCatalogFeed(category = 'trending', page = 1, lang = 'ru') {
       break;
     case 'top_tv':
       data = await fetchTmdb('tv/top_rated', { page: p, language: tmdbLang });
+      forceType = 'tv';
+      break;
+    case 'turkish_tv':
+      data = await fetchTmdb('discover/tv', {
+        page: p,
+        language: tmdbLang,
+        with_original_language: 'tr',
+        sort_by: 'popularity.desc'
+      });
       forceType = 'tv';
       break;
     case 'anime':
@@ -1743,27 +1753,39 @@ async function getZ01Sources(movie, lang = 'ru') {
 
   // Strict language-matched source lists (hide any parser whose language doesn't match the page language!)
   if (prefLang === 'tr') {
+    const isTrOrigin = String(enrichedMovie.original_language || '').toLowerCase() === 'tr' ||
+      /[çğıöşüÇĞİÖŞÜ]/.test(String(enrichedMovie.original_title || enrichedMovie.title || ''));
+    const yerliSource = {
+      key: 'turkdizi',
+      name: 'Yerli Dizi',
+      fullName: 'Yerli Dizi (TR Resmi HD)',
+      badge: 'TR HD',
+      url: 'turkdizi://details',
+      show: true
+    };
+    const fcSource = {
+      key: 'filmcehennemi',
+      name: 'FilmCehennemi',
+      fullName: 'FilmCehennemi (TR)',
+      badge: 'FHD',
+      url: 'filmcehennemi://details',
+      show: true
+    };
+    const origSource = {
+      key: 'original_subs',
+      name: 'Orijinal + Altyazı',
+      fullName: 'Orijinal + Altyazı (TR Sub)',
+      badge: 'ORIG',
+      url: 'origsubs://details?lang=tr',
+      show: true
+    };
+    const trSources = isTrOrigin
+      ? [yerliSource, fcSource, origSource]
+      : [fcSource, yerliSource, origSource];
     return setCached(z01Cache, cacheKey, {
       movie: enrichedMovie,
       uid,
-      sources: [
-        {
-          key: 'filmcehennemi',
-          name: 'FilmCehennemi',
-          fullName: 'FilmCehennemi (TR)',
-          badge: 'FHD',
-          url: 'filmcehennemi://details',
-          show: true
-        },
-        {
-          key: 'original_subs',
-          name: 'Orijinal + Altyazı',
-          fullName: 'Orijinal + Altyazı (TR Sub)',
-          badge: 'ORIG',
-          url: 'origsubs://details?lang=tr',
-          show: true
-        }
-      ]
+      sources: trSources
     });
   }
 
@@ -3180,6 +3202,123 @@ async function handleOrigSubsStreamResolve({ url }) {
   });
 }
 
+async function handleTurkDiziBalancerQuery({ url, movie }) {
+  try {
+    const parsed = new URL(url.replace('turkdizi://', 'http://turkdizi.local/'));
+    const reqSeason = parseInt(parsed.searchParams.get('season') || '0', 10) || 0;
+    const reqMode = parsed.searchParams.get('mode') || '';
+
+    const data = await turkdizi.getTurkDiziDetails(movie, fetchTmdb);
+    if (!data) {
+      return { videos: [], seasons: [], voices: [], similars: [], error: 'Yerli dizi bilgisi bulunamadı.' };
+    }
+
+    const modes = Array.isArray(data.modes) && data.modes.length > 0
+      ? data.modes
+      : [{ id: 'yt', title: 'YouTube Resmi (HD)', kind: 'yt' }];
+    const activeMode = modes.find(m => m.id === reqMode) || modes[0];
+
+    if (data.isSeries && Array.isArray(data.seasons) && data.seasons.length > 0) {
+      const activeSeasonObj = (reqSeason > 0 && data.seasons.find(s => s.season === reqSeason)) || data.seasons[0];
+      const activeSeasonNum = activeSeasonObj.season;
+
+      const voices = modes.map((m, idx) => ({
+        index: idx,
+        title: m.title,
+        kind: m.kind,
+        groupTitle: 'Yerli Kaynak',
+        url: `turkdizi://episodes?season=${activeSeasonNum}&mode=${encodeURIComponent(m.id)}`,
+        active: m.id === activeMode.id
+      }));
+
+      const seasons = data.seasons.map((s, idx) => ({
+        index: idx,
+        title: `Сезон ${s.season}`,
+        season: s.season,
+        url: `turkdizi://episodes?season=${s.season}&mode=${encodeURIComponent(activeMode.id)}`,
+        active: s.season === activeSeasonNum
+      }));
+
+      const videos = (activeSeasonObj.episodes || []).map((ep, idx) => {
+        const q = new URLSearchParams();
+        q.set('mode', activeMode.id);
+        q.set('title', data.trTitle);
+        q.set('slug', data.slug || '');
+        if (data.showTvInfo?.showId) q.set('showId', data.showTvInfo.showId);
+        q.set('season', String(activeSeasonNum));
+        q.set('episode', String(ep.episode));
+        q.set('bolum', String(ep.absBolum || ep.episode));
+        return {
+          index: idx,
+          title: ep.title || `${ep.absBolum || ep.episode}. Bölüm`,
+          season: activeSeasonNum,
+          episode: ep.episode,
+          voice_name: activeMode.title,
+          quality: activeMode.id === 'showtv' ? 'FHD' : 'HD',
+          method: 'call',
+          url: `turkdizi://play?${q.toString()}`,
+          qualities: {},
+          subtitles: [],
+          streamType: activeMode.id === 'yt' ? 'youtube' : (activeMode.id === 'atv' ? 'mp4' : 'hls')
+        };
+      });
+
+      return { videos, seasons, voices, similars: [] };
+    }
+
+    // Turkish movie
+    const voices = modes.map((m, idx) => ({
+      index: idx,
+      title: m.title,
+      kind: m.kind,
+      groupTitle: 'Yerli Kaynak',
+      url: `turkdizi://movie?mode=${encodeURIComponent(m.id)}`,
+      active: m.id === activeMode.id
+    }));
+
+    const q = new URLSearchParams();
+    q.set('mode', activeMode.id);
+    q.set('title', data.trTitle);
+    q.set('slug', data.slug || '');
+    q.set('movie', '1');
+
+    return {
+      videos: [{
+        index: 0,
+        title: `${data.trTitle} (Türkçe)`,
+        season: 0,
+        episode: 0,
+        voice_name: activeMode.title,
+        quality: 'HD',
+        method: 'call',
+        url: `turkdizi://play?${q.toString()}`,
+        qualities: {},
+        subtitles: [],
+        streamType: activeMode.id === 'yt' ? 'youtube' : 'hls'
+      }],
+      seasons: [],
+      voices,
+      similars: []
+    };
+  } catch (e) {
+    return { videos: [], seasons: [], voices: [], similars: [], error: e.message || 'Yerli Dizi hatası' };
+  }
+}
+
+async function handleTurkDiziStreamResolve({ url }) {
+  const parsed = new URL(url.replace('turkdizi://', 'http://turkdizi.local/'));
+  return turkdizi.resolveTurkDiziStream({
+    mode: parsed.searchParams.get('mode') || 'yt',
+    title: parsed.searchParams.get('title') || '',
+    slug: parsed.searchParams.get('slug') || '',
+    showId: parsed.searchParams.get('showId') || '',
+    season: parseInt(parsed.searchParams.get('season') || '1', 10) || 1,
+    episode: parseInt(parsed.searchParams.get('episode') || '1', 10) || 1,
+    absBolum: parseInt(parsed.searchParams.get('bolum') || '1', 10) || 1,
+    isMovie: parsed.searchParams.get('movie') === '1'
+  });
+}
+
 async function queryZ01Balancer({ url, movie, uid, depth = 0, prevSeasons = [], prevVoices = [] }) {
   if (typeof url === 'string' && url.startsWith('rezka://')) {
     return handleRezkaBalancerQuery({ url, movie, prevSeasons, prevVoices });
@@ -3189,6 +3328,9 @@ async function queryZ01Balancer({ url, movie, uid, depth = 0, prevSeasons = [], 
   }
   if (typeof url === 'string' && url.startsWith('filmcehennemi://')) {
     return handleFilmcehennemiBalancerQuery({ url, movie });
+  }
+  if (typeof url === 'string' && url.startsWith('turkdizi://')) {
+    return handleTurkDiziBalancerQuery({ url, movie });
   }
   if (typeof url === 'string' && url.startsWith('filmpalast://')) {
     return handleFilmpalastBalancerQuery({ url, movie });
@@ -3400,6 +3542,9 @@ async function resolveZ01Stream({ url, method, headers, qualities, subtitles, ui
   }
   if (typeof url === 'string' && url.startsWith('filmcehennemi://play')) {
     return handleFilmcehennemiStreamResolve({ url });
+  }
+  if (typeof url === 'string' && url.startsWith('turkdizi://play')) {
+    return handleTurkDiziStreamResolve({ url });
   }
   if (typeof url === 'string' && url.startsWith('filmpalast://play')) {
     return handleFilmpalastStreamResolve({ url });

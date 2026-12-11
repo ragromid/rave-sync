@@ -5026,13 +5026,14 @@
       renderZ01Panel();
 
       const activeSource = state.z01.sources.find(s => s.key === state.z01.activeSourceKey);
-      const streamUrl = pickStreamUrl(resolved);
-      if (!streamUrl) {
+      const isYoutubeResolved = resolved.streamType === 'youtube' && !!resolved.youtubeId;
+      const streamUrl = isYoutubeResolved ? '' : pickStreamUrl(resolved);
+      if (!isYoutubeResolved && !streamUrl) {
         if (tryFallbackToNextBalancer()) return;
         setPlayerOverlay(true, false, 'Источник не вернул рабочую ссылку на поток. Выберите другой источник.');
         return;
       }
-      const isHlsResolved = /\.m3u8(\?|$)|\/manifests\/|manifest\.php/i.test(resolved.url || '') || String(resolved.url || '').includes('manifest.m3u8');
+      const isHlsResolved = !isYoutubeResolved && (/\.m3u8(\?|$)|\/manifests\/|manifest\.php/i.test(resolved.url || '') || String(resolved.url || '').includes('manifest.m3u8'));
 
       const newMedia = {
         type: 'z01',
@@ -5047,12 +5048,13 @@
         voiceName: item.voice_name || (state.z01.voices[state.z01.activeVoiceIdx]?.title) || '',
         quality: state.z01.activeQuality,
         qualities: state.z01.qualities,
-        needsProxy,
+        needsProxy: isYoutubeResolved ? false : needsProxy,
         rawUrl: resolved.url,
-        proxyUrl: resolved.proxyUrl,
+        proxyUrl: isYoutubeResolved ? '' : resolved.proxyUrl,
         recommendedUrl: resolved.recommendedUrl,
         streamUrl,
-        streamType: isHlsResolved ? 'hls' : (resolved.streamType || 'hls'),
+        youtubeId: isYoutubeResolved ? resolved.youtubeId : '',
+        streamType: isYoutubeResolved ? 'youtube' : (isHlsResolved ? 'hls' : (resolved.streamType || 'hls')),
         subtitles: resolved.subtitles || [],
         defaultSubtitle: resolved.defaultSubtitle || item.defaultSubtitle || ''
       };
@@ -8955,7 +8957,7 @@
       const isAlreadyPlayingSameMedia = isRejoin && state.loadedStreamKey && state.loadedStreamKey === streamKey;
 
       if (room.media.type === 'z01' && room.media.movie) {
-        if (room.media.streamUrl) {
+        if (room.media.streamUrl || room.media.youtubeId) {
           state.pendingRestoreState = null;
           if (isAlreadyPlayingSameMedia) {
             applyRemoteSync(room.playback, false);

@@ -1549,8 +1549,21 @@ app.post('/api/z01/resolve', async (req, res) => {
     ]).finally(() => {
       if (resolveTimer) clearTimeout(resolveTimer);
     });
-    if (!resolved || !resolved.url) {
+    if (!resolved || (!resolved.url && !resolved.youtubeId)) {
       return res.status(502).json({ error: 'Источник не вернул рабочую ссылку на видео' });
+    }
+    if (resolved.streamType === 'youtube' && resolved.youtubeId) {
+      return res.json({
+        url: resolved.url || `https://www.youtube.com/watch?v=${resolved.youtubeId}`,
+        youtubeId: resolved.youtubeId,
+        proxyUrl: '',
+        recommendedUrl: resolved.url || `https://www.youtube.com/watch?v=${resolved.youtubeId}`,
+        streamType: 'youtube',
+        qualities: {},
+        proxiedQualities: {},
+        subtitles: [],
+        defaultSubtitle: ''
+      });
     }
     const proxyUrl = buildProxyStreamUrl(resolved.url, resolved.headers);
     const proxiedQualities = {};

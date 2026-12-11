@@ -33,6 +33,7 @@
     'В тренде': 'Trendler',
     'Фильмы': 'Filmler',
     'Сериалы': 'Diziler',
+    'Турецкие': 'Yerli Diziler',
     'Аниме': 'Anime',
     'Мультфильмы': 'Animasyon',
     'Топ фильмов': 'En İyi Filmler',

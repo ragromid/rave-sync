@@ -31,6 +31,7 @@
     'В тренде': 'Trending',
     'Фильмы': 'Movies',
     'Сериалы': 'TV Shows',
+    'Турецкие': 'Turkish Series',
     'Аниме': 'Anime',
     'Мультфильмы': 'Animation',
     'Топ фильмов': 'Top Movies',
