@@ -5474,22 +5474,23 @@ body.tv-mode .hero-backdrop {
   transition: transform 0.14s ease-out, filter 0.14s ease !important;
 }
 body.tv-mode .poster-grid {
-  display: flex !important;
-  flex-wrap: wrap !important;
-  align-items: flex-start !important;
+  display: block !important;
+  font-size: 0 !important;
+  text-align: left !important;
   margin: 0 -10px !important;
   padding: 12px 0 32px !important;
-  font-size: 16px !important;
 }
 body.tv-mode .poster-card {
-  display: flex !important;
-  flex-direction: column !important;
-  flex: 0 0 23% !important;
-  width: 23% !important;
-  margin: 0 1% 26px !important;
+  display: inline-block !important;
+  vertical-align: top !important;
+  width: 22.8% !important;
+  min-width: 22.8% !important;
+  max-width: 22.8% !important;
+  margin: 0 1.1% 28px !important;
   padding: 0 !important;
-  box-sizing: border-box;
-  font-size: 16px;
+  box-sizing: border-box !important;
+  text-align: left !important;
+  font-size: 16px !important;
   overflow: visible !important;
   background: transparent !important;
   content-visibility: visible;
@@ -10279,7 +10280,6 @@ body.tv-mode .brand-name {
 body.tv-mode .nav-rail {
   width: 112px !important;
   padding: 18px 0 !important;
-  gap: 12px !important;
 }
 body.tv-mode .nav-item {
   width: 90px !important;
@@ -10287,11 +10287,23 @@ body.tv-mode .nav-item {
   border-radius: 14px !important;
   font-size: 13px !important;
   font-weight: 600 !important;
-  gap: 6px !important;
+  margin-bottom: 10px !important;
 }
 body.tv-mode .nav-item svg {
   width: 28px !important;
   height: 28px !important;
+  margin-bottom: 5px !important;
+}
+body.tv-mode .topbar-right > *,
+body.tv-mode .lang-switcher .lang-btn {
+  margin-left: 8px !important;
+}
+body.tv-mode .lang-btn,
+body.tv-mode .pro-nav-pill,
+body.tv-mode .user-chip {
+  font-size: 14px !important;
+  min-height: 40px !important;
+  padding: 6px 12px !important;
 }
 body.tv-mode .hero-peek,
 body.tv-mode .hero-dots,
@@ -10299,15 +10311,50 @@ body.tv-mode .hero-arrows {
   display: none !important;
 }
 body.tv-mode .hero-banner {
-  min-height: 320px !important;
-  height: 350px !important;
-  margin-bottom: 18px !important;
+  --hero-h: 360px !important;
+  height: 360px !important;
+  min-height: 360px !important;
+  max-height: 360px !important;
+  padding: 0 24px !important;
+  margin-bottom: 24px !important;
+  box-sizing: border-box !important;
+}
+body.tv-mode .hero-stage {
+  display: block !important;
+  width: 100% !important;
+  height: 360px !important;
+}
+body.tv-mode .hero-card {
+  display: flex !important;
+  width: 100% !important;
+  min-width: 100% !important;
+  max-width: 100% !important;
+  height: 360px !important;
+  border-radius: 18px !important;
+}
+body.tv-mode .hero-backdrop,
+body.tv-mode .hero-backdrop-prev {
+  position: absolute !important;
+  top: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  background-size: cover !important;
+  background-position: center 20% !important;
+}
+body.tv-mode .hero-stage-inner {
+  width: 100% !important;
+  max-width: 780px !important;
+  padding: 24px 36px 28px !important;
 }
 body.tv-mode .hero-title {
   font-size: 36px !important;
   line-height: 1.15 !important;
 }
-body.tv-mode .hero-desc {
+body.tv-mode .hero-desc,
+body.tv-mode .hero-overview {
   font-size: 17px !important;
   line-height: 1.45 !important;
 }
@@ -10323,18 +10370,25 @@ body.tv-mode .section-title {
   font-weight: 700 !important;
 }
 body.tv-mode .category-bar {
-  padding: 8px 0 14px !important;
-  gap: 10px !important;
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  overflow-x: auto !important;
+  padding: 8px 0 16px !important;
 }
 body.tv-mode .cat-pill {
+  flex: 0 0 auto !important;
   padding: 12px 22px !important;
+  margin-right: 12px !important;
   font-size: 16px !important;
   border-radius: 999px !important;
-  gap: 8px !important;
+}
+body.tv-mode .cat-pill:last-child {
+  margin-right: 0 !important;
 }
 body.tv-mode .cat-ico {
   width: 18px !important;
   height: 18px !important;
+  margin-right: 8px !important;
 }
 body.tv-mode .z01-seg,
 body.tv-mode .z01-seg-btn,
@@ -10374,23 +10428,62 @@ body.tv-mode .tv-timeline-track {
   height: 10px !important;
 }
 
-/* Legacy Chrome 49-83 safe horizontal Continue Watching cards on TV */
+/* Legacy Chrome 49-83 / Samsung Tizen safe horizontal Continue Watching cards on TV */
+body.tv-mode .continue-watching-strip,
 body.tv-mode .cw-track {
   display: flex !important;
   flex-wrap: nowrap !important;
   overflow-x: auto !important;
-  padding: 12px 8px 16px !important;
+  padding: 12px 4px 18px !important;
 }
 body.tv-mode .cw-card {
-  flex: 0 0 320px !important;
-  width: 320px !important;
+  display: block !important;
+  flex: 0 0 310px !important;
+  width: 310px !important;
+  min-width: 310px !important;
+  max-width: 310px !important;
   margin-right: 18px !important;
 }
 body.tv-mode .cw-card:last-child {
   margin-right: 0 !important;
 }
+body.tv-mode .cw-thumb {
+  display: block !important;
+  width: 100% !important;
+  height: 0 !important;
+  padding-bottom: 56.25% !important;
+  aspect-ratio: auto !important;
+  position: relative !important;
+  overflow: hidden !important;
+  background-size: cover !important;
+  background-position: center center !important;
+}
+body.tv-mode .cw-thumb::after {
+  top: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  left: 0 !important;
+}
+body.tv-mode .cw-meta {
+  padding: 10px 14px 12px !important;
+}
 body.tv-mode .cw-title {
   font-size: 17px !important;
+}
+body.tv-mode .cw-sub {
+  font-size: 14px !important;
+  margin-top: 4px !important;
+}
+body.tv-mode .modal-sim-card {
+  flex: 0 0 148px !important;
+  width: 148px !important;
+  min-width: 148px !important;
+  max-width: 148px !important;
+  margin-right: 14px !important;
+}
+body.tv-mode .modal-sim-card img {
+  width: 148px !important;
+  height: 222px !important;
 }
 
 /* ================= NATIVE OBSIDIAN CINEMA TV FOCUS SYSTEM ================= */
