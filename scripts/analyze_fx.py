@@ -694,15 +694,25 @@ def detect_video_cues(rgb_path: str, time_offset: float = 0.0, video_fps: float 
                 + ((g - prev_rgb[1]) / 255.0) ** 2
                 + ((b - prev_rgb[2]) / 255.0) ** 2
             )
-            # True momentary flash MUST drop back down within 1.5s (rejects dark->daylight scene cuts!)
-            next_end = min(n_frames, i + int(round(video_fps * 1.5)) + 1)
-            min_after = float(np.min(lumas[i + 1 : next_end])) if i + 1 < next_end else luma
-            drop_after = luma - min_after
-            is_transient_spike = (dluma >= 0.28 and luma >= 0.48 and drop_after >= 0.20)
+            # True momentary flash MUST drop back down at the next distinct keyframe (within up to 8s, since -skip_frame nokey repeats keyframes every 2-8s)
+            prev_luma = float(lumas[i - 1])
+            next_distinct_luma = luma
+            max_look = min(n_frames, i + int(round(video_fps * 8.0)) + 1)
+            for j in range(i + 1, max_look):
+                if abs(float(lumas[j]) - luma) >= 0.03:
+                    next_distinct_luma = float(lumas[j])
+                    break
+            drop_after = luma - next_distinct_luma
+            is_transient_spike = (
+                dluma >= 0.28
+                and luma >= 0.48
+                and prev_luma <= 0.38
+                and (drop_after >= 0.18 or (dluma >= 0.42 and luma >= 0.72))
+            )
 
             if is_transient_spike and (t - last_flash_t >= 2.2):
                 last_flash_t = t
-                is_cold = (b >= r * 0.98 and luma >= 0.62 and drop_after >= 0.28)
+                is_cold = (b >= r * 0.96 and luma >= 0.58 and (drop_after >= 0.22 or prev_luma <= 0.24))
                 video_cues.append({
                     "start": t,
                     "end": t + (0.65 if is_cold else 0.42),
@@ -848,15 +858,16 @@ def balance_cues_across_movie(cues, duration: float, max_total: int = 3000):
     return kept[:max_total]
 
 
-def write_webvtt(cues, out_path: str, duration: float, is_final: bool = True, model_names: list = None):
+def write_webvtt(cues, out_path: str, duration: float, is_final: bool = True, model_names: list = None, coverage: str = ""):
     balanced = balance_cues_across_movie(list(cues), duration, max_total=3000)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     tmp_path = f"{out_path}.{os.getpid()}.tmp"
-    tag = "v4.1" if is_final else "v4.1-partial"
+    tag = "v4.2" if is_final else "v4.2-partial"
     models_str = ",".join(model_names or []) or "dsp"
+    cov_str = f" coverage={coverage}" if coverage else ""
     with open(tmp_path, "w", encoding="utf-8") as f:
         f.write("WEBVTT\n")
-        f.write(f"NOTE oulo-fx {tag} models={models_str} cues={len(balanced)} duration={round(duration, 1)}\n\n")
+        f.write(f"NOTE oulo-fx {tag} models={models_str} cues={len(balanced)}{cov_str} duration={round(duration, 1)}\n\n")
         for c in balanced:
             st = fmt_vtt_time(c["start"])
             en = fmt_vtt_time(max(c["start"] + 0.18, c["end"]))
@@ -1104,6 +1115,7 @@ def main():
             total_ai_cues = 0
             completed_chunks = 0
             ok_chunks = 0
+            failed_chunks = []
             first_err = ""
             vtt_lock = threading.Lock()
             last_prog_emit = [0.0]
@@ -1114,52 +1126,95 @@ def main():
                     return
                 last_prog_emit[0] = now
                 done_sec = sum(progress_map.values())
-                pct = int(min(96, max(3, round((done_sec / max(1.0, total_sec)) * 96.0))))
+                pct = int(min(94, max(3, round((done_sec / max(1.0, total_sec)) * 94.0))))
                 emit_progress(pct, min(done_sec, total_sec), total_sec, "scanning", len(all_cues), len(all_cues) > 0)
 
-            workers = max(1, min(int(args.workers or 3), num_chunks))
+            workers = max(1, min(int(args.workers or 2), num_chunks))
+
+            def _run_staggered(idx, st, clen):
+                if idx < workers:
+                    time.sleep(idx * 0.45)
+                return run_chunk_worker(
+                    idx, st, clen,
+                    args.url, args.referer, args.ua, tmp_dir,
+                    progress_map, emit_live_scan_progress,
+                    ai_models, clip_fps, 150, args.origin,
+                )
+
             with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-                futures = [
-                    ex.submit(
-                        run_chunk_worker,
-                        idx, st, clen,
-                        args.url, args.referer, args.ua, tmp_dir,
-                        progress_map, emit_live_scan_progress,
-                        ai_models, clip_fps, 150, args.origin,
-                    )
+                fut_map = {
+                    ex.submit(_run_staggered, idx, st, clen): (idx, st, clen)
                     for (idx, st, clen) in chunks
-                ]
-                for fut in concurrent.futures.as_completed(futures):
+                }
+                for fut in concurrent.futures.as_completed(fut_map):
+                    chunk_tuple = fut_map[fut]
                     res = fut.result()
                     completed_chunks += 1
                     with vtt_lock:
                         if res.get("ok"):
                             ok_chunks += 1
-                        elif res.get("err") and not first_err:
-                            first_err = res["err"]
+                            all_cues.extend(res["cues"])
+                            total_audio_cues += res["audioCues"]
+                            total_video_cues += res["videoCues"]
+                            total_ai_cues += res["aiCues"]
+                        else:
+                            failed_chunks.append(chunk_tuple)
+                            if res.get("err") and not first_err:
+                                first_err = res["err"]
+                            progress_map[chunk_tuple[0]] = 0.0
+                        if all_cues:
+                            cur_count = write_webvtt(all_cues, args.out, total_sec, is_final=False, model_names=model_names, coverage=f"{ok_chunks}/{num_chunks}")
+                        else:
+                            cur_count = 0
+                        done_sec = min(total_sec, sum(progress_map.values()))
+                        pct = int(min(95, max(5, round((done_sec / max(1.0, total_sec)) * 95.0))))
+                        emit_progress(pct, done_sec, total_sec, "scanning", cur_count, cur_count > 0)
+
+            # Retry failed chunks sequentially with gentle pacing (avoids CDN parallel-connection rate limits!)
+            if failed_chunks and (time.monotonic() - t_start) < 250.0:
+                failed_chunks.sort(key=lambda x: x[0])
+                consecutive_fails = 0
+                for (idx, st, clen) in failed_chunks:
+                    if (time.monotonic() - t_start) > 275.0 or consecutive_fails >= 4:
+                        break
+                    time.sleep(1.2)
+                    res = run_chunk_worker(
+                        idx, st, clen,
+                        args.url, args.referer, args.ua, tmp_dir,
+                        progress_map, emit_live_scan_progress,
+                        ai_models, clip_fps, 120, args.origin,
+                    )
+                    if res.get("ok"):
+                        consecutive_fails = 0
+                        ok_chunks += 1
                         all_cues.extend(res["cues"])
                         total_audio_cues += res["audioCues"]
                         total_video_cues += res["videoCues"]
                         total_ai_cues += res["aiCues"]
-                        is_last = (completed_chunks >= num_chunks)
-                        if all_cues:
-                            cur_count = write_webvtt(all_cues, args.out, total_sec, is_final=is_last, model_names=model_names)
-                        else:
-                            cur_count = 0
+                        cur_count = write_webvtt(all_cues, args.out, total_sec, is_final=False, model_names=model_names, coverage=f"{ok_chunks}/{num_chunks}")
                         done_sec = min(total_sec, sum(progress_map.values()))
-                        pct = 100 if is_last else int(min(98, max(5, round((done_sec / max(1.0, total_sec)) * 97.0))))
-                        emit_progress(pct, done_sec, total_sec, "done" if is_last else "scanning", cur_count, cur_count > 0)
+                        pct = int(min(98, max(5, round((done_sec / max(1.0, total_sec)) * 98.0))))
+                        emit_progress(pct, done_sec, total_sec, "scanning", cur_count, cur_count > 0)
+                    else:
+                        consecutive_fails += 1
+                        if res.get("err") and not first_err:
+                            first_err = res["err"]
 
-            if ok_chunks == 0:
+            min_required_chunks = max(1, int(math.ceil(num_chunks * 0.55)))
+            if ok_chunks < min_required_chunks:
                 try:
                     if os.path.exists(args.out):
                         os.unlink(args.out)
                 except Exception:
                     pass
-                print(json.dumps({"ok": False, "error": first_err or "ffmpeg_failed_to_read_stream"}), flush=True)
+                print(json.dumps({
+                    "ok": False,
+                    "error": f"incomplete_stream_read ({ok_chunks}/{num_chunks} chunks): {first_err or 'cdn_rate_limited'}"
+                }), flush=True)
                 sys.exit(1)
 
-            count = write_webvtt(all_cues, args.out, total_sec, is_final=True, model_names=model_names)
+            count = write_webvtt(all_cues, args.out, total_sec, is_final=True, model_names=model_names, coverage=f"{ok_chunks}/{num_chunks}")
+            emit_progress(100, total_sec, total_sec, "done", count, count > 0)
             elapsed = round(time.monotonic() - t_start, 2)
             print(json.dumps({
                 "ok": True,

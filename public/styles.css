@@ -7910,6 +7910,27 @@ body.in-room-view[data-pic-preset="oled"] .yt-cinematics-canvas-full.active {
   background: #ffd166;
   opacity: 0.75;
 }
+.tv-fx-dot.fx-stereo_sweep {
+  background: #a78bfa;
+  opacity: 0.8;
+}
+.tv-fx-dot.fx-atmo-rain,
+.tv-fx-dot.fx-atmo-ocean {
+  background: #38bdf8;
+  opacity: 0.65;
+}
+.tv-fx-dot.fx-atmo-snow {
+  background: #bae6fd;
+  opacity: 0.7;
+}
+.tv-fx-dot.fx-atmo-fire {
+  background: #fb923c;
+  opacity: 0.72;
+}
+.tv-fx-dot.fx-atmo-horror {
+  background: #f43f5e;
+  opacity: 0.68;
+}
 
 .fx-action-row {
   display: grid;

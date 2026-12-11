@@ -12607,19 +12607,30 @@
       markersBox.innerHTML = '';
       const cues = textTrack.cues;
       const SLOTS = 240;
-      const rank = { jumpscare: 5, lightning: 4, explosion: 4, heartbeat: 3, flash: 2, gunshot: 1 };
+      const rank = {
+        jumpscare: 6,
+        lightning: 5,
+        explosion: 4,
+        heartbeat: 4,
+        flash: 3,
+        gunshot: 3,
+        stereo_sweep: 2,
+        atmosphere: 1
+      };
       const slots = new Array(SLOTS);
       for (let i = 0; i < cues.length; i++) {
         let data = null;
         try { data = JSON.parse(cues[i].text); } catch { continue; }
         const t = String(data?.type || '');
+        if (t === 'atmosphere' && (!data.mode || data.mode === 'neutral')) continue;
         const r = rank[t] || 0;
         if (!r) continue;
         const pct = Math.max(0, Math.min(100, (cues[i].startTime / dur) * 100));
         const slotIdx = Math.min(SLOTS - 1, Math.floor((pct / 100) * SLOTS));
         const cur = slots[slotIdx];
         if (!cur || r > cur.r || (r === cur.r && (Number(data.intensity) || 0) > cur.intensity)) {
-          slots[slotIdx] = { type: t, pct, r, intensity: Number(data.intensity) || 0.7 };
+          const cls = t === 'atmosphere' ? `atmo-${String(data.mode || 'rain')}` : t;
+          slots[slotIdx] = { type: cls, pct, r, intensity: Number(data.intensity) || 0.7 };
         }
       }
       const frag = document.createDocumentFragment();

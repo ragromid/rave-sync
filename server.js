@@ -2347,10 +2347,12 @@ function inspectFxCacheFile(filePath) {
   }
   try {
     const content = fs.readFileSync(filePath, 'utf8');
-    const head = content.slice(0, 160);
-    const stale = /NOTE oulo-fx v(?:2|3|4(?:\s|-))/.test(head);
+    const head = content.slice(0, 200);
+    const stale = /NOTE oulo-fx v(?:2|3|4(?:\.1)?(?:\s|-))/.test(head);
+    const covMatch = head.match(/coverage=(\d+)\/(\d+)/);
+    const lowCoverage = !!(covMatch && Number(covMatch[2]) > 0 && (Number(covMatch[1]) / Number(covMatch[2])) < 0.55);
     const cueCount = countVttCues(content);
-    if (cueCount <= 0) {
+    if (cueCount <= 0 || lowCoverage) {
       return { valid: false, stale: true, cueCount: 0 };
     }
     return { valid: !stale, stale, cueCount };
@@ -2522,7 +2524,7 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
       totalSec: durationHint > 0 ? durationHint : 0,
       stage: 'scanning'
     });
-    const pyArgs = [scriptPath, '--url', targetInput, '--out', filePath, '--workers', '3'];
+    const pyArgs = [scriptPath, '--url', targetInput, '--out', filePath, '--workers', '2'];
     if (referer) pyArgs.push('--referer', referer);
     if (origin) pyArgs.push('--origin', origin);
     if (userAgent) pyArgs.push('--ua', userAgent);
@@ -2597,6 +2599,7 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
           console.error('[FX] empty analysis for', hash, 'stderr:', stderr.slice(0, 300));
           fxJobs.set(hash, { status: 'error', error: errMsg });
         } else {
+          console.log('[FX] ready', hash, `cues=${cueCount}`, lastSummaryLine.slice(0, 180));
           fxJobs.set(hash, { status: 'ready', cueCount, duration, progress: 100, finishedAt: Date.now() });
         }
       } else {
