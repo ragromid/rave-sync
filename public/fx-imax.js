@@ -330,12 +330,12 @@ class OuloImaxOpticsEngine {
     ctx.save();
 
     // 1) Wide soft anamorphic lens glow ribbon
-    const softH = Math.max(10, ch * 0.028);
+    const softH = Math.max(14, ch * 0.036);
     const softGrad = ctx.createLinearGradient(cx - softHalfW, cy, cx + softHalfW, cy);
     softGrad.addColorStop(0, `rgba(${r},${g},${b},0)`);
-    softGrad.addColorStop(0.28, `rgba(${r},${g},${b},${(alpha * 0.14).toFixed(3)})`);
-    softGrad.addColorStop(0.5, `rgba(${r},${g},${b},${(alpha * 0.30).toFixed(3)})`);
-    softGrad.addColorStop(0.72, `rgba(${r},${g},${b},${(alpha * 0.14).toFixed(3)})`);
+    softGrad.addColorStop(0.28, `rgba(${r},${g},${b},${(alpha * 0.18).toFixed(3)})`);
+    softGrad.addColorStop(0.5, `rgba(${r},${g},${b},${(alpha * 0.36).toFixed(3)})`);
+    softGrad.addColorStop(0.72, `rgba(${r},${g},${b},${(alpha * 0.18).toFixed(3)})`);
     softGrad.addColorStop(1, `rgba(${r},${g},${b},0)`);
 
     ctx.fillStyle = softGrad;
@@ -343,8 +343,8 @@ class OuloImaxOpticsEngine {
     ctx.ellipse(cx, cy, softHalfW, softH, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 2) Razor-sleek horizontal anamorphic core line (signature Panavision streak)
-    const coreH = Math.max(1.8, ch * 0.0052);
+    // 2) Luminous horizontal anamorphic core line (diffused by GPU optical blur)
+    const coreH = Math.max(3.2, ch * 0.0085);
     const coreGrad = ctx.createLinearGradient(cx - streakHalfW, cy, cx + streakHalfW, cy);
     coreGrad.addColorStop(0, `rgba(${r},${g},${b},0)`);
     coreGrad.addColorStop(0.22, `rgba(${r},${g},${b},${(alpha * 0.42).toFixed(3)})`);
