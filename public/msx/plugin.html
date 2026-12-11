@@ -9,7 +9,7 @@
       var origin = (window.location && window.location.origin && window.location.origin !== 'null')
         ? window.location.origin
         : 'https://oulo.duckdns.org';
-      var appUrl = origin + '/?msx=1&tv=1';
+      var appUrl = origin + '/?msx=1&tv=1&_t=' + Date.now();
       var launched = false;
 
       function launchDirect() {

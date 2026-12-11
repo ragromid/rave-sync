@@ -10319,6 +10319,7 @@ body.tv-mode .hero-banner {
   margin-bottom: 24px !important;
   box-sizing: border-box !important;
 }
+body.tv-mode .hero-carousel-stage,
 body.tv-mode .hero-stage {
   display: block !important;
   width: 100% !important;
@@ -10326,6 +10327,7 @@ body.tv-mode .hero-stage {
 }
 body.tv-mode .hero-card {
   display: flex !important;
+  align-items: flex-end !important;
   width: 100% !important;
   min-width: 100% !important;
   max-width: 100% !important;
@@ -10333,7 +10335,9 @@ body.tv-mode .hero-card {
   border-radius: 18px !important;
 }
 body.tv-mode .hero-backdrop,
-body.tv-mode .hero-backdrop-prev {
+body.tv-mode .hero-backdrop-prev,
+body.tv-mode .hero-gradient,
+body.tv-mode .hero-vignette {
   position: absolute !important;
   top: 0 !important;
   right: 0 !important;
@@ -10341,6 +10345,9 @@ body.tv-mode .hero-backdrop-prev {
   left: 0 !important;
   width: 100% !important;
   height: 100% !important;
+}
+body.tv-mode .hero-backdrop,
+body.tv-mode .hero-backdrop-prev {
   background-size: cover !important;
   background-position: center 20% !important;
 }
@@ -10450,8 +10457,9 @@ body.tv-mode .cw-card:last-child {
 body.tv-mode .cw-thumb {
   display: block !important;
   width: 100% !important;
-  height: 0 !important;
-  padding-bottom: 56.25% !important;
+  height: 174px !important;
+  min-height: 174px !important;
+  padding-bottom: 0 !important;
   aspect-ratio: auto !important;
   position: relative !important;
   overflow: hidden !important;
@@ -10463,6 +10471,51 @@ body.tv-mode .cw-thumb::after {
   right: 0 !important;
   bottom: 0 !important;
   left: 0 !important;
+}
+
+/* Final high-priority TV poster grid lock (beats any earlier grid/aspect-ratio rules on Tizen/WebOS/MSX) */
+body.tv-mode .poster-grid {
+  display: block !important;
+  font-size: 0 !important;
+  text-align: left !important;
+  margin: 0 -10px !important;
+  padding: 12px 0 36px !important;
+}
+body.tv-mode .poster-card {
+  display: inline-block !important;
+  vertical-align: top !important;
+  width: 22.8% !important;
+  min-width: 22.8% !important;
+  max-width: 22.8% !important;
+  margin: 0 1.1% 28px !important;
+  padding: 0 !important;
+  box-sizing: border-box !important;
+  text-align: left !important;
+  font-size: 16px !important;
+  overflow: visible !important;
+  background: transparent !important;
+}
+body.tv-mode .poster-art {
+  display: block !important;
+  width: 100% !important;
+  height: 0 !important;
+  padding-bottom: 150% !important;
+  aspect-ratio: auto !important;
+  position: relative !important;
+  overflow: hidden !important;
+  border-radius: 14px !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.08) !important;
+  background: #141821 !important;
+}
+body.tv-mode .poster-art img {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  object-position: center center !important;
+  display: block !important;
 }
 body.tv-mode .cw-meta {
   padding: 10px 14px 12px !important;

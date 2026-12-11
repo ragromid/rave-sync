@@ -2993,8 +2993,9 @@
 
     const frag = document.createDocumentFragment();
     for (const item of items) {
-      const card = document.createElement('button');
-      card.type = 'button';
+      // Use <div role="button"> instead of <button>: old Chromium/Tizen LayoutButton shrinks block children to text width!
+      const card = document.createElement('div');
+      card.setAttribute('role', 'button');
       card.className = 'poster-card tv-focusable';
       card.tabIndex = 0;
       card.setAttribute('aria-label', item.title || 'Фильм');
@@ -14498,11 +14499,19 @@
     wrap.classList.remove('hidden');
     grid.innerHTML = '';
     items.forEach(item => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
+      const btn = document.createElement('div');
+      btn.setAttribute('role', 'button');
+      btn.tabIndex = 0;
       btn.className = 'modal-sim-card';
       btn.innerHTML = `<img src="${esc(item.poster)}" alt="${esc(item.title)}" loading="lazy" /><span>${esc(item.title)}</span>`;
       btn.addEventListener('click', () => openMovieModal(item));
+      btn.addEventListener('keydown', (e) => {
+        if (isTvSelectKey(e)) {
+          e.preventDefault();
+          e.stopPropagation();
+          openMovieModal(item);
+        }
+      });
       grid.appendChild(btn);
     });
   }
@@ -14551,8 +14560,9 @@
       const pct = prog.duration > 0 ? Math.min(98, Math.max(4, Math.round((prog.currentTime / prog.duration) * 100))) : 25;
       const badge = formatResumeBadge(prog, isTv);
       const thumb = sizeTmdbImg(movie.backdrop || movie.poster || '', 'w500');
-      const card = document.createElement('button');
-      card.type = 'button';
+      const card = document.createElement('div');
+      card.setAttribute('role', 'button');
+      card.tabIndex = 0;
       card.className = 'cw-card tv-focusable';
       card.innerHTML = `
         <div class="cw-thumb" style="${thumb ? `background-image:url('${esc(thumb)}')` : ''}">
@@ -14566,6 +14576,13 @@
         </div>
       `;
       card.addEventListener('click', () => openMovieModal(movie));
+      card.addEventListener('keydown', (e) => {
+        if (isTvSelectKey(e)) {
+          e.preventDefault();
+          e.stopPropagation();
+          openMovieModal(movie);
+        }
+      });
       strip.appendChild(card);
     });
   }
