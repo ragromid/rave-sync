@@ -10115,8 +10115,8 @@ body.tv-mode .fx-viewport-layers {
   pointer-events: none;
   z-index: 3;
   mix-blend-mode: screen;
-  -webkit-filter: blur(10px) saturate(1.32);
-  filter: blur(10px) saturate(1.32);
+  -webkit-filter: blur(8px) saturate(1.28);
+  filter: blur(8px) saturate(1.28);
   opacity: 0;
   transition: opacity 0.25s ease;
 }

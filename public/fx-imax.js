@@ -1,14 +1,16 @@
-// oulo PRO — IMAX Action Zoom & Optical Anamorphic Lens Flares Engine
+// oulo PRO — IMAX Action Zoom & Multi-Optics Cinema Lens Flares Engine
 // 100% artifact-free, zero ML downloads, pure GPU 60fps cinema optics:
 // 1) Spring-damped IMAX Action Zoom & Impact Breathing on explosions, bass & high-tension sequences
-// 2) Authentic Panavision Anamorphic horizontal light streaks tracked from real specular highlights
-//    in the video (ignoring flat skies & subtitles) + synchronized with 4D AI cues (works even without CORS)
+// 2) 5 organic cinema lens flare archetypes with randomized sizes, angles, chromatic shifts,
+//    hexagonal/circular axis-tracked bokeh ghosts, and subtle atmospheric shimmer — never scripted
 
 const PROBE_W = 48;
 const PROBE_H = 27;
 const PROBE_INTERVAL_MS = 90; // ~11fps specular highlight scan
-const LIVE_FLARE_COOLDOWN_MS = 3800; // Wait at least 3.8s after a live flare fades before triggering another
-const BURST_FLARE_COOLDOWN_MS = 4800; // Wait at least 4.8s between cue-driven flare bursts
+const LIVE_FLARE_COOLDOWN_MS = 3800;
+const BURST_FLARE_COOLDOWN_MS = 4800;
+
+const FLARE_STYLES = ['anamorphic', 'starburst', 'diagonal', 'halo_ring', 'promist'];
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : (v > hi ? hi : v);
@@ -16,6 +18,10 @@ function clamp(v, lo, hi) {
 
 function lerp(a, b, t) {
   return a + (b - a) * t;
+}
+
+function rand(lo, hi) {
+  return lo + Math.random() * (hi - lo);
 }
 
 class OuloImaxOpticsEngine {
@@ -29,6 +35,7 @@ class OuloImaxOpticsEngine {
     this.rafId = 0;
     this.lastFrameTs = 0;
     this.lastProbeTs = 0;
+    this.lastStyle = '';
 
     // Tiny specular highlight probe (zero CPU overhead)
     this.probeCanvas = document.createElement('canvas');
@@ -38,9 +45,15 @@ class OuloImaxOpticsEngine {
     this.corsCheckedSrc = '';
     this.corsBlocked = false;
 
-    // Single tasteful tracked optical highlight slot
+    // Single tasteful tracked optical highlight slot with per-appearance organic DNA
     this.liveFlares = [
-      { x: 0.5, y: 0.42, tx: 0.5, ty: 0.42, alpha: 0, targetAlpha: 0, r: 105, g: 205, b: 255, tr: 105, tg: 205, tb: 255, width: 0.62 }
+      {
+        x: 0.5, y: 0.42, tx: 0.5, ty: 0.42,
+        alpha: 0, targetAlpha: 0,
+        r: 105, g: 205, b: 255, tr: 105, tg: 205, tb: 255,
+        width: 0.62,
+        dna: this.createFlareDna('anamorphic')
+      }
     ];
     this.liveHoldCount = 0;
     this.liveFlareActive = false;
@@ -61,6 +74,49 @@ class OuloImaxOpticsEngine {
     this.tickBound = this.tick.bind(this);
   }
 
+  pickNextStyle(preferredPool = null) {
+    const pool = Array.isArray(preferredPool) && preferredPool.length ? preferredPool : FLARE_STYLES;
+    const filtered = pool.length > 1 ? pool.filter(s => s !== this.lastStyle) : pool;
+    const chosen = filtered[Math.floor(Math.random() * filtered.length)] || 'anamorphic';
+    this.lastStyle = chosen;
+    return chosen;
+  }
+
+  createFlareDna(style = null) {
+    const st = style || this.pickNextStyle();
+    const ghostCount = st === 'halo_ring' ? Math.floor(rand(3, 6)) : Math.floor(rand(1, 4));
+    const ghosts = [];
+    for (let i = 0; i < ghostCount; i++) {
+      // Position along optical lens axis: negative = opposite side of center, positive = same side
+      const axisT = rand(-1.15, 0.45);
+      ghosts.push({
+        t: Math.abs(axisT) < 0.16 ? (axisT < 0 ? -0.35 : 0.35) : axisT,
+        radius: rand(0.016, 0.056),
+        alpha: rand(0.08, 0.22),
+        shape: Math.random() < 0.45 ? 'hex' : (Math.random() < 0.5 ? 'ring' : 'disc'),
+        hueShift: Math.floor(rand(-28, 32)),
+        aspect: rand(0.72, 1.38)
+      });
+    }
+    return {
+      style: st,
+      scale: rand(0.62, 1.32),
+      tilt: st === 'diagonal'
+        ? (Math.random() < 0.5 ? 1 : -1) * rand(0.18, 0.62)
+        : rand(-0.075, 0.075),
+      rayCount: Math.random() < 0.5 ? 6 : 8,
+      rayRot: rand(0, Math.PI / 3),
+      rayAsym: rand(0.42, 0.72),
+      chromaSplit: rand(0.008, 0.026),
+      aspect: rand(0.74, 1.48),
+      shimmerPhase: rand(0, Math.PI * 2),
+      shimmerFreq: rand(2.2, 4.8),
+      ringRadius: rand(0.14, 0.30),
+      ringSpan: rand(0.95, 1.85),
+      ghosts
+    };
+  }
+
   attach({ video, wrapper, canvas }) {
     this.video = video;
     this.wrapper = wrapper;
@@ -72,7 +128,6 @@ class OuloImaxOpticsEngine {
     if (!this.canvas || !this.wrapper) return;
     const rect = this.wrapper.getBoundingClientRect();
     if (rect.width < 40 || rect.height < 40) return;
-    // Half-res optical canvas is silky-smooth for glowing streaks at 4x lower fill-rate cost
     const outW = Math.min(1280, Math.max(360, Math.round(rect.width * 0.75)));
     const outH = Math.min(720, Math.max(200, Math.round(rect.height * 0.75)));
     if (this.canvas.width !== outW || this.canvas.height !== outH) {
@@ -136,13 +191,19 @@ class OuloImaxOpticsEngine {
   }
 
   tintAnamorphicColor(r, g, b) {
-    // Classic Panavision lens coating subtly biases bright neutral whites toward cool sapphire/cyan,
-    // warm fire/sunlight toward rich amber-gold, while preserving saturated neon hues.
     const maxC = Math.max(r, g, b);
     const minC = Math.min(r, g, b);
     const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
     if (sat < 0.22) {
-      // Neutral/white specular peak -> iconic cinema anamorphic cyan-blue streak
+      // Randomly vary coating tint subtly between cool sapphire, pale ice, and soft warm champagne
+      const warmChance = Math.random() < 0.28;
+      if (warmChance) {
+        return [
+          Math.round(lerp(r, 255, 0.5)),
+          Math.round(lerp(g, 218, 0.42)),
+          Math.round(lerp(b, 162, 0.45))
+        ];
+      }
       return [
         Math.round(lerp(r, 118, 0.58)),
         Math.round(lerp(g, 212, 0.45)),
@@ -150,7 +211,6 @@ class OuloImaxOpticsEngine {
       ];
     }
     if (r > b + 35 && r > 170) {
-      // Warm fire / explosion / sunset -> warm golden anamorphic streak
       return [
         Math.min(255, Math.round(r * 1.05)),
         Math.min(255, Math.round(lerp(g, 192, 0.35))),
@@ -158,6 +218,14 @@ class OuloImaxOpticsEngine {
       ];
     }
     return [r, g, b];
+  }
+
+  shiftRgb(r, g, b, delta) {
+    return [
+      clamp(Math.round(r + delta), 0, 255),
+      clamp(Math.round(g + delta * 0.35), 0, 255),
+      clamp(Math.round(b - delta * 0.85), 0, 255)
+    ];
   }
 
   onCue(cue, isDemo = false) {
@@ -182,7 +250,7 @@ class OuloImaxOpticsEngine {
       this.actionTension = Math.min(1.0, this.actionTension + 0.14 * intensity);
     }
 
-    // 2) Optical Anamorphic Flare Burst — strictly on major bright cinema events with cooldown
+    // 2) Optical Cinema Flare Burst — strictly on major bright events with cooldown & organic shape variety
     const now = performance.now();
     const qualifiesForFlare =
       (type === 'explosion' && intensity >= 0.72) ||
@@ -191,26 +259,31 @@ class OuloImaxOpticsEngine {
 
     if (qualifiesForFlare && (isDemo || now - this.lastBurstAt >= BURST_FLARE_COOLDOWN_MS)) {
       if (!isDemo) this.lastBurstAt = now;
-      const pan = typeof cue.pan === 'number' ? clamp(cue.pan, -0.85, 0.85) : ((Math.random() - 0.5) * 0.65);
-      const x = clamp(0.5 + pan * 0.34, 0.16, 0.84);
-      const y = type === 'lightning'
-        ? (0.18 + Math.random() * 0.20)
-        : (0.28 + Math.random() * 0.32);
+      const pan = typeof cue.pan === 'number' ? clamp(cue.pan, -0.85, 0.85) : rand(-0.68, 0.68);
+      const x = clamp(0.5 + pan * 0.35 + rand(-0.07, 0.07), 0.14, 0.86);
+      const y = type === 'lightning' ? rand(0.15, 0.36) : rand(0.24, 0.62);
       const [fr, fg, fb] = type === 'lightning'
         ? [155, 222, 255]
         : this.tintAnamorphicColor(rgb[0], rgb[1], rgb[2]);
 
-      const lifeMs = type === 'explosion' ? 680 : (type === 'lightning' ? 460 : 520);
+      const pool = type === 'explosion'
+        ? ['promist', 'starburst', 'halo_ring', 'anamorphic']
+        : type === 'lightning'
+          ? ['diagonal', 'starburst', 'anamorphic']
+          : FLARE_STYLES;
+
+      const lifeMs = Math.round(rand(440, 760) * (type === 'explosion' ? 1.12 : 1.0));
       this.burstFlares.push({
         x,
         y,
         r: fr,
         g: fg,
         b: fb,
-        intensity: clamp(intensity * (type === 'explosion' ? 0.78 : 0.66), 0.25, 0.82),
-        width: type === 'explosion' ? 0.88 : 0.72,
+        intensity: clamp(intensity * rand(0.58, 0.84), 0.26, 0.84),
+        width: rand(0.55, 0.94),
         age: 0,
-        lifeMs
+        lifeMs,
+        dna: this.createFlareDna(this.pickNextStyle(pool))
       });
       if (this.burstFlares.length > 2) this.burstFlares.shift();
     }
@@ -218,12 +291,12 @@ class OuloImaxOpticsEngine {
 
   runDemo() {
     if (!this.enabled) return;
-    this.onCue({ type: 'explosion', intensity: 0.92, pan: -0.25, rgb: [255, 168, 72] }, true);
+    this.onCue({ type: 'explosion', intensity: 0.92, pan: rand(-0.55, 0.1), rgb: [255, 168, 72] }, true);
     setTimeout(() => {
       if (this.enabled) {
-        this.onCue({ type: 'lightning', intensity: 0.88, pan: 0.35, rgb: [130, 215, 255] }, true);
+        this.onCue({ type: 'lightning', intensity: 0.88, pan: rand(0.1, 0.55), rgb: [130, 215, 255] }, true);
       }
-    }, 340);
+    }, 360);
   }
 
   scanVideoHighlights(now) {
@@ -267,19 +340,17 @@ class OuloImaxOpticsEngine {
       const hotRatio = hotCount / total;
 
       // Only trigger on dark/dramatic scenes with a focused pinpoint light source
-      // (ignores daylight, bright walls, white clothes, skies, and snowfields)
       if (meanLuma > 118 || hotRatio > 0.065 || hotCount === 0) {
         clearLive();
         return;
       }
 
-      // Respect cooldown before starting a brand-new live flare
       if (!this.liveFlareActive && now < this.liveCooldownUntil) {
         fl.targetAlpha = 0;
         return;
       }
 
-      // 2) Find the single strongest clipped specular peak (ignore borders & bottom 18% subtitle area)
+      // 2) Find the single strongest clipped specular peak (ignore borders & bottom 20% subtitles)
       const minRow = Math.floor(PROBE_H * 0.08);
       const maxRow = Math.floor(PROBE_H * 0.80);
       const minCol = 3;
@@ -294,7 +365,6 @@ class OuloImaxOpticsEngine {
           const lum = lumaGrid[idx];
           if (lum < thresh) continue;
 
-          // Require bright core cluster (filters out tiny noise / logos / UI text)
           const nb = (lumaGrid[idx - 1] + lumaGrid[idx + 1] + lumaGrid[idx - PROBE_W] + lumaGrid[idx + PROBE_W]) * 0.25;
           if (nb < 224) continue;
           const score = (lum - thresh) * 2 + (nb - 220);
@@ -319,13 +389,17 @@ class OuloImaxOpticsEngine {
         return;
       }
 
-      // Require 2 consecutive probe hits (~180ms) so single-frame flashes/glitches don't trigger flares
       this.liveHoldCount++;
       if (!this.liveFlareActive && this.liveHoldCount < 2) {
         return;
       }
 
-      this.liveFlareActive = true;
+      // Fresh organic lens shape every time a brand-new light source appears!
+      if (!this.liveFlareActive) {
+        fl.dna = this.createFlareDna(this.pickNextStyle());
+        this.liveFlareActive = true;
+      }
+
       const contrastBoost = clamp((best.lum - meanLuma - 120) / 95, 0, 1);
       const [tr, tg, tb] = this.tintAnamorphicColor(best.r, best.g, best.b);
       fl.tx = best.nx;
@@ -334,7 +408,7 @@ class OuloImaxOpticsEngine {
       fl.tg = tg;
       fl.tb = tb;
       fl.targetAlpha = clamp(0.18 + contrastBoost * 0.28, 0, 0.46);
-      fl.width = 0.54 + contrastBoost * 0.28;
+      fl.width = (0.48 + contrastBoost * 0.30) * fl.dna.scale;
     } catch {
       this.corsBlocked = true;
       this.liveFlares[0].targetAlpha = 0;
@@ -352,68 +426,205 @@ class OuloImaxOpticsEngine {
     }
   }
 
-  drawAnamorphicStreak(ctx, cw, ch, nx, ny, r, g, b, alpha, widthRatio) {
+  drawHexPath(ctx, cx, cy, r, rot) {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = rot + (i * Math.PI) / 3;
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  }
+
+  drawAxisGhosts(ctx, cw, ch, nx, ny, r, g, b, alpha, dna) {
+    if (!dna.ghosts || !dna.ghosts.length) return;
+    const dx = nx - 0.5;
+    const dy = ny - 0.5;
+    const axisAng = Math.atan2(dy, dx);
+
+    for (const gh of dna.ghosts) {
+      const gx = (0.5 + dx * gh.t) * cw;
+      const gy = (0.5 + dy * gh.t) * ch;
+      if (gx < -80 || gx > cw + 80 || gy < -80 || gy > ch + 80) continue;
+
+      const rad = Math.max(10, cw * gh.radius * dna.scale);
+      const ga = alpha * gh.alpha;
+      if (ga < 0.01) continue;
+      const [gr, gg, gb] = this.shiftRgb(r, g, b, gh.hueShift);
+
+      ctx.save();
+      ctx.translate(gx, gy);
+      ctx.rotate(axisAng);
+      ctx.scale(gh.aspect, 1);
+
+      if (gh.shape === 'hex') {
+        const grad = ctx.createRadialGradient(0, 0, rad * 0.1, 0, 0, rad);
+        grad.addColorStop(0, `rgba(${gr},${gg},${gb},${(ga * 0.55).toFixed(3)})`);
+        grad.addColorStop(0.75, `rgba(${gr},${gg},${gb},${(ga * 0.85).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${gr},${gg},${gb},0)`);
+        ctx.fillStyle = grad;
+        this.drawHexPath(ctx, 0, 0, rad, dna.rayRot);
+        ctx.fill();
+      } else if (gh.shape === 'ring') {
+        const grad = ctx.createRadialGradient(0, 0, rad * 0.35, 0, 0, rad);
+        grad.addColorStop(0, `rgba(${gr},${gg},${gb},0)`);
+        grad.addColorStop(0.72, `rgba(${gr},${gg},${gb},${(ga * 0.9).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${gr},${gg},${gb},0)`);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, rad, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, rad);
+        grad.addColorStop(0, `rgba(${gr},${gg},${gb},${(ga * 0.9).toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(${gr},${gg},${gb},${(ga * 0.35).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${gr},${gg},${gb},0)`);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  drawOpticalFlare(ctx, cw, ch, nx, ny, r, g, b, baseAlpha, widthRatio, dna, nowSec) {
+    // Organic atmospheric shimmer (±7%) so static light sources breathe naturally
+    const shimmer = 1 + Math.sin(nowSec * dna.shimmerFreq + dna.shimmerPhase) * 0.07;
+    const alpha = clamp(baseAlpha * shimmer, 0, 0.95);
     if (alpha < 0.012) return;
+
     const cx = nx * cw;
     const cy = ny * ch;
-    const streakHalfW = cw * widthRatio * 0.52;
-    const softHalfW = cw * Math.min(1.0, widthRatio * 0.72) * 0.58;
+    const scale = dna.scale;
+    const style = dna.style;
 
     ctx.save();
 
-    // 1) Wide soft anamorphic lens glow ribbon
-    const softH = Math.max(14, ch * 0.036);
-    const softGrad = ctx.createLinearGradient(cx - softHalfW, cy, cx + softHalfW, cy);
-    softGrad.addColorStop(0, `rgba(${r},${g},${b},0)`);
-    softGrad.addColorStop(0.28, `rgba(${r},${g},${b},${(alpha * 0.18).toFixed(3)})`);
-    softGrad.addColorStop(0.5, `rgba(${r},${g},${b},${(alpha * 0.36).toFixed(3)})`);
-    softGrad.addColorStop(0.72, `rgba(${r},${g},${b},${(alpha * 0.18).toFixed(3)})`);
-    softGrad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+    if (style === 'anamorphic' || style === 'diagonal') {
+      const halfW = cw * clamp(widthRatio, 0.32, 0.96) * 0.52;
+      const softHalfW = halfW * 1.18;
+      const tilt = style === 'diagonal'
+        ? Math.atan2(0.5 - ny, 0.5 - nx) * 0.35 + dna.tilt
+        : dna.tilt;
 
-    ctx.fillStyle = softGrad;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, softHalfW, softH, 0, 0, Math.PI * 2);
-    ctx.fill();
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(tilt);
 
-    // 2) Luminous horizontal anamorphic core line (diffused by GPU optical blur)
-    const coreH = Math.max(3.2, ch * 0.0085);
-    const coreGrad = ctx.createLinearGradient(cx - streakHalfW, cy, cx + streakHalfW, cy);
-    coreGrad.addColorStop(0, `rgba(${r},${g},${b},0)`);
-    coreGrad.addColorStop(0.22, `rgba(${r},${g},${b},${(alpha * 0.42).toFixed(3)})`);
-    coreGrad.addColorStop(0.45, `rgba(255,255,255,${(alpha * 0.78).toFixed(3)})`);
-    coreGrad.addColorStop(0.5, `rgba(255,255,255,${(alpha * 0.92).toFixed(3)})`);
-    coreGrad.addColorStop(0.55, `rgba(255,255,255,${(alpha * 0.78).toFixed(3)})`);
-    coreGrad.addColorStop(0.78, `rgba(${r},${g},${b},${(alpha * 0.42).toFixed(3)})`);
-    coreGrad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      // Subtle chromatic aberration fringe (shifted cool/warm layers like real cinema glass)
+      const splitPx = cw * dna.chromaSplit * scale;
+      const [cr, cg, cb] = this.shiftRgb(r, g, b, -26);
+      const softH = Math.max(12, ch * 0.032 * scale);
 
-    ctx.fillStyle = coreGrad;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, streakHalfW, coreH, 0, 0, Math.PI * 2);
-    ctx.fill();
+      const softGrad = ctx.createLinearGradient(-softHalfW, 0, softHalfW, 0);
+      softGrad.addColorStop(0, `rgba(${cr},${cg},${cb},0)`);
+      softGrad.addColorStop(0.28, `rgba(${cr},${cg},${cb},${(alpha * 0.16).toFixed(3)})`);
+      softGrad.addColorStop(0.5, `rgba(${r},${g},${b},${(alpha * 0.34).toFixed(3)})`);
+      softGrad.addColorStop(0.72, `rgba(${r},${g},${b},${(alpha * 0.16).toFixed(3)})`);
+      softGrad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = softGrad;
+      ctx.beginPath();
+      ctx.ellipse(splitPx * 0.4, 0, softHalfW, softH, 0, 0, Math.PI * 2);
+      ctx.fill();
 
-    // 3) Subtle circular optical bloom at hotspot
-    const haloR = Math.max(22, cw * 0.058);
+      // Core optical streak
+      const coreH = Math.max(2.6, ch * 0.0078 * scale);
+      const coreGrad = ctx.createLinearGradient(-halfW, 0, halfW, 0);
+      coreGrad.addColorStop(0, `rgba(${r},${g},${b},0)`);
+      coreGrad.addColorStop(0.24, `rgba(${r},${g},${b},${(alpha * 0.42).toFixed(3)})`);
+      coreGrad.addColorStop(0.47, `rgba(255,255,255,${(alpha * 0.78).toFixed(3)})`);
+      coreGrad.addColorStop(0.5, `rgba(255,255,255,${(alpha * 0.90).toFixed(3)})`);
+      coreGrad.addColorStop(0.53, `rgba(255,255,255,${(alpha * 0.78).toFixed(3)})`);
+      coreGrad.addColorStop(0.76, `rgba(${r},${g},${b},${(alpha * 0.42).toFixed(3)})`);
+      coreGrad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = coreGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, halfW, coreH, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (style === 'starburst') {
+      // 6- or 8-blade iris diffraction starburst with alternating long & short tapered spikes
+      const maxRay = Math.max(46, cw * 0.22 * scale * clamp(widthRatio, 0.55, 1.1));
+      ctx.save();
+      ctx.translate(cx, cy);
+      for (let i = 0; i < dna.rayCount; i++) {
+        const ang = dna.rayRot + (i * Math.PI) / (dna.rayCount / 2);
+        const len = i % 2 === 0 ? maxRay : maxRay * dna.rayAsym;
+        const thick = Math.max(2.2, ch * (i % 2 === 0 ? 0.0095 : 0.0065) * scale);
+
+        ctx.save();
+        ctx.rotate(ang);
+        const rg = ctx.createLinearGradient(-len, 0, len, 0);
+        rg.addColorStop(0, `rgba(${r},${g},${b},0)`);
+        rg.addColorStop(0.32, `rgba(${r},${g},${b},${(alpha * 0.34).toFixed(3)})`);
+        rg.addColorStop(0.5, `rgba(255,255,255,${(alpha * 0.85).toFixed(3)})`);
+        rg.addColorStop(0.68, `rgba(${r},${g},${b},${(alpha * 0.34).toFixed(3)})`);
+        rg.addColorStop(1, `rgba(${r},${g},${b},0)`);
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, len, thick, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+    } else if (style === 'halo_ring') {
+      // Vintage cinema lens veiling arc wrapping delicately opposite the light source
+      const ringR = Math.max(60, cw * dna.ringRadius * scale);
+      const angToCenter = Math.atan2(ch * 0.5 - cy, cw * 0.5 - cx);
+      const [rr, rg, rb] = this.shiftRgb(r, g, b, 24);
+
+      ctx.save();
+      ctx.strokeStyle = `rgba(${rr},${rg},${rb},${(alpha * 0.36).toFixed(3)})`;
+      ctx.lineWidth = Math.max(4, ch * 0.014 * scale);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringR, angToCenter - dna.ringSpan * 0.5, angToCenter + dna.ringSpan * 0.5);
+      ctx.stroke();
+
+      // Secondary inner spectral arc
+      const [ir, ig, ib] = this.shiftRgb(r, g, b, -30);
+      ctx.strokeStyle = `rgba(${ir},${ig},${ib},${(alpha * 0.24).toFixed(3)})`;
+      ctx.lineWidth = Math.max(2.5, ch * 0.008 * scale);
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringR * 0.84, angToCenter - dna.ringSpan * 0.38, angToCenter + dna.ringSpan * 0.38);
+      ctx.stroke();
+      ctx.restore();
+    } else if (style === 'promist') {
+      // Soft Black Pro-Mist volumetric film halation (asymmetric organic oval bloom + tiny subtle glints)
+      const rx = Math.max(55, cw * 0.14 * scale * dna.aspect);
+      const ry = Math.max(40, ch * 0.15 * scale / dna.aspect);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(dna.tilt * 2.5);
+      ctx.scale(1, ry / rx);
+      const pg = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+      pg.addColorStop(0, `rgba(255,255,255,${(alpha * 0.42).toFixed(3)})`);
+      pg.addColorStop(0.28, `rgba(${r},${g},${b},${(alpha * 0.34).toFixed(3)})`);
+      pg.addColorStop(0.65, `rgba(${r},${g},${b},${(alpha * 0.12).toFixed(3)})`);
+      pg.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = pg;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Soft central optical bloom tailored to flare scale
+    const haloR = Math.max(18, cw * 0.052 * scale);
     const haloGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, haloR);
     haloGrad.addColorStop(0, `rgba(255,255,255,${(alpha * 0.34).toFixed(3)})`);
-    haloGrad.addColorStop(0.32, `rgba(${r},${g},${b},${(alpha * 0.22).toFixed(3)})`);
+    haloGrad.addColorStop(0.34, `rgba(${r},${g},${b},${(alpha * 0.22).toFixed(3)})`);
     haloGrad.addColorStop(1, `rgba(${r},${g},${b},0)`);
     ctx.fillStyle = haloGrad;
     ctx.beginPath();
     ctx.arc(cx, cy, haloR, 0, Math.PI * 2);
     ctx.fill();
 
-    // 4) Faint opposite-axis cinema lens ghost reflection (classic multi-element glass refraction)
-    const gx = (1 - nx) * cw;
-    const gy = (1 - ny) * ch;
-    const ghostR = Math.max(18, cw * 0.042);
-    const ghostGrad = ctx.createRadialGradient(gx, gy, ghostR * 0.25, gx, gy, ghostR);
-    ghostGrad.addColorStop(0, `rgba(${r},${g},${b},0)`);
-    ghostGrad.addColorStop(0.68, `rgba(${r},${g},${b},${(alpha * 0.11).toFixed(3)})`);
-    ghostGrad.addColorStop(1, `rgba(${r},${g},${b},0)`);
-    ctx.fillStyle = ghostGrad;
-    ctx.beginPath();
-    ctx.arc(gx, gy, ghostR, 0, Math.PI * 2);
-    ctx.fill();
+    // Axis-tracked multi-element cinema lens bokeh ghosts (hexagons, rings, discs)
+    this.drawAxisGhosts(ctx, cw, ch, nx, ny, r, g, b, alpha, dna);
 
     ctx.restore();
   }
@@ -424,6 +635,7 @@ class OuloImaxOpticsEngine {
 
     const dtMs = this.lastFrameTs ? clamp(now - this.lastFrameTs, 8, 50) : 16.6;
     const dt = dtMs / 1000;
+    const nowSec = now * 0.001;
     this.lastFrameTs = now;
 
     const inRoom = !document.hidden && document.body.classList.contains('in-room-view');
@@ -435,14 +647,13 @@ class OuloImaxOpticsEngine {
       return;
     }
 
-    // 1) Scan video highlights while playing
     if (playing) {
       this.scanVideoHighlights(now);
     } else {
       this.liveFlares[0].targetAlpha = 0;
     }
 
-    // 2) Update spring-damped IMAX Action Zoom
+    // Spring-damped IMAX Action Zoom
     this.zoomPunch *= Math.exp(-5.5 * dt);
     this.actionTension *= Math.exp(-0.28 * dt);
     const targetScale = 1.0 + (playing ? (this.actionTension * 0.017 + this.zoomPunch) : 0);
@@ -453,7 +664,7 @@ class OuloImaxOpticsEngine {
     this.zoomScale = clamp(this.zoomScale + this.zoomVel * dt, 1.0, 1.046);
     this.applyVideoZoom(this.zoomScale);
 
-    // 3) Smoothly update live & burst optical flares and render
+    // Smoothly update live & burst optical flares and render
     if (this.ctx && this.canvas) {
       const cw = this.canvas.width;
       const ch = this.canvas.height;
@@ -465,7 +676,6 @@ class OuloImaxOpticsEngine {
 
       for (const fl of this.liveFlares) {
         if (fl.alpha < 0.01 && fl.targetAlpha > 0) {
-          // Snap cleanly onto newly appearing light source instead of flying across the frame
           fl.x = fl.tx;
           fl.y = fl.ty;
           fl.r = fl.tr;
@@ -497,23 +707,22 @@ class OuloImaxOpticsEngine {
       if (anyVisible) {
         for (const fl of this.liveFlares) {
           if (fl.alpha > 0.012) {
-            this.drawAnamorphicStreak(
+            this.drawOpticalFlare(
               this.ctx, cw, ch,
               fl.x, fl.y,
               Math.round(fl.r), Math.round(fl.g), Math.round(fl.b),
-              fl.alpha, fl.width
+              fl.alpha, fl.width, fl.dna, nowSec
             );
           }
         }
         for (const bf of this.burstFlares) {
           const p = bf.age / bf.lifeMs;
-          // Fast optical flash attack (first 12%), smooth cinematic glow decay
           const env = p < 0.12 ? (p / 0.12) : Math.pow(1 - (p - 0.12) / 0.88, 1.85);
-          this.drawAnamorphicStreak(
+          this.drawOpticalFlare(
             this.ctx, cw, ch,
             bf.x, bf.y,
             bf.r, bf.g, bf.b,
-            bf.intensity * env, bf.width
+            bf.intensity * env, bf.width, bf.dna, nowSec
           );
         }
       }

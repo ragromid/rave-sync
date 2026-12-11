@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_133" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_134" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -1992,11 +1992,11 @@
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_133';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_134';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_133';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_134';
       document.body.appendChild(s);
     })();
   </script>
