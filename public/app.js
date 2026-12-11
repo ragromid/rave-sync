@@ -1635,6 +1635,9 @@
     const banner = $('premiumPlanBanner');
     const statusTxt = $('premiumPlanStatusText');
     const actionNote = $('premiumActionNote');
+    const freeTag = $('premiumFreeTag');
+    const proTag = $('premiumProTag');
+    const closeBtn = $('premiumModalCloseBtn');
     const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
 
     if (proNav) proNav.classList.toggle('is-active-pro', pro);
@@ -1643,13 +1646,19 @@
     if (banner) banner.classList.toggle('is-pro', pro);
     if (statusTxt) {
       statusTxt.textContent = pro
-        ? tr('У вас активен тариф oulo PRO ✨ Все 8 4D-эффектов и AI-анализ открыты')
-        : tr('Текущий тариф: Базовый (Free) · Откройте 4D AI Кинотеатр');
+        ? tr('Подписка oulo PRO активна · все возможности открыты')
+        : tr('Текущий план — Бесплатный');
     }
+    if (freeTag) freeTag.textContent = pro ? tr('Бесплатно') : tr('Текущий');
+    if (proTag) proTag.textContent = pro ? tr('Активен') : tr('Всё включено');
     if (actionNote) {
       actionNote.textContent = pro
-        ? tr('Спасибо за поддержку oulo! AI-модели YAMNet и CLIP Vision готовы к работе.')
-        : tr('Активация oulo PRO сейчас доступна через администратора.');
+        ? tr('Спасибо за поддержку oulo! Включайте 4D-эффекты прямо в настройках плеера.')
+        : tr('Для подключения oulo PRO обратитесь к администратору.');
+    }
+    if (closeBtn) {
+      closeBtn.classList.toggle('is-pro-active', pro);
+      closeBtn.textContent = pro ? tr('Отлично') : tr('Понятно');
     }
     if (typeof window.__ouloFxEngine?.onPremiumChanged === 'function') {
       window.__ouloFxEngine.onPremiumChanged(pro);
@@ -1659,8 +1668,9 @@
   function openPremiumModal(customDesc) {
     updatePremiumUi();
     const descEl = $('premiumStatusDesc');
-    if (descEl && customDesc) {
-      descEl.textContent = customDesc;
+    const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
+    if (descEl) {
+      descEl.textContent = customDesc || tr('Умные эффекты сами подстраиваются под каждую сцену — свет, атмосфера и отклик работают автоматически.');
     }
     openModal('premiumModal');
   }
@@ -12689,7 +12699,7 @@
 
     async function triggerServerFxAnalyze() {
       if (!isUserPremium()) {
-        openPremiumModal(tr('Серверный AI-анализ сцен (YAMNet + CLIP Vision) доступен по подписке oulo PRO.'));
+        openPremiumModal(tr('Автоматические 4D-эффекты для фильма доступны в подписке oulo PRO.'));
         return;
       }
       const media = activeMediaRef || state.room?.media;
@@ -12816,7 +12826,7 @@
     function guardProToggle(inputEl, onAllowed) {
       if (!isUserPremium()) {
         if (inputEl) inputEl.checked = false;
-        openPremiumModal(tr('Пакет из 8 4D Кино-эффектов доступен по подписке oulo PRO.'));
+        openPremiumModal(tr('Все 4D-эффекты кинозала доступны в подписке oulo PRO.'));
         return;
       }
       onAllowed();

@@ -14,7 +14,10 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://imagetmdb.com" crossorigin />
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_119" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_120" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -1705,39 +1708,78 @@
   <!-- oulo PRO Subscription Modal -->
   <div id="premiumModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="premiumModalTitle">
     <div class="modal-card premium-modal-card">
-      <button class="modal-close" data-close="premiumModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      <div class="premium-ambient-glow" aria-hidden="true"></div>
+      <button class="modal-close premium-close-btn" data-close="premiumModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+
       <div class="premium-hero">
-        <span class="pro-badge">oulo PRO</span>
-        <h3 id="premiumModalTitle">4D AI Кинотеатр</h3>
-        <p id="premiumStatusDesc" class="premium-status-desc">Нейросети YAMNet и CLIP Vision анализируют звук и кадры фильма, оживляя кинозал вокруг экрана.</p>
+        <div class="premium-eyebrow">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.1 6.4L20.5 10.5l-6.4 2.1L12 19l-2.1-6.4L3.5 10.5l6.4-2.1L12 2z"/></svg>
+          <span>oulo PRO</span>
+        </div>
+        <h3 id="premiumModalTitle">Кино с эффектом присутствия</h3>
+        <p id="premiumStatusDesc" class="premium-status-desc">Умные эффекты сами подстраиваются под каждую сцену — свет, атмосфера и отклик работают автоматически.</p>
       </div>
+
       <div class="premium-plan-banner" id="premiumPlanBanner">
-        <span id="premiumPlanStatusText">Текущий тариф: Базовый (Free)</span>
+        <span class="premium-status-dot" aria-hidden="true"></span>
+        <span id="premiumPlanStatusText">Текущий план — Бесплатный</span>
       </div>
+
       <div class="premium-compare-grid">
-        <div class="premium-tier-col">
-          <div class="premium-tier-head">Free</div>
+        <div class="premium-tier-col is-free">
+          <div class="premium-tier-top">
+            <div class="premium-tier-name">Базовый</div>
+            <span class="premium-tier-tag" id="premiumFreeTag">Бесплатно</span>
+          </div>
           <ul class="premium-feature-list">
-            <li>Совместный просмотр и чат</li>
-            <li>Эмбиент-подсветка и бесшовные края</li>
-            <li>Звук Кинозал 3D (IMAX) и Ночь</li>
-            <li>Загрузка своих .vtt треков</li>
+            <li>
+              <span class="pf-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+              <div class="pf-copy"><strong>Совместный просмотр</strong><span>Комнаты с друзьями и общий чат</span></div>
+            </li>
+            <li>
+              <span class="pf-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+              <div class="pf-copy"><strong>Подсветка экрана</strong><span>Мягкий свет в цветах фильма</span></div>
+            </li>
+            <li>
+              <span class="pf-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+              <div class="pf-copy"><strong>Объёмный звук</strong><span>Режимы «Кинозал» и «Ночь»</span></div>
+            </li>
+            <li>
+              <span class="pf-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+              <div class="pf-copy"><strong>Синхронизация</strong><span>История и пауза на всех устройствах</span></div>
+            </li>
           </ul>
         </div>
+
         <div class="premium-tier-col is-pro">
-          <div class="premium-tier-head">oulo PRO <span class="pro-badge tiny">AI</span></div>
+          <div class="premium-tier-top">
+            <div class="premium-tier-name">oulo PRO</div>
+            <span class="premium-tier-tag is-pro" id="premiumProTag">Всё включено</span>
+          </div>
           <ul class="premium-feature-list">
-            <li>Серверный AI-анализ (YAMNet + CLIP Vision)</li>
-            <li>8 эффектов: стерео-свет, ударная волна, молнии</li>
-            <li>Погодные частицы: искры, снег, дождь вне кадра</li>
-            <li>Сердцебиение, луч проектора, скример и засвет</li>
-            <li>Умный свет WLED / Home Assistant + вибрация</li>
+            <li>
+              <span class="pf-ico is-pro" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span>
+              <div class="pf-copy"><strong>Живые 4D-эффекты</strong><span>Молнии, взрывы и вспышки в такт сценам</span></div>
+            </li>
+            <li>
+              <span class="pf-ico is-pro" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/></svg></span>
+              <div class="pf-copy"><strong>Погода вокруг экрана</strong><span>Снег, дождь и искры за рамками кадра</span></div>
+            </li>
+            <li>
+              <span class="pf-ico is-pro" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></span>
+              <div class="pf-copy"><strong>Атмосфера кинозала</strong><span>Стерео-свет, сердцебиение и луч проектора</span></div>
+            </li>
+            <li>
+              <span class="pf-ico is-pro" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5L12 3l9 6.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1V9.5z"/></svg></span>
+              <div class="pf-copy"><strong>Умный дом и отклик</strong><span>Синхронизация ламп и вибрация в руках</span></div>
+            </li>
           </ul>
         </div>
       </div>
+
       <div class="premium-modal-footer">
-        <div class="premium-note" id="premiumActionNote">Активация oulo PRO сейчас доступна через администратора.</div>
-        <button type="button" class="btn primary full-w" data-close="premiumModal" id="premiumModalCloseBtn">Понятно</button>
+        <div class="premium-note" id="premiumActionNote">Для подключения oulo PRO обратитесь к администратору.</div>
+        <button type="button" class="premium-cta-btn" data-close="premiumModal" id="premiumModalCloseBtn">Понятно</button>
       </div>
     </div>
   </div>
@@ -1933,11 +1975,11 @@
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_119';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_120';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_119';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_120';
       document.body.appendChild(s);
     })();
   </script>
