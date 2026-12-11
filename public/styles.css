@@ -5551,6 +5551,13 @@ textarea:focus-visible,
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
 }
+.search-box input:focus,
+.search-box input:focus-visible,
+.friends-search-bar input:focus,
+.friends-search-bar input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
 
 .topbar {
   background: var(--bg-surface);
