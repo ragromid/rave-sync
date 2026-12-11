@@ -6,7 +6,9 @@
 
 const PROBE_W = 48;
 const PROBE_H = 27;
-const PROBE_INTERVAL_MS = 65; // ~15fps specular highlight scan (<0.08ms/frame)
+const PROBE_INTERVAL_MS = 90; // ~11fps specular highlight scan
+const LIVE_FLARE_COOLDOWN_MS = 3800; // Wait at least 3.8s after a live flare fades before triggering another
+const BURST_FLARE_COOLDOWN_MS = 4800; // Wait at least 4.8s between cue-driven flare bursts
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : (v > hi ? hi : v);
@@ -36,11 +38,14 @@ class OuloImaxOpticsEngine {
     this.corsCheckedSrc = '';
     this.corsBlocked = false;
 
-    // Tracked optical highlight slots (up to 2 simultaneous live highlights)
+    // Single tasteful tracked optical highlight slot
     this.liveFlares = [
-      { x: 0.5, y: 0.42, tx: 0.5, ty: 0.42, alpha: 0, targetAlpha: 0, r: 105, g: 205, b: 255, tr: 105, tg: 205, tb: 255, width: 0.65 },
-      { x: 0.5, y: 0.42, tx: 0.5, ty: 0.42, alpha: 0, targetAlpha: 0, r: 255, g: 196, b: 108, tr: 255, tg: 196, tb: 108, width: 0.55 }
+      { x: 0.5, y: 0.42, tx: 0.5, ty: 0.42, alpha: 0, targetAlpha: 0, r: 105, g: 205, b: 255, tr: 105, tg: 205, tb: 255, width: 0.62 }
     ];
+    this.liveHoldCount = 0;
+    this.liveFlareActive = false;
+    this.liveCooldownUntil = 0;
+    this.lastBurstAt = 0;
 
     // Event-driven 4D flare bursts (works even on CORS-blocked streams)
     this.burstFlares = [];
@@ -81,6 +86,10 @@ class OuloImaxOpticsEngine {
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
     this.burstFlares.length = 0;
+    this.liveHoldCount = 0;
+    this.liveFlareActive = false;
+    this.liveCooldownUntil = 0;
+    this.lastBurstAt = 0;
     for (const f of this.liveFlares) {
       f.alpha = 0;
       f.targetAlpha = 0;
@@ -151,7 +160,7 @@ class OuloImaxOpticsEngine {
     return [r, g, b];
   }
 
-  onCue(cue) {
+  onCue(cue, isDemo = false) {
     if (!this.enabled || !cue || typeof cue !== 'object') return;
     const type = String(cue.type || 'bass').toLowerCase();
     const intensity = clamp(Number(cue.intensity) || 0.75, 0.15, 1.0);
@@ -173,13 +182,20 @@ class OuloImaxOpticsEngine {
       this.actionTension = Math.min(1.0, this.actionTension + 0.14 * intensity);
     }
 
-    // 2) Optical Anamorphic Flare Burst synchronized with bright/explosive cues
-    if (['explosion', 'flash', 'lightning', 'gunshot', 'stereo_sweep'].includes(type)) {
-      const pan = typeof cue.pan === 'number' ? clamp(cue.pan, -0.85, 0.85) : ((Math.random() - 0.5) * 0.7);
-      const x = clamp(0.5 + pan * 0.36, 0.14, 0.86);
+    // 2) Optical Anamorphic Flare Burst — strictly on major bright cinema events with cooldown
+    const now = performance.now();
+    const qualifiesForFlare =
+      (type === 'explosion' && intensity >= 0.72) ||
+      (type === 'lightning' && intensity >= 0.65) ||
+      (type === 'flash' && intensity >= 0.72);
+
+    if (qualifiesForFlare && (isDemo || now - this.lastBurstAt >= BURST_FLARE_COOLDOWN_MS)) {
+      if (!isDemo) this.lastBurstAt = now;
+      const pan = typeof cue.pan === 'number' ? clamp(cue.pan, -0.85, 0.85) : ((Math.random() - 0.5) * 0.65);
+      const x = clamp(0.5 + pan * 0.34, 0.16, 0.84);
       const y = type === 'lightning'
-        ? (0.18 + Math.random() * 0.22)
-        : (0.28 + Math.random() * 0.34);
+        ? (0.18 + Math.random() * 0.20)
+        : (0.28 + Math.random() * 0.32);
       const [fr, fg, fb] = type === 'lightning'
         ? [155, 222, 255]
         : this.tintAnamorphicColor(rgb[0], rgb[1], rgb[2]);
@@ -191,21 +207,21 @@ class OuloImaxOpticsEngine {
         r: fr,
         g: fg,
         b: fb,
-        intensity: clamp(intensity * (type === 'explosion' ? 0.92 : 0.78), 0.28, 0.95),
-        width: type === 'explosion' ? 0.92 : 0.76,
+        intensity: clamp(intensity * (type === 'explosion' ? 0.78 : 0.66), 0.25, 0.82),
+        width: type === 'explosion' ? 0.88 : 0.72,
         age: 0,
         lifeMs
       });
-      if (this.burstFlares.length > 4) this.burstFlares.shift();
+      if (this.burstFlares.length > 2) this.burstFlares.shift();
     }
   }
 
   runDemo() {
     if (!this.enabled) return;
-    this.onCue({ type: 'explosion', intensity: 0.92, pan: -0.25, rgb: [255, 168, 72] });
+    this.onCue({ type: 'explosion', intensity: 0.92, pan: -0.25, rgb: [255, 168, 72] }, true);
     setTimeout(() => {
       if (this.enabled) {
-        this.onCue({ type: 'lightning', intensity: 0.88, pan: 0.35, rgb: [130, 215, 255] });
+        this.onCue({ type: 'lightning', intensity: 0.88, pan: 0.35, rgb: [130, 215, 255] }, true);
       }
     }, 340);
   }
@@ -225,7 +241,17 @@ class OuloImaxOpticsEngine {
       this.probeCtx.drawImage(this.video, 0, 0, PROBE_W, PROBE_H);
       const data = this.probeCtx.getImageData(0, 0, PROBE_W, PROBE_H).data;
 
-      // 1) Compute mean frame brightness + count very bright pixels (to ignore flat bright skies / snow)
+      const fl = this.liveFlares[0];
+      const clearLive = () => {
+        this.liveHoldCount = 0;
+        if (this.liveFlareActive) {
+          this.liveFlareActive = false;
+          this.liveCooldownUntil = now + LIVE_FLARE_COOLDOWN_MS;
+        }
+        fl.targetAlpha = 0;
+      };
+
+      // 1) Compute mean frame brightness + count blown-out specular pixels
       let lumaSum = 0;
       let hotCount = 0;
       const total = PROBE_W * PROBE_H;
@@ -235,28 +261,32 @@ class OuloImaxOpticsEngine {
         const lum = data[o] * 0.299 + data[o + 1] * 0.587 + data[o + 2] * 0.114;
         lumaGrid[i] = lum;
         lumaSum += lum;
-        if (lum >= 224) hotCount++;
+        if (lum >= 242) hotCount++;
       }
       const meanLuma = lumaSum / total;
       const hotRatio = hotCount / total;
 
-      // Ignore flat bright frames (white screens, bright daylight sky, snowfields)
-      if (meanLuma > 165 || hotRatio > 0.17) {
-        this.liveFlares[0].targetAlpha = 0;
-        this.liveFlares[1].targetAlpha = 0;
+      // Only trigger on dark/dramatic scenes with a focused pinpoint light source
+      // (ignores daylight, bright walls, white clothes, skies, and snowfields)
+      if (meanLuma > 118 || hotRatio > 0.065 || hotCount === 0) {
+        clearLive();
         return;
       }
 
-      // 2) Find up to 2 crisp specular light sources inside active cinema area (ignore top 6% & bottom 15% subtitles)
-      const minRow = Math.floor(PROBE_H * 0.06);
-      const maxRow = Math.floor(PROBE_H * 0.84);
-      const minCol = 2;
-      const maxCol = PROBE_W - 2;
-      const thresh = Math.max(218, meanLuma + 82);
+      // Respect cooldown before starting a brand-new live flare
+      if (!this.liveFlareActive && now < this.liveCooldownUntil) {
+        fl.targetAlpha = 0;
+        return;
+      }
 
-      let p1 = null;
-      let p2 = null;
+      // 2) Find the single strongest clipped specular peak (ignore borders & bottom 18% subtitle area)
+      const minRow = Math.floor(PROBE_H * 0.08);
+      const maxRow = Math.floor(PROBE_H * 0.80);
+      const minCol = 3;
+      const maxCol = PROBE_W - 3;
+      const thresh = Math.max(244, meanLuma + 124);
 
+      let best = null;
       for (let y = minRow; y < maxRow; y++) {
         const rowOff = y * PROBE_W;
         for (let x = minCol; x < maxCol; x++) {
@@ -264,48 +294,50 @@ class OuloImaxOpticsEngine {
           const lum = lumaGrid[idx];
           if (lum < thresh) continue;
 
-          // Score favors true concentrated light points (bright peak with bright immediate neighbors)
+          // Require bright core cluster (filters out tiny noise / logos / UI text)
           const nb = (lumaGrid[idx - 1] + lumaGrid[idx + 1] + lumaGrid[idx - PROBE_W] + lumaGrid[idx + PROBE_W]) * 0.25;
-          if (nb < thresh - 45) continue; // Ignore single-pixel noise / white UI text artifacts
-          const score = (lum - thresh) + (nb - meanLuma) * 0.25;
+          if (nb < 224) continue;
+          const score = (lum - thresh) * 2 + (nb - 220);
 
-          const nx = (x + 0.5) / PROBE_W;
-          const ny = (y + 0.5) / PROBE_H;
-          const o = idx * 4;
-
-          if (!p1 || score > p1.score) {
-            if (p1 && Math.hypot(p1.nx - nx, p1.ny - ny) > 0.24) {
-              p2 = p1;
-            }
-            p1 = { score, nx, ny, lum, r: data[o], g: data[o + 1], b: data[o + 2] };
-          } else if (Math.hypot(p1.nx - nx, p1.ny - ny) > 0.24 && (!p2 || score > p2.score)) {
-            p2 = { score, nx, ny, lum, r: data[o], g: data[o + 1], b: data[o + 2] };
+          if (!best || score > best.score) {
+            const o = idx * 4;
+            best = {
+              score,
+              nx: (x + 0.5) / PROBE_W,
+              ny: (y + 0.5) / PROBE_H,
+              lum,
+              r: data[o],
+              g: data[o + 1],
+              b: data[o + 2]
+            };
           }
         }
       }
 
-      const peaks = [p1, p2];
-      for (let i = 0; i < 2; i++) {
-        const pk = peaks[i];
-        const fl = this.liveFlares[i];
-        if (!pk) {
-          fl.targetAlpha = 0;
-          continue;
-        }
-        const contrastBoost = clamp((pk.lum - meanLuma - 75) / 110, 0, 1);
-        const [tr, tg, tb] = this.tintAnamorphicColor(pk.r, pk.g, pk.b);
-        fl.tx = pk.nx;
-        fl.ty = pk.ny;
-        fl.tr = tr;
-        fl.tg = tg;
-        fl.tb = tb;
-        fl.targetAlpha = clamp(0.24 + contrastBoost * 0.44, 0, 0.68) * (i === 0 ? 1 : 0.72);
-        fl.width = 0.58 + contrastBoost * 0.34;
+      if (!best) {
+        clearLive();
+        return;
       }
+
+      // Require 2 consecutive probe hits (~180ms) so single-frame flashes/glitches don't trigger flares
+      this.liveHoldCount++;
+      if (!this.liveFlareActive && this.liveHoldCount < 2) {
+        return;
+      }
+
+      this.liveFlareActive = true;
+      const contrastBoost = clamp((best.lum - meanLuma - 120) / 95, 0, 1);
+      const [tr, tg, tb] = this.tintAnamorphicColor(best.r, best.g, best.b);
+      fl.tx = best.nx;
+      fl.ty = best.ny;
+      fl.tr = tr;
+      fl.tg = tg;
+      fl.tb = tb;
+      fl.targetAlpha = clamp(0.18 + contrastBoost * 0.28, 0, 0.46);
+      fl.width = 0.54 + contrastBoost * 0.28;
     } catch {
       this.corsBlocked = true;
       this.liveFlares[0].targetAlpha = 0;
-      this.liveFlares[1].targetAlpha = 0;
     }
   }
 
@@ -408,7 +440,6 @@ class OuloImaxOpticsEngine {
       this.scanVideoHighlights(now);
     } else {
       this.liveFlares[0].targetAlpha = 0;
-      this.liveFlares[1].targetAlpha = 0;
     }
 
     // 2) Update spring-damped IMAX Action Zoom
