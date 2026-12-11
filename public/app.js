@@ -1640,9 +1640,12 @@
     const closeBtn = $('premiumModalCloseBtn');
     const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
 
-    if (proNav) proNav.classList.toggle('is-active-pro', pro);
-    if (proNavLbl) proNavLbl.textContent = pro ? 'PRO ✓' : 'PRO';
-    if (proChipBadge) proChipBadge.classList.toggle('hidden', !pro);
+    if (proNav) {
+      proNav.classList.toggle('is-active-pro', pro);
+      proNav.title = pro ? tr('oulo PRO активен') : 'oulo PRO';
+    }
+    if (proNavLbl) proNavLbl.textContent = 'PRO';
+    if (proChipBadge) proChipBadge.classList.add('hidden');
     if (banner) banner.classList.toggle('is-pro', pro);
     if (statusTxt) {
       statusTxt.textContent = pro

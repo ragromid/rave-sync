@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_120" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_121" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -71,15 +71,16 @@
         </button>
 
         <!-- oulo PRO Subscription Pill -->
-        <button type="button" id="openPremiumBtn" class="pill-btn tiny pro-nav-pill" title="oulo PRO — 4D AI Кинотеатр">
-          <span class="pro-star">✦</span><span id="headerProLabel">PRO</span>
+        <button type="button" id="openPremiumBtn" class="pro-nav-pill" title="oulo PRO">
+          <svg class="pro-star-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.1 6.4L20.5 10.5l-6.4 2.1L12 19l-2.1-6.4L3.5 10.5l6.4-2.1L12 2z"/></svg>
+          <span id="headerProLabel">PRO</span>
         </button>
 
         <!-- User Avatar / Profile & Settings Button -->
         <button id="userMenuBtn" class="user-chip" title="Мой профиль и настройки">
           <span id="headerUserAvatar" class="avatar-circle">👤</span>
           <span id="headerUserName" class="hide-sm">Войти</span>
-          <span id="headerUserProBadge" class="pro-badge tiny hidden">PRO</span>
+          <span id="headerUserProBadge" class="pro-badge tiny hidden" aria-hidden="true">PRO</span>
         </button>
       </div>
     </header>
@@ -1975,11 +1976,11 @@
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_120';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_121';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_120';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_121';
       document.body.appendChild(s);
     })();
   </script>
