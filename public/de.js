@@ -518,6 +518,13 @@
     'Потоки воздуха и пыли вокруг экрана по движению и цвету кадра': 'Luftströme und Staub ums Bild, gesteuert von Bewegung und Farbe der Szene',
     '4D Ветер по картинке включён': '4D-Bildwind aktiviert',
     '4D Ветер по картинке выключен': '4D-Bildwind deaktiviert',
+    'Выберите фильм стрелками': 'Mit Pfeiltasten Titel wählen',
+    'Выбор': 'Navigieren',
+    'Открыть': 'Öffnen',
+    'Назад': 'Zurück',
+    'Озвучка и серии': 'Ton & Episoden',
+    'Поле ввода': 'Eingabefeld',
+    'Нажмите «Назад» ещё раз для выхода': 'Zum Beenden erneut Zurück drücken',
     'Нажмите «Назад» ещё раз для выхода': 'Zurück erneut drücken zum Beenden',
     'Полноэкранный TV-режим (Назад — выход)': 'TV-Vollbildmodus (Zurück zum Beenden)'
   };

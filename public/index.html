@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_136" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_137" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -1972,6 +1972,28 @@
   <!-- Toast Container (also shows interactive room invites) -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
+  <!-- Smart TV / MSX Unmistakable Floating Selection Frame (immune to overflow:hidden clipping) -->
+  <div id="tvFocusBox" class="tv-focus-box" aria-hidden="true">
+    <span class="tv-focus-corner tl"></span>
+    <span class="tv-focus-corner tr"></span>
+    <span class="tv-focus-corner bl"></span>
+    <span class="tv-focus-corner br"></span>
+  </div>
+
+  <!-- Smart TV / MSX Bottom Remote Indicator HUD (shows WHAT & WHERE is currently highlighted) -->
+  <div id="tvFocusHud" class="tv-focus-hud" aria-live="polite" aria-hidden="true">
+    <div class="tv-focus-hud-current">
+      <span class="tv-focus-hud-dot"></span>
+      <span id="tvFocusHudZone" class="tv-focus-hud-zone">Каталог</span>
+      <span id="tvFocusHudLabel" class="tv-focus-hud-label">Выберите фильм стрелками</span>
+    </div>
+    <div class="tv-focus-hud-keys">
+      <span class="tv-hud-key"><kbd>▲▼◄►</kbd> Выбор</span>
+      <span class="tv-hud-key"><kbd>OK</kbd> Открыть</span>
+      <span class="tv-hud-key"><kbd>Назад</kbd></span>
+    </div>
+  </div>
+
   <!-- Custom Morphing Cinema Cursor (GPU compositor-only, 0ms direct tracking, zero reflows) -->
   <div id="ouloCursor" class="oulo-cursor" aria-hidden="true">
     <div class="oulo-cursor-mover" id="ouloCursorMover">
@@ -2020,11 +2042,11 @@
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_136';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_137';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_136';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_137';
       document.body.appendChild(s);
     })();
   </script>

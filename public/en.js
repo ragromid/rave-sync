@@ -518,6 +518,13 @@
     'Потоки воздуха и пыли вокруг экрана по движению и цвету кадра': 'Airflow ribbons & dust around the screen driven by live frame motion and palette',
     '4D Ветер по картинке включён': '4D Visual Wind enabled',
     '4D Ветер по картинке выключен': '4D Visual Wind disabled',
+    'Выберите фильм стрелками': 'Use arrows to select a title',
+    'Выбор': 'Navigate',
+    'Открыть': 'Select',
+    'Назад': 'Back',
+    'Озвучка и серии': 'Audio & Episodes',
+    'Поле ввода': 'Input field',
+    'Нажмите «Назад» ещё раз для выхода': 'Press Back again to exit',
     'Нажмите «Назад» ещё раз для выхода': 'Press Back again to exit',
     'Полноэкранный TV-режим (Назад — выход)': 'Fullscreen TV mode (Back to exit)'
   };

@@ -1269,6 +1269,10 @@
     if (safeView === 'rooms') loadPublicRooms();
     if (safeView === 'friends') loadFriends();
     if (safeView === 'saved') renderSavedGrid();
+
+    if (state.tvMode && typeof scheduleTvAutoFocus === 'function') {
+      scheduleTvAutoFocus(safeView, { fromViewSwitch: true });
+    }
   }
 
   function stepWorkspace(delta, wrap = false, extraOpts = {}) {
@@ -1549,10 +1553,45 @@
     }
     el.classList.remove('hidden');
     if (id === 'movieModal') document.body.classList.add('movie-showcase-open');
-    const firstFocusable = el.querySelector('input:not([type="hidden"]):not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])');
-    if (firstFocusable) {
-      setTimeout(() => { try { firstFocusable.focus(); } catch {} }, 20);
-    }
+    const pickModalInitialFocus = () => {
+      const preferredSelectors = id === 'movieModal'
+        ? [
+            '#modalPlayInCurrentRoomBtn',
+            '#modalStartPublicRoomBtn',
+            '#modalStartPrivateRoomBtn',
+            '.movie-cta-main',
+            'button:not(.modal-close):not([disabled])',
+            '.modal-close'
+          ]
+        : [
+            '.btn.primary:not([disabled])',
+            'input:not([type="hidden"]):not([disabled])',
+            'button:not(.modal-close):not([disabled])',
+            '[tabindex]:not([tabindex="-1"])',
+            '.modal-close'
+          ];
+      for (const sel of preferredSelectors) {
+        const candidates = el.querySelectorAll(sel);
+        for (const c of candidates) {
+          if (typeof isElemVisible === 'function' ? isElemVisible(c) : (!c.classList.contains('hidden') && !c.closest('.hidden') && c.offsetParent !== null)) {
+            return c;
+          }
+        }
+      }
+      return el.querySelector('input:not([type="hidden"]):not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    };
+    setTimeout(() => {
+      const target = pickModalInitialFocus();
+      if (!target) return;
+      if (state.tvMode && typeof setTvFocusedElement === 'function') {
+        setTvFocusedElement(target, { scroll: true });
+        setTimeout(() => {
+          if (typeof syncTvFocusBox === 'function') syncTvFocusBox(target);
+        }, 120);
+      } else {
+        try { target.focus(); } catch {}
+      }
+    }, 35);
   }
   function closeModal(id) {
     const el = $(id);
@@ -1561,10 +1600,25 @@
       document.body.classList.remove('movie-showcase-open');
       if (typeof stopModalTrailer === 'function') stopModalTrailer();
     }
-    if (!document.querySelector('.modal-backdrop:not(.hidden)') && lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
+    const stillOpen = document.querySelectorAll('.modal-backdrop:not(.hidden)');
+    if (stillOpen.length > 0 && state.tvMode && typeof ensureTvFocus === 'function') {
+      setTimeout(() => ensureTvFocus(), 40);
+      return;
+    }
+    if (!stillOpen.length && lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
       const prev = lastFocusedBeforeModal;
       lastFocusedBeforeModal = null;
-      try { prev.focus(); } catch {}
+      if (state.tvMode && typeof setTvFocusedElement === 'function') {
+        if (typeof isElemVisible === 'function' && isElemVisible(prev)) {
+          setTvFocusedElement(prev, { scroll: true });
+        } else if (typeof ensureTvFocus === 'function') {
+          ensureTvFocus();
+        }
+      } else {
+        try { prev.focus(); } catch {}
+      }
+    } else if (!stillOpen.length && state.tvMode && typeof ensureTvFocus === 'function') {
+      setTimeout(() => ensureTvFocus(), 40);
     }
   }
 
@@ -2382,8 +2436,11 @@
       if (reset && items.length > 0 && state.tvMode) {
         setTimeout(() => {
           const firstCard = $('catalogGrid').querySelector('.poster-card');
-          if (firstCard && (!document.activeElement || document.activeElement === document.body)) {
-            firstCard.focus();
+          const cur = document.activeElement;
+          const inSearch = cur && cur.id === 'globalSearchInput';
+          const inModal = cur && cur.closest && cur.closest('.modal-backdrop:not(.hidden)');
+          if (firstCard && !inSearch && !inModal && (!cur || cur === document.body || !isElemVisible(cur))) {
+            setTvFocusedElement(firstCard, { scroll: false });
           }
         }, 120);
       }
@@ -6574,6 +6631,9 @@
     const wrap = $('playerWrapper');
     if (osd) osd.classList.add('osd-faded');
     if (wrap && !mainVideo.paused) wrap.classList.add('osd-idle');
+    if (state.tvMode && typeof hideTvFocusVisuals === 'function') {
+      hideTvFocusVisuals();
+    }
   }
 
   function wakeTvOsd(focusFirstBtn = false) {
@@ -6593,7 +6653,11 @@
     if (focusFirstBtn) {
       const playBtn = $('tvPlayPauseBtn');
       if (playBtn && !osd.contains(document.activeElement)) {
-        playBtn.focus();
+        if (state.tvMode && typeof setTvFocusedElement === 'function') {
+          setTvFocusedElement(playBtn, { scroll: false });
+        } else {
+          playBtn.focus();
+        }
       }
     }
     tvOsdHideTimer = setTimeout(() => {
@@ -7373,6 +7437,11 @@
       document.querySelectorAll('label.switch-ui').forEach(lbl => {
         if (!lbl.hasAttribute('tabindex')) lbl.setAttribute('tabindex', '0');
       });
+      if (typeof ensureTvFocus === 'function') {
+        setTimeout(() => ensureTvFocus(), 80);
+      }
+    } else if (typeof hideTvFocusVisuals === 'function') {
+      hideTvFocusVisuals(true);
     }
     if ($('tvModeToggleBtn')) {
       $('tvModeToggleBtn').textContent = state.tvMode
@@ -7676,40 +7745,367 @@
     });
   });
 
-  // 2D Spatial D-Pad Navigation for Smart TV Remotes (Catalog, Modals, Z01 Voices/Episodes, Sidebar)
+  // 2D Spatial D-Pad Navigation & Visual Focus Manager for Smart TV / MSX Remotes
   function isElemVisible(el) {
     if (!el || el.disabled) return false;
-    if (el.closest('.hidden')) return false;
-    const style = window.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+    if (el.nodeType !== 1) return false;
+    if (el.classList && el.classList.contains('hidden')) return false;
+    if (el.closest && el.closest('.hidden')) return false;
+    if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') return false;
+    let style;
+    try { style = window.getComputedStyle(el); } catch { return false; }
+    if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
     const r = el.getBoundingClientRect();
     return r.width > 4 && r.height > 4;
   }
 
-  function scrollIntoViewSafe(el) {
-    if (!el || typeof el.scrollIntoView !== 'function') return;
-    try {
-      el.scrollIntoView({ behavior: state.tvMode ? 'auto' : 'smooth', block: 'nearest', inline: 'nearest' });
-    } catch {
-      try { el.scrollIntoView(false); } catch {}
+  const tvFocusState = {
+    el: null,
+    lastContentEl: null,
+    rafId: 0,
+    settleTimer: 0
+  };
+
+  function getTvElementMeta(el) {
+    const tr = (s) => (typeof window.ouloT === 'function' ? window.ouloT(s) : s);
+    if (!el || el.nodeType !== 1) return { zone: tr('Каталог'), label: '' };
+
+    let zone = tr('Каталог');
+    if (el.closest('.modal-backdrop:not(.hidden)')) {
+      const m = el.closest('.modal-backdrop:not(.hidden)');
+      if (m && m.id === 'movieModal') zone = tr('Фильм');
+      else if (m && m.id === 'settingsModal') zone = tr('Настройки');
+      else if (m && m.id === 'authModal') zone = tr('Аккаунт');
+      else if (m && m.id === 'tvRemoteModal') zone = tr('Пульт');
+      else zone = tr('Окно');
+    } else if (el.closest('.nav-rail, .bottom-nav')) {
+      zone = tr('Меню');
+    } else if (el.closest('.search-box')) {
+      zone = tr('Поиск');
+    } else if (el.closest('.topbar')) {
+      zone = tr('Панель');
+    } else if (el.closest('.category-bar, .cat-pills')) {
+      zone = tr('Категории');
+    } else if (el.closest('.continue-watching-section, .cw-track')) {
+      zone = tr('Продолжить');
+    } else if (el.closest('#tvPlayerOsd, .tv-player-osd')) {
+      zone = tr('Плеер');
+    } else if (el.closest('#z01Panel')) {
+      zone = tr('Озвучка и серии');
+    } else if (el.closest('.room-topbar')) {
+      zone = tr('Комната');
+    } else if (el.closest('.room-sidebar')) {
+      zone = tr('Чат');
+    } else if (el.closest('#viewRooms')) {
+      zone = tr('Комнаты');
+    } else if (el.closest('#viewFriends')) {
+      zone = tr('Друзья');
+    } else if (el.closest('#viewSaved')) {
+      zone = tr('Закладки');
+    } else if (el.closest('.hero-banner')) {
+      zone = tr('Главное');
+    }
+
+    const clean = (txt) => String(txt || '').replace(/\s+/g, ' ').trim();
+    let label = '';
+
+    if (el.classList.contains('poster-card') || el.classList.contains('modal-sim-card')) {
+      const t = clean(el.querySelector('.poster-title, .modal-sim-title')?.textContent);
+      const y = clean(el.querySelector('.poster-year, .modal-sim-year')?.textContent);
+      label = y ? `${t} (${y})` : t;
+    } else if (el.classList.contains('cw-card')) {
+      const t = clean(el.querySelector('.cw-title')?.textContent);
+      const ep = clean(el.querySelector('.cw-sub, .cw-meta')?.textContent);
+      label = ep ? `${t} · ${ep}` : t;
+    } else if (el.classList.contains('room-card')) {
+      label = clean(el.querySelector('.room-name, .room-card-title')?.textContent);
+    } else if (el.matches && el.matches('label.switch-ui')) {
+      const cb = el.querySelector('input[type="checkbox"]');
+      const row = el.closest('.settings-row, .switch-row, .fx-toggle-row, .room-setting-row, div');
+      const rowTitle = clean(row?.querySelector('strong, .setting-title, .settings-label, span:not(.slider)')?.textContent);
+      const stateTxt = cb && cb.checked ? tr('Вкл') : tr('Выкл');
+      label = rowTitle ? `${rowTitle}: ${stateTxt}` : stateTxt;
+    } else if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+      label = clean(el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.value || tr('Поле ввода'));
+    }
+
+    if (!label) {
+      label = clean(
+        el.getAttribute('aria-label') ||
+        el.getAttribute('title') ||
+        el.dataset?.tvLabel ||
+        el.textContent
+      );
+    }
+    if (label.length > 56) label = label.slice(0, 55) + '…';
+    return { zone, label: label || zone };
+  }
+
+  function hideTvFocusVisuals(clearClass = false) {
+    const box = $('tvFocusBox');
+    const hud = $('tvFocusHud');
+    if (box) box.classList.remove('is-visible');
+    if (hud) hud.classList.remove('is-visible');
+    if (clearClass && tvFocusState.el) {
+      try { tvFocusState.el.classList.remove('tv-focused'); } catch {}
+      tvFocusState.el = null;
     }
   }
 
+  function syncTvFocusBox(targetEl) {
+    const box = $('tvFocusBox');
+    const hud = $('tvFocusHud');
+    if (!state.tvMode) {
+      hideTvFocusVisuals(false);
+      return;
+    }
+    // Hide focus frame & bottom HUD when watching video with OSD hidden
+    const osd = $('tvPlayerOsd');
+    const osdHidden = osd && (osd.classList.contains('hidden') || osd.classList.contains('osd-faded'));
+    const hasOpenModal = document.querySelectorAll('.modal-backdrop:not(.hidden)').length > 0;
+    if (!hasOpenModal && state.currentView === 'room' && state.tvCinemaMode && osdHidden) {
+      hideTvFocusVisuals(false);
+      return;
+    }
+
+    const el = targetEl || tvFocusState.el || document.activeElement;
+    if (!el || el === document.body || el === document.documentElement || !isElemVisible(el)) {
+      if (box) box.classList.remove('is-visible');
+      return;
+    }
+
+    const r = el.getBoundingClientRect();
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    if (r.bottom < -4 || r.top > vh + 4 || r.right < -4 || r.left > vw + 4) {
+      if (box) box.classList.remove('is-visible');
+      return;
+    }
+
+    const pad = el.classList.contains('tv-timeline-bar') ? 3 : 4;
+    const left = Math.max(2, Math.round(r.left - pad));
+    const top = Math.max(2, Math.round(r.top - pad));
+    const width = Math.min(vw - left - 2, Math.round(r.width + pad * 2));
+    const height = Math.min(vh - top - 2, Math.round(r.height + pad * 2));
+
+    let rad = 14;
+    try {
+      const br = parseFloat(window.getComputedStyle(el).borderRadius);
+      if (!isNaN(br)) rad = Math.min(32, Math.max(8, Math.round(br + 4)));
+    } catch {}
+
+    if (box) {
+      box.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+      box.style.width = `${Math.max(16, width)}px`;
+      box.style.height = `${Math.max(16, height)}px`;
+      box.style.borderRadius = `${rad}px`;
+      box.classList.add('is-visible');
+    }
+
+    if (hud) {
+      const meta = getTvElementMeta(el);
+      const zoneEl = $('tvFocusHudZone');
+      const labelEl = $('tvFocusHudLabel');
+      if (zoneEl) zoneEl.textContent = meta.zone;
+      if (labelEl) labelEl.textContent = meta.label;
+      hud.classList.add('is-visible');
+    }
+  }
+
+  function scheduleTvFocusBoxSync() {
+    if (!state.tvMode) return;
+    if (tvFocusState.rafId) return;
+    tvFocusState.rafId = requestAnimationFrame(() => {
+      tvFocusState.rafId = 0;
+      syncTvFocusBox(tvFocusState.el || document.activeElement);
+    });
+  }
+
+  function scrollIntoViewSafe(el) {
+    if (!el || typeof el.scrollIntoView !== 'function') return;
+    if (!state.tvMode) {
+      try {
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      } catch {
+        try { el.scrollIntoView(false); } catch {}
+      }
+      return;
+    }
+
+    // Smart TV Centered Scroll: keeps focused card comfortably visible above bottom #tvFocusHud
+    const hudReserveBottom = 94;
+    const topReserve = 74;
+    let p = el.parentElement;
+    while (p && p !== document.body && p !== document.documentElement) {
+      let st;
+      try { st = window.getComputedStyle(p); } catch { st = null; }
+      if (st) {
+        const canScrollX = (st.overflowX === 'auto' || st.overflowX === 'scroll') && p.scrollWidth > p.clientWidth + 4;
+        const canScrollY = (st.overflowY === 'auto' || st.overflowY === 'scroll') && p.scrollHeight > p.clientHeight + 4;
+        if (canScrollX || canScrollY) {
+          const pr = p.getBoundingClientRect();
+          const er = el.getBoundingClientRect();
+          if (canScrollX) {
+            const marginX = Math.min(72, pr.width * 0.16);
+            if (er.left < pr.left + marginX) {
+              p.scrollLeft -= (pr.left + marginX - er.left);
+            } else if (er.right > pr.right - marginX) {
+              p.scrollLeft += (er.right - (pr.right - marginX));
+            }
+          }
+          if (canScrollY) {
+            const safeTop = pr.top + 28;
+            const safeBottom = Math.min(pr.bottom - 28, window.innerHeight - hudReserveBottom);
+            if (er.top < safeTop) {
+              p.scrollTop -= (safeTop - er.top + 24);
+            } else if (er.bottom > safeBottom) {
+              p.scrollTop += (er.bottom - safeBottom + 28);
+            }
+          }
+        }
+      }
+      p = p.parentElement;
+    }
+
+    // Window vertical scroll fallback
+    const rect = el.getBoundingClientRect();
+    const vh = window.innerHeight || 720;
+    if (rect.top < topReserve) {
+      window.scrollBy(0, Math.round(rect.top - Math.max(topReserve + 20, vh * 0.22)));
+    } else if (rect.bottom > vh - hudReserveBottom) {
+      window.scrollBy(0, Math.round(rect.bottom - (vh - hudReserveBottom - 26)));
+    }
+  }
+
+  function setTvFocusedElement(el, opts = {}) {
+    if (!el || !isElemVisible(el)) return false;
+
+    const nativeTag = (el.tagName || '').toUpperCase();
+    if (nativeTag !== 'BUTTON' && nativeTag !== 'A' && nativeTag !== 'INPUT' && nativeTag !== 'SELECT' && nativeTag !== 'TEXTAREA') {
+      if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+    }
+
+    if (tvFocusState.el && tvFocusState.el !== el) {
+      try { tvFocusState.el.classList.remove('tv-focused'); } catch {}
+    }
+    tvFocusState.el = el;
+    if (state.tvMode) {
+      el.classList.add('tv-focused');
+      if (!el.closest('.nav-rail, .bottom-nav, .modal-backdrop')) {
+        tvFocusState.lastContentEl = el;
+      }
+    }
+
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      try { el.focus(); } catch {}
+    }
+
+    if (opts.scroll !== false) {
+      scrollIntoViewSafe(el);
+    }
+    if (state.tvMode) {
+      syncTvFocusBox(el);
+      clearTimeout(tvFocusState.settleTimer);
+      tvFocusState.settleTimer = setTimeout(() => syncTvFocusBox(el), 130);
+    }
+    return true;
+  }
+
+  function ensureTvFocus(preferredSelectors) {
+    if (!state.tvMode) return false;
+    const openModals = document.querySelectorAll('.modal-backdrop:not(.hidden)');
+    if (openModals.length > 0) {
+      const topModal = openModals[openModals.length - 1];
+      const cur = document.activeElement;
+      if (cur && topModal.contains(cur) && isElemVisible(cur)) {
+        setTvFocusedElement(cur, { scroll: false });
+        return true;
+      }
+      const fallback = topModal.querySelector('.btn.primary:not([disabled]), button:not(.modal-close):not([disabled]), input:not([type="hidden"]):not([disabled]), .modal-close');
+      if (fallback && isElemVisible(fallback)) {
+        return setTvFocusedElement(fallback, { scroll: true });
+      }
+    }
+
+    if (Array.isArray(preferredSelectors)) {
+      for (const sel of preferredSelectors) {
+        const el = document.querySelector(sel);
+        if (el && isElemVisible(el)) return setTvFocusedElement(el, { scroll: false });
+      }
+    }
+
+    const items = getFocusableElements();
+    if (!items.length) return false;
+    const primary = items.find(el =>
+      el.classList.contains('poster-card') ||
+      el.classList.contains('cw-card') ||
+      el.classList.contains('room-card') ||
+      el.id === 'heroWatchPartyBtn'
+    ) || items[0];
+    return setTvFocusedElement(primary, { scroll: false });
+  }
+
+  function scheduleTvAutoFocus(viewName, opts = {}) {
+    if (!state.tvMode) return;
+    setTimeout(() => {
+      if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
+      const selMap = {
+        explore: ['#catalogGrid .poster-card', '.cw-card', '#heroWatchPartyBtn', '.cat-pill'],
+        rooms: ['#publicRoomsList .room-card', '#openCreateRoomBtn', '#joinByCodeBtn'],
+        saved: ['#savedGrid .poster-card', '.nav-item.active'],
+        friends: ['#friendsList .user-row', '#friendSearchInput', '.nav-item.active'],
+        room: ['#tvPlayPauseBtn', '#z01Panel button', '#leaveRoomBtn']
+      };
+      const cur = document.activeElement;
+      // When switching views via click/OK, move focus right into the view content
+      if (opts.fromViewSwitch || !cur || cur === document.body || !isElemVisible(cur)) {
+        ensureTvFocus(selMap[viewName] || selMap.explore);
+      } else {
+        syncTvFocusBox(cur);
+      }
+    }, 90);
+  }
+
+  // Keep #tvFocusBox & .tv-focused synced across any focus change, scroll, or resize
+  document.addEventListener('focusin', (e) => {
+    if (!state.tvMode) return;
+    const t = e.target;
+    if (!t || t === document.body || t === document.documentElement) return;
+    if (tvFocusState.el && tvFocusState.el !== t) {
+      try { tvFocusState.el.classList.remove('tv-focused'); } catch {}
+    }
+    tvFocusState.el = t;
+    t.classList.add('tv-focused');
+    if (!t.closest('.nav-rail, .bottom-nav, .modal-backdrop')) {
+      tvFocusState.lastContentEl = t;
+    }
+    scheduleTvFocusBoxSync();
+  }, true);
+
+  window.addEventListener('scroll', scheduleTvFocusBoxSync, { capture: true, passive: true });
+  window.addEventListener('resize', scheduleTvFocusBoxSync, { passive: true });
+
   function getFocusableElements() {
-    const openModal = document.querySelector('.modal-backdrop:not(.hidden)');
-    if (openModal) {
+    const openModals = document.querySelectorAll('.modal-backdrop:not(.hidden)');
+    if (openModals.length > 0) {
+      const topModal = openModals[openModals.length - 1];
       if (state.tvMode) {
-        openModal.querySelectorAll('label.switch-ui').forEach(lbl => {
-          if (!lbl.hasAttribute('tabindex')) lbl.setAttribute('tabindex', '0');
+        topModal.querySelectorAll('label.switch-ui, .modal-sim-card, .cinema-preset-pill').forEach(el => {
+          if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
         });
       }
-      return Array.from(openModal.querySelectorAll('button, [href], input:not([type="hidden"]):not([type="checkbox"]), select, textarea, label.switch-ui, .modal-sim-card, .cinema-preset-pill, [tabindex]:not([tabindex="-1"])')).filter(isElemVisible);
+      return Array.from(topModal.querySelectorAll('button, [href], input:not([type="hidden"]):not([type="checkbox"]), select, textarea, label.switch-ui, .modal-sim-card, .cinema-preset-pill, [tabindex]:not([tabindex="-1"])')).filter(isElemVisible);
     }
     const selector = '.poster-card, .cw-card, .room-card, .cat-pill, .ep-btn, .z01-seg, .z01-seg-btn, .z01-opt, .tv-ctrl-btn, .tv-timeline-bar, .nav-item, .bnav-item, .side-tab, .cinema-preset-pill, .user-row, label.switch-ui, button, input:not([type="hidden"]):not([type="checkbox"])';
     return Array.from(document.querySelectorAll(selector)).filter(el => {
       if (!isElemVisible(el)) return false;
       const viewPage = el.closest('.view-page');
       if (viewPage && !viewPage.classList.contains('active')) return false;
+      // Skip hidden OSD controls when video OSD is faded
+      const osd = el.closest('#tvPlayerOsd');
+      if (osd && osd.classList.contains('osd-faded')) return false;
       return true;
     });
   }
@@ -7719,50 +8115,111 @@
     const items = getFocusableElements();
     if (!items.length) return false;
 
-    const cur = document.activeElement;
-    if (!cur || cur === document.body || !items.includes(cur)) {
-      const firstPoster = items.find(el => el.classList.contains('poster-card') || el.classList.contains('cw-card') || el.classList.contains('room-card')) || items[0];
-      firstPoster.focus();
-      scrollIntoViewSafe(firstPoster);
-      return true;
+    const cur = (document.activeElement && items.includes(document.activeElement))
+      ? document.activeElement
+      : (tvFocusState.el && items.includes(tvFocusState.el) ? tvFocusState.el : null);
+
+    if (!cur) {
+      const firstPoster = items.find(el =>
+        el.classList.contains('poster-card') ||
+        el.classList.contains('cw-card') ||
+        el.classList.contains('room-card') ||
+        el.id === 'heroWatchPartyBtn'
+      ) || items[0];
+      return setTvFocusedElement(firstPoster, { scroll: true });
+    }
+
+    const inModal = document.querySelectorAll('.modal-backdrop:not(.hidden)').length > 0;
+    const curInNav = !inModal && !!cur.closest('.nav-rail');
+
+    // Smart Zone Jump 1: Moving RIGHT out of left sidebar (.nav-rail) returns to last focused content item
+    if (curInNav && dir === 'right') {
+      if (tvFocusState.lastContentEl && items.includes(tvFocusState.lastContentEl) && isElemVisible(tvFocusState.lastContentEl)) {
+        return setTvFocusedElement(tvFocusState.lastContentEl, { scroll: true });
+      }
+      const contentFirst = items.find(el =>
+        !el.closest('.nav-rail') &&
+        (el.classList.contains('poster-card') || el.classList.contains('cw-card') || el.classList.contains('room-card') || el.id === 'heroWatchPartyBtn')
+      );
+      if (contentFirst) return setTvFocusedElement(contentFirst, { scroll: true });
     }
 
     const curRect = cur.getBoundingClientRect();
     const cx = curRect.left + curRect.width / 2;
     const cy = curRect.top + curRect.height / 2;
+    const isHoriz = dir === 'left' || dir === 'right';
+    const curParent = cur.parentElement;
 
-    let bestEl = null;
-    let bestScore = Infinity;
+    let bestAlignedEl = null;
+    let bestAlignedScore = Infinity;
+    let bestFallbackEl = null;
+    let bestFallbackScore = Infinity;
 
     for (const el of items) {
       if (el === cur) continue;
+      // Keep Up/Down inside .nav-rail clean so sidebar doesn't jump diagonally into catalog
+      if (curInNav && !isHoriz && !el.closest('.nav-rail')) continue;
+
       const r = el.getBoundingClientRect();
       const ex = r.left + r.width / 2;
       const ey = r.top + r.height / 2;
       const dx = ex - cx;
       const dy = ey - cy;
 
-      if (dir === 'left' && dx >= -6) continue;
-      if (dir === 'right' && dx <= 6) continue;
-      if (dir === 'up' && dy >= -6) continue;
-      if (dir === 'down' && dy <= 6) continue;
+      if (dir === 'left' && !(ex < cx - 4 && r.left < curRect.left - 2)) continue;
+      if (dir === 'right' && !(ex > cx + 4 && r.right > curRect.right + 2)) continue;
+      if (dir === 'up' && !(ey < cy - 4 && r.top < curRect.top - 2)) continue;
+      if (dir === 'down' && !(ey > cy + 4 && r.bottom > curRect.bottom + 2)) continue;
 
-      const primaryDist = (dir === 'left' || dir === 'right') ? Math.abs(dx) : Math.abs(dy);
-      const crossDist = (dir === 'left' || dir === 'right') ? Math.abs(dy) : Math.abs(dx);
+      // Orthogonal overlap & nearest-edge gap (W3C / Netflix TV Spatial Navigation)
+      const overlap = isHoriz
+        ? (Math.min(curRect.bottom, r.bottom) - Math.max(curRect.top, r.top))
+        : (Math.min(curRect.right, r.right) - Math.max(curRect.left, r.left));
 
-      // Weight cross-axis distance heavier so D-Pad stays in the same row/column naturally
-      const score = primaryDist + crossDist * 2.6;
-      if (score < bestScore) {
-        bestScore = score;
-        bestEl = el;
+      let edgeGap = 0;
+      if (dir === 'right') edgeGap = Math.max(0, r.left - curRect.right);
+      else if (dir === 'left') edgeGap = Math.max(0, curRect.left - r.right);
+      else if (dir === 'down') edgeGap = Math.max(0, r.top - curRect.bottom);
+      else if (dir === 'up') edgeGap = Math.max(0, curRect.top - r.bottom);
+
+      const crossCenterDist = isHoriz ? Math.abs(dy) : Math.abs(dx);
+      const sameContainerBonus = (el.parentElement === curParent) ? -18 : 0;
+
+      if (overlap > -8) {
+        const score = edgeGap + crossCenterDist * 0.35 + sameContainerBonus;
+        if (score < bestAlignedScore) {
+          bestAlignedScore = score;
+          bestAlignedEl = el;
+        }
+      } else {
+        // Prevent horizontal arrows from wildly teleporting across unrelated vertical rows
+        if (isHoriz && crossCenterDist > Math.max(curRect.height * 1.4, 140)) continue;
+        // Prefer nearest edge on cross axis too
+        const crossEdgeGap = isHoriz
+          ? Math.max(0, Math.max(r.top - curRect.bottom, curRect.top - r.bottom))
+          : Math.max(0, Math.max(r.left - curRect.right, curRect.left - r.right));
+        const score = edgeGap * 1.35 + crossEdgeGap * 3.4 + crossCenterDist * 0.6 + sameContainerBonus;
+        if (score < bestFallbackScore) {
+          bestFallbackScore = score;
+          bestFallbackEl = el;
+        }
       }
     }
 
-    if (bestEl) {
-      bestEl.focus();
-      scrollIntoViewSafe(bestEl);
-      return true;
+    const chosen = bestAlignedEl || bestFallbackEl;
+    if (chosen) {
+      return setTvFocusedElement(chosen, { scroll: true });
     }
+
+    // Smart Zone Jump 2: Pressing LEFT at the left edge of main content enters .nav-rail cleanly!
+    if (!inModal && !curInNav && dir === 'left') {
+      const navItems = items.filter(el => el.closest('.nav-rail'));
+      if (navItems.length > 0) {
+        const activeNav = navItems.find(el => el.classList.contains('active')) || navItems[0];
+        return setTvFocusedElement(activeNav, { scroll: true });
+      }
+    }
+
     return false;
   }
 
@@ -7770,17 +8227,40 @@
 
   // Global Smart TV Remote (D-Pad / Media Keys / WebOS / Tizen / Android TV) Key Handler
   window.addEventListener('keydown', (e) => {
+    const key = e.key || '';
+    const kc = e.keyCode || e.which || 0;
     const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
     const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable;
     if (isInput) {
-      if (e.key === 'Escape' || e.keyCode === 10009 || e.keyCode === 461) {
+      if (key === 'Escape' || kc === 27 || kc === 10009 || kc === 461 || kc === 4) {
+        e.preventDefault();
         e.target.blur();
+        if (state.tvMode) syncTvFocusBox(e.target);
+        return;
+      }
+      // On Smart TV / MSX, let Down/Up escape out of search/text inputs so user is NEVER trapped!
+      if (state.tvMode && tag !== 'SELECT') {
+        if (key === 'ArrowDown' || key === 'Down' || kc === 40) {
+          e.preventDefault();
+          e.target.blur();
+          moveSpatialDpadFocus('down');
+          return;
+        }
+        if (key === 'ArrowUp' || key === 'Up' || kc === 38) {
+          e.preventDefault();
+          e.target.blur();
+          moveSpatialDpadFocus('up');
+          return;
+        }
+        if ((key === 'ArrowLeft' || key === 'Left' || kc === 37) && typeof e.target.selectionStart === 'number' && e.target.selectionStart === 0 && e.target.selectionEnd === 0) {
+          e.preventDefault();
+          e.target.blur();
+          moveSpatialDpadFocus('left');
+          return;
+        }
       }
       return;
     }
-
-    const key = e.key || '';
-    const kc = e.keyCode || e.which || 0;
 
     // 1. Hardware Media Keys on Smart TV Remotes (Tizen, webOS, Android TV, Hisense, Philips)
     if (key === 'MediaPlayPause' || kc === 179) {
@@ -7827,15 +8307,15 @@
       const openModals = document.querySelectorAll('.modal-backdrop:not(.hidden)');
       if (openModals.length > 0) {
         e.preventDefault();
-        openModals.forEach(m => closeModal(m.id));
-        if (state.tvMode) {
-          setTimeout(() => moveSpatialDpadFocus('down'), 60);
-        }
+        // Close topmost modal cleanly (restores previous TV focus inside closeModal)
+        const topModal = openModals[openModals.length - 1];
+        closeModal(topModal.id);
         return;
       }
       if (state.tvCinemaMode && !e.repeat) {
         e.preventDefault();
         toggleTvCinemaMode();
+        if (state.tvMode) setTimeout(() => wakeTvOsd(true), 80);
         return;
       }
       if (isTvBackKey && state.currentView === 'room') {
@@ -7846,10 +8326,6 @@
       if (isTvBackKey && state.currentView !== 'explore') {
         e.preventDefault();
         switchView('explore');
-        setTimeout(() => {
-          const first = document.querySelector('#catalogGrid .poster-card, .cw-card');
-          if (first) first.focus();
-        }, 80);
         return;
       }
       if (state.tvMode && isTvBackKey && state.currentView === 'explore') {
@@ -7903,10 +8379,10 @@
     }
 
     const dirMap = {
-      ArrowLeft: 'left', 37: 'left',
-      ArrowRight: 'right', 39: 'right',
-      ArrowUp: 'up', 38: 'up',
-      ArrowDown: 'down', 40: 'down'
+      ArrowLeft: 'left', Left: 'left', 37: 'left',
+      ArrowRight: 'right', Right: 'right', 39: 'right',
+      ArrowUp: 'up', Up: 'up', 38: 'up',
+      ArrowDown: 'down', Down: 'down', 40: 'down'
     };
     const dpadDir = dirMap[key] || dirMap[kc] || null;
 
@@ -7921,19 +8397,29 @@
     if (anyModalOpen || state.currentView !== 'room' || !hasLoadedStream || inZ01OrOverlay) {
       if (dpadDir) {
         e.preventDefault();
-        moveSpatialDpadFocus(dpadDir);
+        const moved = moveSpatialDpadFocus(dpadDir);
+        // If pressing UP at the top of #z01Panel in room view, jump back into player controls!
+        if (!moved && state.tvMode && dpadDir === 'up' && state.currentView === 'room' && hasLoadedStream && document.activeElement?.closest('#z01Panel')) {
+          wakeTvOsd(true);
+        }
         return;
       }
       if (isTvSelectKey(e)) {
         let active = document.activeElement;
         if (!active || active === document.body) {
-          active = document.querySelector('.modal-backdrop:not(.hidden) button, #catalogGrid .poster-card, .cw-card, #heroWatchPartyBtn');
+          active = tvFocusState.el && isElemVisible(tvFocusState.el)
+            ? tvFocusState.el
+            : document.querySelector('.modal-backdrop:not(.hidden) button, #catalogGrid .poster-card, .cw-card, #heroWatchPartyBtn');
         }
         if (active && active !== document.body) {
           e.preventDefault();
           if (active.matches && active.matches('label.switch-ui')) {
             const cb = active.querySelector('input[type="checkbox"]');
-            if (cb) { cb.click(); return; }
+            if (cb) {
+              cb.click();
+              if (state.tvMode) setTimeout(() => syncTvFocusBox(active), 40);
+              return;
+            }
           }
           active.click();
           return;
@@ -7958,8 +8444,16 @@
         }
       }
 
-      // Enter / OK on TV remote: if no specific button is focused (or body/video is focused), toggle Play/Pause & wake OSD!
+      // Enter / OK on TV remote:
+      // - If a player control button is focused in TV mode, click it reliably (supports Android TV 23/66 & Tizen 29443)
+      // - If no specific button is focused (or body/video/timeline is focused), toggle Play/Pause & wake OSD!
       if (isTvSelectKey(e)) {
+        if (state.tvMode && activeInControls && document.activeElement && document.activeElement !== $('tvTimelineBar')) {
+          e.preventDefault();
+          document.activeElement.click();
+          wakeTvOsd(false);
+          return;
+        }
         const focusedTag = document.activeElement ? document.activeElement.tagName.toUpperCase() : '';
         if (!focusedTag || focusedTag === 'BODY' || focusedTag === 'VIDEO' || document.activeElement === $('playerWrapper') || isTimelineFocused) {
           e.preventDefault();
@@ -7981,7 +8475,7 @@
           e.preventDefault();
           const btns = Array.from(controlsRow.querySelectorAll('.tv-ctrl-btn')).filter(isElemVisible);
           const idx = btns.indexOf(document.activeElement);
-          if (idx > 0) btns[idx - 1].focus();
+          if (idx > 0) setTvFocusedElement(btns[idx - 1], { scroll: false });
           wakeTvOsd();
           return;
         }
@@ -8000,7 +8494,7 @@
           e.preventDefault();
           const btns = Array.from(controlsRow.querySelectorAll('.tv-ctrl-btn')).filter(isElemVisible);
           const idx = btns.indexOf(document.activeElement);
-          if (idx >= 0 && idx < btns.length - 1) btns[idx + 1].focus();
+          if (idx >= 0 && idx < btns.length - 1) setTvFocusedElement(btns[idx + 1], { scroll: false });
           wakeTvOsd();
           return;
         }
@@ -8020,7 +8514,7 @@
           }
           if (isTimelineFocused) {
             e.preventDefault();
-            $('tvPlayPauseBtn')?.focus();
+            setTvFocusedElement($('tvPlayPauseBtn'), { scroll: false });
             wakeTvOsd();
             return;
           }
@@ -8028,8 +8522,7 @@
             const z01First = document.querySelector('#z01Panel:not(.hidden) button, #z01Panel:not(.hidden) .z01-seg');
             if (z01First && isElemVisible(z01First)) {
               e.preventDefault();
-              z01First.focus();
-              scrollIntoViewSafe(z01First);
+              setTvFocusedElement(z01First, { scroll: true });
               return;
             }
           }
@@ -8048,13 +8541,13 @@
           }
           if (activeInControls) {
             e.preventDefault();
-            $('tvTimelineBar')?.focus();
+            setTvFocusedElement($('tvTimelineBar'), { scroll: false });
             wakeTvOsd();
             return;
           }
           if (isTimelineFocused && !state.tvCinemaMode) {
             e.preventDefault();
-            $('leaveRoomBtn')?.focus();
+            setTvFocusedElement($('leaveRoomBtn'), { scroll: true });
             return;
           }
         }
@@ -13730,9 +14223,8 @@
     if (state.tvMode) {
       setSmartTvMode(true);
       setTimeout(() => {
-        const first = document.querySelector('#catalogGrid .poster-card, #heroWatchPartyBtn');
-        if (first && (!document.activeElement || document.activeElement === document.body)) first.focus();
-      }, 1200);
+        if (typeof ensureTvFocus === 'function') ensureTvFocus();
+      }, 900);
     }
 
     // Parse SPA pathname & URL query deep-links (?dm=, ?view=, ?room=, ?tab=chat, /room/:code, /tr/room/:code)

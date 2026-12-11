@@ -10228,27 +10228,240 @@ body.tv-mode .cw-card:last-child {
   margin-right: 0 !important;
 }
 
-/* Crisp Universal D-Pad Remote Focus Ring on Smart TV / MSX */
-body.tv-mode .cw-card:focus,
-body.tv-mode .modal-sim-card:focus,
-body.tv-mode .tv-ctrl-btn:focus,
-body.tv-mode .tv-timeline-bar:focus,
-body.tv-mode .nav-item:focus,
-body.tv-mode .side-tab:focus,
-body.tv-mode .cinema-preset-pill:focus,
-body.tv-mode .z01-seg:focus,
-body.tv-mode .btn:focus,
-body.tv-mode .pill-btn:focus,
-body.tv-mode .icon-btn:focus,
-body.tv-mode .pro-nav-pill:focus,
-body.tv-mode .user-chip:focus,
-body.tv-mode .lang-btn:focus,
-body.tv-mode label.switch-ui:focus {
-  outline: none !important;
-  border-color: var(--accent, #00e676) !important;
-  box-shadow: 0 0 0 3px var(--accent, #00e676), 0 0 18px rgba(0, 230, 118, 0.45) !important;
-  z-index: 6;
+/* Crisp Universal D-Pad Remote Focus Ring & Floating Selection Frame on Smart TV / MSX */
+.tv-focus-box,
+.tv-focus-hud {
+  display: none;
 }
-body.tv-mode label.switch-ui:focus {
+
+body.tv-mode .view-page {
+  padding-bottom: 96px !important;
+}
+body.tv-mode .poster-grid {
+  padding: 10px 6px 24px !important;
+}
+body.tv-mode .cw-track {
+  padding: 10px 8px 14px !important;
+}
+body.tv-mode .cat-pills {
+  padding: 8px 4px !important;
+}
+
+/* Floating anti-clip selection frame (always visible above overflow:hidden containers) */
+body.tv-mode .tv-focus-box {
+  display: block;
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 9500;
+  border: 3px solid #ffffff;
+  box-shadow:
+    0 0 0 3px #00e676,
+    0 0 26px rgba(0, 230, 118, 0.78),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  will-change: transform, width, height, opacity;
+  transition: transform 0.13s ease-out, width 0.13s ease-out, height 0.13s ease-out, opacity 0.12s ease;
+}
+body.tv-mode .tv-focus-box.is-visible {
+  opacity: 1;
+}
+body.tv-mode .tv-focus-corner {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-color: #80ffba;
+  border-style: solid;
+  border-width: 0;
+  pointer-events: none;
+}
+body.tv-mode .tv-focus-corner.tl {
+  top: -5px;
+  left: -5px;
+  border-top-width: 4px;
+  border-left-width: 4px;
+  border-top-left-radius: 6px;
+}
+body.tv-mode .tv-focus-corner.tr {
+  top: -5px;
+  right: -5px;
+  border-top-width: 4px;
+  border-right-width: 4px;
+  border-top-right-radius: 6px;
+}
+body.tv-mode .tv-focus-corner.bl {
+  bottom: -5px;
+  left: -5px;
+  border-bottom-width: 4px;
+  border-left-width: 4px;
+  border-bottom-left-radius: 6px;
+}
+body.tv-mode .tv-focus-corner.br {
+  bottom: -5px;
+  right: -5px;
+  border-bottom-width: 4px;
+  border-right-width: 4px;
+  border-bottom-right-radius: 6px;
+}
+
+/* Bottom TV Remote Status Bar — clearly shows WHAT & WHERE is selected */
+body.tv-mode .tv-focus-hud {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 40px);
+  min-width: 520px;
+  padding: 10px 20px;
   border-radius: 999px;
+  background: rgba(8, 11, 18, 0.94);
+  border: 2px solid rgba(0, 230, 118, 0.65);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.78);
+  color: #f5f8ff;
+  font-size: 15px;
+  line-height: 1.2;
+  z-index: 9400;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+body.tv-mode .tv-focus-hud.is-visible {
+  opacity: 1;
+}
+body.tv-mode .tv-focus-hud-current {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin-right: 18px;
+}
+body.tv-mode .tv-focus-hud-dot {
+  flex: 0 0 10px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #00e676;
+  box-shadow: 0 0 10px #00e676;
+  margin-right: 10px;
+}
+body.tv-mode .tv-focus-hud-zone {
+  flex: 0 0 auto;
+  padding: 3px 10px;
+  margin-right: 10px;
+  border-radius: 999px;
+  background: rgba(0, 230, 118, 0.18);
+  border: 1px solid rgba(0, 230, 118, 0.55);
+  color: #80ffba;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+body.tv-mode .tv-focus-hud-label {
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 44vw;
+}
+body.tv-mode .tv-focus-hud-keys {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: rgba(235, 242, 255, 0.84);
+  font-size: 13px;
+  font-weight: 600;
+}
+body.tv-mode .tv-hud-key {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 12px;
+  white-space: nowrap;
+}
+body.tv-mode .tv-hud-key:first-child {
+  margin-left: 0;
+}
+body.tv-mode .tv-hud-key kbd {
+  display: inline-block;
+  padding: 2px 7px;
+  margin-right: 5px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* Direct high-contrast visual boost on the currently focused element */
+body.tv-mode .tv-focused,
+body.tv-mode :focus {
+  outline: none !important;
+}
+body.tv-mode .poster-card.tv-focused,
+body.tv-mode .cw-card.tv-focused,
+body.tv-mode .modal-sim-card.tv-focused {
+  position: relative;
+  z-index: 12 !important;
+  transform: scale(1.035) !important;
+  background: rgba(0, 230, 118, 0.14) !important;
+  border-radius: 12px !important;
+}
+body.tv-mode .poster-card.tv-focused .poster-art img,
+body.tv-mode .cw-card.tv-focused img {
+  filter: brightness(1.12);
+}
+body.tv-mode .poster-card.tv-focused .poster-title,
+body.tv-mode .cw-card.tv-focused .cw-title {
+  color: #80ffba !important;
+  font-weight: 700 !important;
+}
+body.tv-mode .nav-item.tv-focused,
+body.tv-mode .cat-pill.tv-focused,
+body.tv-mode .btn.tv-focused,
+body.tv-mode .pill-btn.tv-focused,
+body.tv-mode .icon-btn.tv-focused,
+body.tv-mode .tv-ctrl-btn.tv-focused,
+body.tv-mode .z01-seg.tv-focused,
+body.tv-mode .z01-seg-btn.tv-focused,
+body.tv-mode .z01-opt.tv-focused,
+body.tv-mode .ep-btn.tv-focused,
+body.tv-mode .side-tab.tv-focused,
+body.tv-mode .cinema-preset-pill.tv-focused,
+body.tv-mode .room-card.tv-focused,
+body.tv-mode .user-row.tv-focused,
+body.tv-mode .pro-nav-pill.tv-focused,
+body.tv-mode .user-chip.tv-focused,
+body.tv-mode .lang-btn.tv-focused {
+  background: rgba(0, 230, 118, 0.24) !important;
+  border-color: #00e676 !important;
+  color: #ffffff !important;
+  z-index: 10;
+}
+body.tv-mode .btn.primary.tv-focused {
+  background: #00e676 !important;
+  color: #04120a !important;
+  font-weight: 800 !important;
+}
+body.tv-mode .tv-timeline-bar.tv-focused .tv-timeline-track {
+  height: 12px !important;
+  box-shadow: 0 0 14px rgba(0, 230, 118, 0.75);
+}
+body.tv-mode label.switch-ui.tv-focused {
+  border-radius: 999px;
+}
+body.tv-mode input.tv-focused,
+body.tv-mode textarea.tv-focused,
+body.tv-mode select.tv-focused {
+  background: rgba(0, 230, 118, 0.12) !important;
+  border-color: #00e676 !important;
+  color: #ffffff !important;
 }
