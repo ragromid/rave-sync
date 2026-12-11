@@ -7201,7 +7201,17 @@
   function syncFullscreenButtonUi() {
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
     const isFs = !!fsEl;
-    document.body.classList.toggle('is-page-fullscreen', fsEl === document.documentElement || fsEl === document.body);
+    const isPageFs = fsEl === document.documentElement || fsEl === document.body;
+    document.body.classList.toggle('is-page-fullscreen', isPageFs);
+    if (isPageFs) {
+      document.body.classList.remove('cinema-reveal-top', 'cinema-reveal-right', 'cinema-reveal-left');
+      const stage = $('roomStage');
+      if (stage) stage.scrollTop = 0;
+      if (mainVideo && !mainVideo.paused) {
+        try { $('tvPlayerOsd')?.classList.add('osd-faded'); } catch {}
+      }
+      requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    }
     const btn = $('tvFullscreenBtn');
     if (btn) {
       btn.classList.toggle('active', isFs);

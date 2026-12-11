@@ -7161,6 +7161,57 @@ body.in-room-view.ambient-on .room-sidebar {
     object-fit: contain;
   }
 }
+
+/* ================= PURE CINEMA PAGE-FULLSCREEN (ONLY FILM + AMBILIGHT BLUR + 4D FX) ================= */
+body.is-page-fullscreen.in-room-view .topbar,
+body.is-page-fullscreen.in-room-view .nav-rail,
+body.is-page-fullscreen.in-room-view .notif-perm-banner,
+body.is-page-fullscreen.in-room-view .room-topbar,
+body.is-page-fullscreen.in-room-view .room-sidebar,
+body.is-page-fullscreen.in-room-view .mobile-room-tabs,
+body.is-page-fullscreen.in-room-view .z01-panel {
+  display: none !important;
+}
+body.is-page-fullscreen.in-room-view .app-body,
+body.is-page-fullscreen.in-room-view #view-room,
+body.is-page-fullscreen.in-room-view .room-layout {
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  background: transparent !important;
+}
+body.is-page-fullscreen.in-room-view .room-stage {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background: transparent !important;
+}
+body.is-page-fullscreen.in-room-view .room-stage .player-wrapper {
+  width: min(calc(100vw - 44px), calc(92vh * var(--vid-ar, 1.7778))) !important;
+  max-width: calc(100vw - 44px) !important;
+  max-height: 92vh !important;
+  margin: 0 auto !important;
+  flex-shrink: 0 !important;
+}
+body.is-page-fullscreen.in-room-view:not(.ambient-on) .room-stage .player-wrapper {
+  width: min(100vw, calc(100vh * var(--vid-ar, 1.7778))) !important;
+  max-width: 100vw !important;
+  max-height: 100vh !important;
+  border-radius: 0 !important;
+  border-color: transparent !important;
+}
+body.is-page-fullscreen.in-room-view .yt-cinematics-canvas-full.active {
+  opacity: 1;
+}
 body.tv-mode .yt-cinematics-canvas-full {
   display: none !important;
 }
