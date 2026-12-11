@@ -94,7 +94,18 @@ def fmt_vtt_time(sec: float) -> str:
     return f"{hrs:02d}:{mins:02d}:{secs:02d}.{ms:03d}"
 
 
-def build_http_header_args(url: str, referer: str = "", ua: str = "") -> list:
+def is_hls_url(url: str) -> bool:
+    low = (url or "").lower()
+    if ".m3u8" in low or "format=hls" in low:
+        return True
+    if ("playlist" in low or "manifest" in low or "/hls/" in low) and not any(
+        ext in low for ext in (".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi")
+    ):
+        return True
+    return False
+
+
+def build_http_header_args(url: str, referer: str = "", ua: str = "", origin: str = "") -> list:
     is_http = url.startswith("http://") or url.startswith("https://")
     if not is_http:
         return []
@@ -103,16 +114,20 @@ def build_http_header_args(url: str, referer: str = "", ua: str = "") -> list:
         headers.append(f"User-Agent: {ua}")
     if referer:
         headers.append(f"Referer: {referer}")
+    if origin:
+        headers.append(f"Origin: {origin}")
     if headers:
         return ["-headers", "\r\n".join(headers) + "\r\n"]
     return []
 
 
-def probe_duration_sec(url: str, referer: str, ua: str) -> float:
+def probe_duration_sec(url: str, referer: str, ua: str, origin: str = "") -> float:
     if not shutil.which("ffprobe"):
         return 0.0
     cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1"]
-    cmd += build_http_header_args(url, referer, ua)
+    if is_hls_url(url):
+        cmd += ["-allowed_extensions", "ALL"]
+    cmd += build_http_header_args(url, referer, ua, origin)
     cmd += [url]
     try:
         out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=12).decode("utf-8", "ignore").strip()
@@ -872,79 +887,111 @@ def run_chunk_worker(
     ai_models: AIModels,
     clip_fps: float,
     timeout_sec: int = 140,
+    origin: str = "",
 ):
     """Extract & analyze a single time slice of the movie in parallel."""
     pcm_path = os.path.join(tmp_dir, f"c{chunk_idx}.pcm")
     rgb_path = os.path.join(tmp_dir, f"c{chunk_idx}.rgb")
     clip_path = os.path.join(tmp_dir, f"c{chunk_idx}.clip")
     is_http = url.startswith("http://") or url.startswith("https://")
-
-    cmd = ["ffmpeg", "-y", "-nostdin", "-loglevel", "error"]
-    if is_http:
-        cmd += [
-            "-reconnect", "1",
-            "-reconnect_streamed", "1",
-            "-reconnect_delay_max", "2",
-            "-rw_timeout", "18000000",
-        ]
-        cmd += build_http_header_args(url, referer, ua)
-
-    if start_sec > 0.05:
-        cmd += ["-ss", f"{start_sec:.2f}"]
     video_fps = 2.0
     max_rgb_frames = max(4, int(math.ceil(chunk_len * video_fps)) + 2)
     max_clip_frames = max(2, int(math.ceil(chunk_len * clip_fps)) + 2)
-    cmd += [
-        "-skip_frame", "nokey",
-        "-i", url,
-        "-progress", "pipe:1",
-        "-map", "0:a:0?", "-t", f"{chunk_len:.2f}", "-ac", "2", "-ar", "16000", "-f", "s16le", pcm_path,
-        "-map", "0:v:0?", "-t", f"{chunk_len:.2f}", "-frames:v", str(max_rgb_frames), "-threads", "1", "-vf", f"fps={video_fps:.1f},scale=32:18:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", rgb_path,
-    ]
-    if ai_models and ai_models.clip_ready:
+
+    def run_ffmpeg_once(force_hls: bool = False):
+        cmd = ["ffmpeg", "-y", "-nostdin", "-loglevel", "error"]
+        if is_http:
+            cmd += [
+                "-reconnect", "1",
+                "-reconnect_streamed", "1",
+                "-reconnect_delay_max", "2",
+                "-rw_timeout", "18000000",
+            ]
+            cmd += build_http_header_args(url, referer, ua, origin)
+            if force_hls:
+                cmd += ["-f", "hls", "-allowed_extensions", "ALL"]
+            elif is_hls_url(url):
+                cmd += ["-allowed_extensions", "ALL"]
+
+        if start_sec > 0.05:
+            cmd += ["-ss", f"{start_sec:.2f}"]
         cmd += [
-            "-map", "0:v:0?", "-t", f"{chunk_len:.2f}", "-frames:v", str(max_clip_frames), "-threads", "1", "-vf", f"fps={clip_fps:.4f},scale=224:224:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", clip_path,
+            "-skip_frame", "nokey",
+            "-i", url,
+            "-progress", "pipe:1",
+            "-map", "0:a:0?", "-t", f"{chunk_len:.2f}", "-ac", "2", "-ar", "16000", "-f", "s16le", pcm_path,
+            "-map", "0:v:0?", "-t", f"{chunk_len:.2f}", "-frames:v", str(max_rgb_frames), "-threads", "1", "-vf", f"fps={video_fps:.1f},scale=32:18:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", rgb_path,
         ]
+        if ai_models and ai_models.clip_ready:
+            cmd += [
+                "-map", "0:v:0?", "-t", f"{chunk_len:.2f}", "-frames:v", str(max_clip_frames), "-threads", "1", "-vf", f"fps={clip_fps:.4f},scale=224:224:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", clip_path,
+            ]
 
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
-    t0 = time.monotonic()
-    last_ping = 0.0
-    local_sec = 0.0
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+        stderr_chunks = []
 
-    try:
-        for line in proc.stdout:
-            if time.monotonic() - t0 > timeout_sec:
-                proc.kill()
-                break
-            line = line.strip()
-            if line.startswith("out_time_us="):
-                try:
-                    us = int(line.split("=", 1)[1])
-                    if us > 0:
-                        local_sec = min(chunk_len, us / 1_000_000.0)
-                except ValueError:
-                    pass
-            elif line.startswith("progress="):
-                now = time.monotonic()
-                if now - last_ping >= 0.7 or line == "progress=end":
-                    last_ping = now
-                    progress_map[chunk_idx] = chunk_len if line == "progress=end" else local_sec
-                    progress_cb()
+        def _drain_stderr():
+            try:
+                for sline in proc.stderr:
+                    if len(stderr_chunks) < 20:
+                        stderr_chunks.append(sline.strip())
+            except Exception:
+                pass
+
+        err_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        err_thread.start()
+
+        t0 = time.monotonic()
+        last_ping = 0.0
+        local_sec = 0.0
+
         try:
-            proc.wait(timeout=4)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-    finally:
-        if proc.stdout:
-            proc.stdout.close()
-        if proc.stderr:
-            proc.stderr.close()
+            for line in proc.stdout:
+                if time.monotonic() - t0 > timeout_sec:
+                    proc.kill()
+                    break
+                line = line.strip()
+                if line.startswith("out_time_us="):
+                    try:
+                        us = int(line.split("=", 1)[1])
+                        if us > 0:
+                            local_sec = min(chunk_len, us / 1_000_000.0)
+                    except ValueError:
+                        pass
+                elif line.startswith("progress="):
+                    now = time.monotonic()
+                    if now - last_ping >= 0.7 or line == "progress=end":
+                        last_ping = now
+                        progress_map[chunk_idx] = chunk_len if line == "progress=end" else local_sec
+                        progress_cb()
+            try:
+                proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        finally:
+            if proc.stdout:
+                proc.stdout.close()
+            err_thread.join(timeout=1.5)
+            if proc.stderr:
+                proc.stderr.close()
+
+        err_str = " | ".join(x for x in stderr_chunks if x)[:360]
+        return local_sec, err_str
+
+    local_sec, ffmpeg_err = run_ffmpeg_once(force_hls=False)
+    pcm_sz = os.path.getsize(pcm_path) if os.path.exists(pcm_path) else 0
+    rgb_sz = os.path.getsize(rgb_path) if os.path.exists(rgb_path) else 0
+    if pcm_sz == 0 and rgb_sz == 0 and is_http and ("allowed_extensions" in ffmpeg_err or "m3u8" in ffmpeg_err.lower()):
+        local_sec, ffmpeg_err = run_ffmpeg_once(force_hls=True)
+        pcm_sz = os.path.getsize(pcm_path) if os.path.exists(pcm_path) else 0
+        rgb_sz = os.path.getsize(rgb_path) if os.path.exists(rgb_path) else 0
 
     audio_cues, audio_dur, yamnet_timeline = detect_audio_and_ai_cues(pcm_path, time_offset=start_sec, ai_models=ai_models)
     video_cues, palette = detect_video_cues(rgb_path, time_offset=start_sec, video_fps=video_fps)
     clip_timeline = ai_models.run_clip_on_rgb224(clip_path, start_sec, clip_fps) if (ai_models and ai_models.clip_ready) else []
     atmo_cues = fuse_atmosphere_cues(clip_timeline, yamnet_timeline, start_sec, max(audio_dur, local_sec, chunk_len))
     enrich_cues_with_palette(audio_cues, palette)
+    chunk_ok = (pcm_sz > 16000) or (rgb_sz > 32 * 18 * 3 * 2) or (audio_dur > 0.5)
 
     # Free chunk temp files immediately
     for p in (pcm_path, rgb_path, clip_path):
@@ -957,6 +1004,8 @@ def run_chunk_worker(
     progress_map[chunk_idx] = max(chunk_len, audio_dur)
     return {
         "chunkIdx": chunk_idx,
+        "ok": chunk_ok,
+        "err": ffmpeg_err,
         "cues": audio_cues + video_cues + atmo_cues,
         "audioCues": len(audio_cues),
         "videoCues": len(video_cues),
@@ -965,7 +1014,7 @@ def run_chunk_worker(
     }
 
 
-def extract_single_pass_fallback(url: str, referer: str, ua: str, max_duration: int, total_sec: float, tmp_dir: str, out_path: str, ai_models: AIModels, clip_fps: float):
+def extract_single_pass_fallback(url: str, referer: str, ua: str, max_duration: int, total_sec: float, tmp_dir: str, out_path: str, ai_models: AIModels, clip_fps: float, origin: str = ""):
     progress_map = {0: 0.0}
     last_emit = [0.0]
 
@@ -981,7 +1030,9 @@ def extract_single_pass_fallback(url: str, referer: str, ua: str, max_duration: 
             pct = int(min(84, max(5, round(5 + 79 * (1 - math.exp(-cur / 1800.0))))))
         emit_progress(pct, cur, max(total_sec, cur), "scanning", 0, False)
 
-    res = run_chunk_worker(0, 0.0, float(max_duration), url, referer, ua, tmp_dir, progress_map, on_prog, ai_models, clip_fps, timeout_sec=280)
+    res = run_chunk_worker(0, 0.0, float(max_duration), url, referer, ua, tmp_dir, progress_map, on_prog, ai_models, clip_fps, timeout_sec=280, origin=origin)
+    if not res["ok"]:
+        raise RuntimeError(res.get("err") or "ffmpeg_failed_to_read_stream")
     duration = max(res["dur"], total_sec if res["dur"] > 0 else 0.0)
     count = write_webvtt(res["cues"], out_path, duration, is_final=True, model_names=ai_models.active_names())
     return count, res["audioCues"], res["videoCues"], res["aiCues"], duration
@@ -992,6 +1043,7 @@ def main():
     parser.add_argument("--url", required=True, help="Media URL or local path")
     parser.add_argument("--out", required=True, help="Output .vtt file path")
     parser.add_argument("--referer", default="", help="Optional HTTP Referer")
+    parser.add_argument("--origin", default="", help="Optional HTTP Origin")
     parser.add_argument("--ua", default="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
     parser.add_argument("--duration", type=float, default=0.0, help="Known media duration hint in seconds")
     parser.add_argument("--max-duration", type=int, default=14400)
@@ -1010,7 +1062,7 @@ def main():
 
     total_sec = float(args.duration or 0.0)
     if total_sec <= 1.0:
-        total_sec = probe_duration_sec(args.url, args.referer, args.ua)
+        total_sec = probe_duration_sec(args.url, args.referer, args.ua, args.origin)
     if total_sec > args.max_duration:
         total_sec = float(args.max_duration)
 
@@ -1051,6 +1103,8 @@ def main():
             total_video_cues = 0
             total_ai_cues = 0
             completed_chunks = 0
+            ok_chunks = 0
+            first_err = ""
             vtt_lock = threading.Lock()
             last_prog_emit = [0.0]
 
@@ -1071,7 +1125,7 @@ def main():
                         idx, st, clen,
                         args.url, args.referer, args.ua, tmp_dir,
                         progress_map, emit_live_scan_progress,
-                        ai_models, clip_fps, 150,
+                        ai_models, clip_fps, 150, args.origin,
                     )
                     for (idx, st, clen) in chunks
                 ]
@@ -1079,18 +1133,31 @@ def main():
                     res = fut.result()
                     completed_chunks += 1
                     with vtt_lock:
+                        if res.get("ok"):
+                            ok_chunks += 1
+                        elif res.get("err") and not first_err:
+                            first_err = res["err"]
                         all_cues.extend(res["cues"])
                         total_audio_cues += res["audioCues"]
                         total_video_cues += res["videoCues"]
                         total_ai_cues += res["aiCues"]
                         is_last = (completed_chunks >= num_chunks)
-                        if all_cues or is_last:
+                        if all_cues:
                             cur_count = write_webvtt(all_cues, args.out, total_sec, is_final=is_last, model_names=model_names)
                         else:
                             cur_count = 0
                         done_sec = min(total_sec, sum(progress_map.values()))
                         pct = 100 if is_last else int(min(98, max(5, round((done_sec / max(1.0, total_sec)) * 97.0))))
                         emit_progress(pct, done_sec, total_sec, "done" if is_last else "scanning", cur_count, cur_count > 0)
+
+            if ok_chunks == 0:
+                try:
+                    if os.path.exists(args.out):
+                        os.unlink(args.out)
+                except Exception:
+                    pass
+                print(json.dumps({"ok": False, "error": first_err or "ffmpeg_failed_to_read_stream"}), flush=True)
+                sys.exit(1)
 
             count = write_webvtt(all_cues, args.out, total_sec, is_final=True, model_names=model_names)
             elapsed = round(time.monotonic() - t_start, 2)
@@ -1103,12 +1170,13 @@ def main():
                 "aiCues": total_ai_cues,
                 "duration": round(total_sec, 1),
                 "chunks": num_chunks,
+                "okChunks": ok_chunks,
                 "workers": workers,
                 "elapsedSec": elapsed,
             }), flush=True)
         else:
             count, a_cnt, v_cnt, ai_cnt, dur = extract_single_pass_fallback(
-                args.url, args.referer, args.ua, args.max_duration, total_sec, tmp_dir, args.out, ai_models, clip_fps
+                args.url, args.referer, args.ua, args.max_duration, total_sec, tmp_dir, args.out, ai_models, clip_fps, args.origin
             )
             emit_progress(100, dur, max(total_sec, dur), "done", count, count > 0)
             elapsed = round(time.monotonic() - t_start, 2)

@@ -2293,28 +2293,70 @@ function convertJsonToWebVtt(items) {
   return lines.join('\n');
 }
 
-function unwrapStreamUrlForAnalyzer(rawUrl, fallbackRef = '') {
+function unwrapStreamUrlForAnalyzer(rawUrl, fallbackRef = '', fallbackOrigin = '') {
   let targetUrl = String(rawUrl || '').trim();
   let referer = String(fallbackRef || '').trim();
-  if (!targetUrl) return { url: '', referer };
+  let origin = String(fallbackOrigin || '').trim();
+  let userAgent = '';
+  if (!targetUrl) return { url: '', referer, origin, userAgent };
+
+  const extractProxyParams = (parsed) => {
+    const inner = parsed.searchParams.get('url');
+    const ref = parsed.searchParams.get('ref');
+    const rawHeaders = parsed.searchParams.get('headers');
+    if (inner) targetUrl = inner;
+    if (ref && !referer) referer = ref;
+    if (rawHeaders) {
+      try {
+        const hdr = JSON.parse(rawHeaders);
+        if (hdr && typeof hdr === 'object') {
+          for (const [k, v] of Object.entries(hdr)) {
+            const lk = String(k).toLowerCase();
+            const sv = String(v || '').trim();
+            if (!sv) continue;
+            if (lk === 'referer' && !referer) referer = sv;
+            else if (lk === 'origin' && !origin) origin = sv;
+            else if (lk === 'user-agent' && !userAgent) userAgent = sv;
+          }
+        }
+      } catch {}
+    }
+  };
+
   if (targetUrl.startsWith('/api/stream-proxy')) {
     try {
-      const parsed = new URL(targetUrl, 'http://localhost');
-      const inner = parsed.searchParams.get('url');
-      const ref = parsed.searchParams.get('ref');
-      if (inner) targetUrl = inner;
-      if (ref && !referer) referer = ref;
+      extractProxyParams(new URL(targetUrl, 'http://localhost'));
     } catch {}
   } else if (/^https?:\/\/[^/]+\/api\/stream-proxy/i.test(targetUrl)) {
     try {
-      const parsed = new URL(targetUrl);
-      const inner = parsed.searchParams.get('url');
-      const ref = parsed.searchParams.get('ref');
-      if (inner) targetUrl = inner;
-      if (ref && !referer) referer = ref;
+      extractProxyParams(new URL(targetUrl));
     } catch {}
   }
-  return { url: targetUrl, referer };
+
+  if (referer && !origin) {
+    try {
+      origin = new URL(referer).origin;
+    } catch {}
+  }
+  return { url: targetUrl, referer, origin, userAgent };
+}
+
+function inspectFxCacheFile(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) {
+    return { valid: false, stale: false, cueCount: 0 };
+  }
+  try {
+    const content = fs.readFileSync(filePath, 'utf8');
+    const head = content.slice(0, 160);
+    const stale = /NOTE oulo-fx v(?:2|3|4(?:\s|-))/.test(head);
+    const cueCount = countVttCues(content);
+    if (cueCount <= 0) {
+      return { valid: false, stale: true, cueCount: 0 };
+    }
+    return { valid: !stale, stale, cueCount };
+  } catch {
+    return { valid: false, stale: true, cueCount: 0 };
+  }
 }
 
 function buildVersionedVttUrl(hash, filePath) {
@@ -2369,17 +2411,19 @@ app.get('/api/fx/status', (req, res) => {
     });
   }
   if (fs.existsSync(filePath)) {
-    let cueCount = job?.cueCount;
-    if (typeof cueCount !== 'number') {
-      try { cueCount = countVttCues(fs.readFileSync(filePath, 'utf8')); } catch { cueCount = 0; }
+    const info = inspectFxCacheFile(filePath);
+    if (info.cueCount > 0 && info.valid) {
+      return res.json({
+        status: 'ready',
+        hash,
+        vttUrl: buildVersionedVttUrl(hash, filePath),
+        cueCount: info.cueCount,
+        progress: 100
+      });
     }
-    return res.json({
-      status: 'ready',
-      hash,
-      vttUrl: buildVersionedVttUrl(hash, filePath),
-      cueCount,
-      progress: 100
-    });
+    if (info.cueCount <= 0) {
+      try { fs.unlinkSync(filePath); } catch {}
+    }
   }
   if (job && job.status === 'error') {
     return res.json({ status: 'error', hash, error: job.error || 'Analysis failed' });
@@ -2400,6 +2444,7 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
     const rawKey = String(req.body?.key || '').trim();
     const rawStream = String(req.body?.streamUrl || '').trim();
     const rawReferer = String(req.body?.referer || '').trim();
+    const rawOrigin = String(req.body?.origin || '').trim();
     const durationHint = Number(req.body?.duration) || 0;
     const forceReanalyze = !!req.body?.force;
     const hash = fxKeyToHash(rawKey || rawStream);
@@ -2408,19 +2453,12 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
     }
 
     const filePath = getFxCachePath(hash);
-    let cacheIsStale = false;
-    if (!forceReanalyze && fs.existsSync(filePath)) {
-      try {
-        const head = fs.readFileSync(filePath, 'utf8').slice(0, 140);
-        if (/NOTE oulo-fx v(?:3|4(?:\s|-))/.test(head)) cacheIsStale = true;
-      } catch {}
+    const cacheInfo = inspectFxCacheFile(filePath);
+    if (!forceReanalyze && cacheInfo.valid && cacheInfo.cueCount > 0) {
+      return res.json({ status: 'ready', hash, vttUrl: buildVersionedVttUrl(hash, filePath), cueCount: cacheInfo.cueCount, progress: 100 });
     }
-    if (!forceReanalyze && !cacheIsStale && fs.existsSync(filePath)) {
-      let cueCount = fxJobs.get(hash)?.cueCount;
-      if (typeof cueCount !== 'number') {
-        try { cueCount = countVttCues(fs.readFileSync(filePath, 'utf8')); } catch { cueCount = 0; }
-      }
-      return res.json({ status: 'ready', hash, vttUrl: buildVersionedVttUrl(hash, filePath), cueCount, progress: 100 });
+    if (fs.existsSync(filePath) && (forceReanalyze || !cacheInfo.valid)) {
+      try { fs.unlinkSync(filePath); } catch {}
     }
 
     const existing = fxJobs.get(hash);
@@ -2446,6 +2484,8 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
 
     let targetInput = '';
     let referer = '';
+    let origin = '';
+    let userAgent = '';
     // Support analyzing user-uploaded local server videos directly from disk
     const localUploadMatch = rawStream.match(/^\/api\/uploads\/stream\/([a-f0-9]{20,32}\.(?:mp4|m4v|webm|mov|mkv|ogg|ogv))$/i);
     if (localUploadMatch) {
@@ -2455,10 +2495,12 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
       }
       targetInput = localPath;
     } else {
-      const unwrapped = unwrapStreamUrlForAnalyzer(rawStream, rawReferer);
+      const unwrapped = unwrapStreamUrlForAnalyzer(rawStream, rawReferer, rawOrigin);
       await assertSafePublicUrl(unwrapped.url, { allowHttp: true });
       targetInput = unwrapped.url;
       referer = unwrapped.referer;
+      origin = unwrapped.origin;
+      userAgent = unwrapped.userAgent;
     }
 
     const scriptPath = path.join(__dirname, 'scripts', 'analyze_fx.py');
@@ -2482,6 +2524,8 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
     });
     const pyArgs = [scriptPath, '--url', targetInput, '--out', filePath, '--workers', '3'];
     if (referer) pyArgs.push('--referer', referer);
+    if (origin) pyArgs.push('--origin', origin);
+    if (userAgent) pyArgs.push('--ua', userAgent);
     if (Number.isFinite(durationHint) && durationHint > 5 && durationHint < 86400) {
       pyArgs.push('--duration', String(Math.round(durationHint)));
     }
@@ -2547,9 +2591,18 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
         } catch {
           try { cueCount = countVttCues(fs.readFileSync(filePath, 'utf8')); } catch {}
         }
-        fxJobs.set(hash, { status: 'ready', cueCount, duration, progress: 100, finishedAt: Date.now() });
+        if (cueCount <= 0) {
+          try { fs.unlinkSync(filePath); } catch {}
+          const errMsg = 'Не удалось прочитать видеопоток для AI-анализа (0 сцен). Попробуйте другой источник.';
+          console.error('[FX] empty analysis for', hash, 'stderr:', stderr.slice(0, 300));
+          fxJobs.set(hash, { status: 'error', error: errMsg });
+        } else {
+          fxJobs.set(hash, { status: 'ready', cueCount, duration, progress: 100, finishedAt: Date.now() });
+        }
       } else {
-        const errText = (lastSummaryLine || stderr || `exit_${code}`).trim().slice(0, 220);
+        try { if (fs.existsSync(filePath) && countVttCues(fs.readFileSync(filePath, 'utf8')) <= 0) fs.unlinkSync(filePath); } catch {}
+        const errText = (lastSummaryLine || stderr || `exit_${code}`).trim().slice(0, 260);
+        console.error('[FX] analyzer exited with code', code, 'for', hash, errText);
         fxJobs.set(hash, { status: 'error', error: errText });
       }
     });

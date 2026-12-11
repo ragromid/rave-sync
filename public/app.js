@@ -12645,7 +12645,7 @@
         for (const [label, val] of Object.entries(qMap)) {
           const raw = typeof val === 'string'
             ? val.trim()
-            : (val && typeof val === 'object' ? String(val.raw || val.url || val.rawUrl || val.proxy || val.proxyUrl || '').trim() : '');
+            : (val && typeof val === 'object' ? String(val.proxy || val.proxyUrl || val.raw || val.url || val.rawUrl || '').trim() : '');
           if (!raw || !(/^https?:\/\//i.test(raw) || raw.startsWith('/'))) continue;
           const m = String(label).match(/(\d{3,4})/);
           const score = m ? parseInt(m[1], 10) : 9999;
@@ -12692,6 +12692,9 @@
           setFxProgressUi(false);
           if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('AI-анализ'); }
           setStatusText('Живой анализ · авто-разметка недоступна для этого потока');
+          if (autoPoll) {
+            showToast('Не удалось проанализировать этот поток — попробуйте другой источник');
+          }
         } else {
           setFxProgressUi(false);
           if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('AI-анализ'); }
@@ -12725,7 +12728,8 @@
           body: JSON.stringify({
             key,
             streamUrl,
-            referer: media.referer || '',
+            referer: media.referer || media.headers?.Referer || media.headers?.referer || '',
+            origin: media.headers?.Origin || media.headers?.origin || '',
             title: media.title || '',
             duration: knownDur
           })
