@@ -7196,9 +7196,9 @@ body.is-page-fullscreen.in-room-view .room-stage {
   background: transparent !important;
 }
 body.is-page-fullscreen.in-room-view .room-stage .player-wrapper {
-  width: min(calc(100vw - 44px), calc(92vh * var(--vid-ar, 1.7778))) !important;
-  max-width: calc(100vw - 44px) !important;
-  max-height: 92vh !important;
+  width: min(calc(100vw - 54px), calc((92vh - 10px) * var(--vid-ar, 1.7778))) !important;
+  max-width: calc(100vw - 54px) !important;
+  max-height: calc(92vh - 10px) !important;
   margin: 0 auto !important;
   flex-shrink: 0 !important;
 }
