@@ -14,7 +14,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://imagetmdb.com" crossorigin />
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_118" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_119" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -197,13 +197,17 @@
 
           <div class="explore-body">
           <!-- Continue Watching Strip (Account-Synced across Laptop / Phone / Smart TV) -->
-          <div id="continueWatchingWrap" class="section-block hidden">
-            <div class="section-head">
-              <div class="section-title">
-                <svg class="cat-ico" viewBox="0 0 24 24" fill="currentColor" style="color:var(--accent);width:16px;height:16px;"><path d="M8 5v14l11-7z"/></svg>
+          <div id="continueWatchingWrap" class="section-block cw-section hidden">
+            <div class="section-head cw-head">
+              <div class="section-title cw-head-title">
                 <span>Продолжить просмотр</span>
               </div>
-              <button type="button" class="text-link" id="continueWatchingSyncBtn" title="Синхронизировать с других устройств">Синхронизировать ↻</button>
+              <button type="button" class="cw-sync-btn" id="continueWatchingSyncBtn" title="Синхронизировать с других устройств" aria-label="Синхронизировать">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                  <polyline points="21 3 21 9 15 9"/>
+                </svg>
+              </button>
             </div>
             <div id="continueWatchingStrip" class="continue-watching-strip"></div>
           </div>
@@ -1929,11 +1933,11 @@
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_118';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_119';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_118';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_119';
       document.body.appendChild(s);
     })();
   </script>

@@ -8708,6 +8708,57 @@ video::cue {
 }
 
 /* ================= CONTINUE WATCHING STRIP ================= */
+.cw-section {
+  margin-bottom: 16px;
+}
+.cw-head {
+  margin-bottom: 8px;
+  gap: 8px;
+}
+.cw-head-title {
+  font-size: 0.82rem;
+  font-weight: 500;
+  letter-spacing: 0.015em;
+  color: rgba(255, 255, 255, 0.56);
+  gap: 6px;
+}
+.cw-sync-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.34);
+  cursor: pointer;
+  transition: color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+}
+.cw-sync-btn svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+.cw-sync-btn:hover {
+  color: rgba(255, 255, 255, 0.84);
+  background: rgba(255, 255, 255, 0.06);
+}
+.cw-sync-btn:active {
+  transform: scale(0.92);
+}
+.cw-sync-btn.is-syncing {
+  color: rgba(255, 255, 255, 0.8);
+}
+.cw-sync-btn.is-syncing svg {
+  animation: cwSyncSpin 0.65s linear infinite;
+}
+@keyframes cwSyncSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 .continue-watching-strip {
   display: flex;
   gap: 12px;
@@ -8715,8 +8766,9 @@ video::cue {
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x pan-y;
-  padding: 4px 2px 6px;
+  padding: 2px 2px 2px;
   scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 .continue-watching-strip::-webkit-scrollbar,
 .modal-similar-grid::-webkit-scrollbar,
@@ -8725,52 +8777,13 @@ video::cue {
   width: 0;
   height: 0;
 }
-
-/* Custom DOM Horizontal Slider Bar (never leaks native OS scrollbar cursor!) */
-.oulo-hscroll-bar {
-  position: relative;
-  width: 100%;
-  padding: 5px 0 6px;
-  cursor: pointer;
+.continue-watching-strip.is-dragging,
+.modal-similar-grid.is-dragging,
+.rooms-horizontal.is-dragging {
   user-select: none;
-  touch-action: none;
 }
-.oulo-hscroll-bar.is-hidden {
-  display: none;
-}
-.oulo-hscroll-track {
-  position: relative;
-  width: 100%;
-  height: 5px;
-  border-radius: 99px;
-  background: rgba(255, 255, 255, 0.05);
-  overflow: hidden;
-  transition: height 0.14s ease, background-color 0.16s ease;
-}
-.oulo-hscroll-bar:hover .oulo-hscroll-track,
-.oulo-hscroll-bar.is-dragging .oulo-hscroll-track {
-  height: 6px;
-  background: rgba(255, 255, 255, 0.08);
-}
-.oulo-hscroll-thumb {
-  position: absolute;
-  top: 0;
-  left: 0;
-  height: 100%;
-  width: 24%;
-  border-radius: 99px;
-  background: rgba(255, 255, 255, 0.18);
-  will-change: transform;
-  transition: background-color 0.16s ease;
-}
-.oulo-hscroll-bar:hover .oulo-hscroll-thumb,
-.oulo-hscroll-bar.is-dragging .oulo-hscroll-thumb {
-  background: rgba(0, 230, 118, 0.56);
-}
-@media (hover: none), (pointer: coarse) {
-  .oulo-hscroll-bar {
-    display: none !important;
-  }
+.oulo-hscroll-bar {
+  display: none !important;
 }
 .cw-card {
   position: relative;

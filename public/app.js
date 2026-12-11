@@ -13439,7 +13439,7 @@
     } catch {}
   });
 
-  // Smooth horizontal mouse-wheel glide + custom DOM scrollbar (zero native OS scrollbar cursor leak!)
+  // Smooth horizontal mouse-wheel glide + drag-to-scroll (clean minimalist strips without bottom slider bar)
   ['continueWatchingStrip', 'liveRoomsStrip', 'modalSimilarGrid'].forEach(id => {
     const el = $(id);
     if (!el) return;
@@ -13451,84 +13451,48 @@
       }
     }, { passive: false });
 
-    const bar = document.createElement('div');
-    bar.className = 'oulo-hscroll-bar is-hidden';
-    bar.setAttribute('aria-hidden', 'true');
-    bar.innerHTML = '<div class="oulo-hscroll-track"><div class="oulo-hscroll-thumb"></div></div>';
-    el.insertAdjacentElement('afterend', bar);
-    const track = bar.firstElementChild;
-    const thumb = track.firstElementChild;
+    let pointerDown = false;
+    let dragged = false;
+    let startX = 0;
+    let startScroll = 0;
 
-    let thumbW = 48;
-    let maxThumbX = 0;
-    let maxScroll = 0;
-
-    const syncBar = () => {
-      const sw = el.scrollWidth;
-      const cw = el.clientWidth;
-      maxScroll = Math.max(0, sw - cw);
-      if (maxScroll <= 2 || cw <= 0) {
-        bar.classList.add('is-hidden');
-        return;
-      }
-      bar.classList.remove('is-hidden');
-      const tw = track.clientWidth || cw;
-      thumbW = Math.max(44, Math.min(tw - 8, Math.round((cw / sw) * tw)));
-      maxThumbX = Math.max(0, tw - thumbW);
-      const ratio = maxScroll > 0 ? Math.max(0, Math.min(1, el.scrollLeft / maxScroll)) : 0;
-      thumb.style.width = `${thumbW}px`;
-      thumb.style.transform = `translate3d(${Math.round(ratio * maxThumbX)}px, 0, 0)`;
-    };
-
-    el.addEventListener('scroll', syncBar, { passive: true });
-    if (typeof ResizeObserver === 'function') {
-      new ResizeObserver(syncBar).observe(el);
-    }
-    if (typeof MutationObserver === 'function') {
-      new MutationObserver(() => requestAnimationFrame(syncBar)).observe(el, { childList: true });
-    }
-    window.addEventListener('resize', syncBar, { passive: true });
-
-    let dragging = false;
-    let dragStartX = 0;
-    let dragStartScroll = 0;
-
-    bar.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      syncBar();
-      if (maxScroll <= 0 || maxThumbX <= 0) return;
-      const trackRect = track.getBoundingClientRect();
-      const thumbRect = thumb.getBoundingClientRect();
-      const clickedThumb = e.clientX >= thumbRect.left && e.clientX <= thumbRect.right;
-      if (!clickedThumb) {
-        const targetX = Math.max(0, Math.min(maxThumbX, e.clientX - trackRect.left - thumbW / 2));
-        el.scrollLeft = (targetX / maxThumbX) * maxScroll;
-        syncBar();
-      }
-      dragging = true;
-      dragStartX = e.clientX;
-      dragStartScroll = el.scrollLeft;
-      bar.classList.add('is-dragging');
-      try { bar.setPointerCapture(e.pointerId); } catch {}
+    el.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0 || el.scrollWidth <= el.clientWidth) return;
+      pointerDown = true;
+      dragged = false;
+      startX = e.clientX;
+      startScroll = el.scrollLeft;
     });
 
-    bar.addEventListener('pointermove', (e) => {
-      if (!dragging || maxThumbX <= 0) return;
-      e.preventDefault();
-      const dx = e.clientX - dragStartX;
-      el.scrollLeft = dragStartScroll + (dx / maxThumbX) * maxScroll;
-    });
+    window.addEventListener('pointermove', (e) => {
+      if (!pointerDown) return;
+      const dx = e.clientX - startX;
+      if (!dragged && Math.abs(dx) > 6) {
+        dragged = true;
+        el.classList.add('is-dragging');
+      }
+      if (dragged) {
+        el.scrollLeft = startScroll - dx;
+      }
+    }, { passive: true });
 
-    const endDrag = (e) => {
-      if (!dragging) return;
-      dragging = false;
-      bar.classList.remove('is-dragging');
-      try { bar.releasePointerCapture(e.pointerId); } catch {}
+    const endDrag = () => {
+      if (!pointerDown) return;
+      pointerDown = false;
+      el.classList.remove('is-dragging');
+      if (dragged) {
+        setTimeout(() => { dragged = false; }, 0);
+      }
     };
-    bar.addEventListener('pointerup', endDrag);
-    bar.addEventListener('pointercancel', endDrag);
-    requestAnimationFrame(syncBar);
+    window.addEventListener('pointerup', endDrag, { passive: true });
+    window.addEventListener('pointercancel', endDrag, { passive: true });
+
+    el.addEventListener('click', (e) => {
+      if (dragged) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
   });
 
   function renderModalUserRating() {}
@@ -13619,7 +13583,17 @@
     });
   }
 
-  $('continueWatchingSyncBtn')?.addEventListener('click', () => syncProgressFromServer(false));
+  $('continueWatchingSyncBtn')?.addEventListener('click', async () => {
+    const btn = $('continueWatchingSyncBtn');
+    if (btn) btn.classList.add('is-syncing');
+    const started = Date.now();
+    try {
+      await syncProgressFromServer(false);
+    } finally {
+      const wait = Math.max(0, 480 - (Date.now() - started));
+      setTimeout(() => btn?.classList.remove('is-syncing'), wait);
+    }
+  });
 
   // Real-time cross-device sync (Laptop <-> Phone <-> Smart TV)
   socket.on('user:progress_sync', ({ key, entry }) => {
