@@ -97,16 +97,41 @@ function pickBestLogo(imagesObj, lang = 'ru') {
 
 async function getMovieLogo(id, type = 'movie', lang = 'ru') {
   if (!id) return null;
+  const idStr = String(id).trim();
   const prefLang = normalizeLang(lang);
   const isTv = type === 'tv' || type === '1' || type === 'serial';
-  const cacheKey = `${isTv ? 'tv' : 'movie'}:${id}:${prefLang}`;
+  const cacheKey = `${isTv ? 'tv' : 'movie'}:${idStr}:${prefLang}`;
   const cached = getCached(logoCache, cacheKey, LOGO_CACHE_TTL);
   if (cached !== null) return cached;
   if (logoInFlight.has(cacheKey)) return logoInFlight.get(cacheKey);
 
+  // Non-TMDB IDs (imdb:tt..., tvmaze:..., shiki:...)
+  if (!/^\d+$/.test(idStr)) {
+    if (idStr.startsWith('imdb:')) {
+      const imdbId = idStr.slice(5).trim();
+      if (/^tt\d+$/.test(imdbId)) {
+        const metaLogoPromise = (async () => {
+          try {
+            const url = `https://images.metahub.space/logo/medium/${imdbId}/img`;
+            const res = await fetch(url, {
+              method: 'HEAD',
+              headers: { 'User-Agent': UA },
+              signal: AbortSignal.timeout(2200)
+            });
+            if (res.ok) return setCached(logoCache, cacheKey, { url, lang: 'en', aspect_ratio: 3 });
+          } catch {}
+          return setCached(logoCache, cacheKey, { url: '', lang: '' });
+        })().finally(() => logoInFlight.delete(cacheKey));
+        logoInFlight.set(cacheKey, metaLogoPromise);
+        return metaLogoPromise;
+      }
+    }
+    return setCached(logoCache, cacheKey, { url: '', lang: '' });
+  }
+
   const reqPromise = (async () => {
     try {
-      const endpoint = isTv ? `tv/${id}/images` : `movie/${id}/images`;
+      const endpoint = isTv ? `tv/${idStr}/images` : `movie/${idStr}/images`;
       const qs = new URLSearchParams({
         api_key: TMDB_KEY,
         include_image_language: tmdbImageLangsFor(prefLang)
@@ -648,15 +673,547 @@ function generateYoQueryVariants(rawQuery) {
   return variants.slice(0, 4);
 }
 
+// ================= MULTI-SOURCE METADATA PROVIDERS (IMDb, Cinemeta, TVMaze, Shikimori) =================
+
+function stripHtmlTags(str) {
+  return String(str || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripShikiBbCode(str) {
+  return String(str || '')
+    .replace(/\[(?:character|anime|manga|person|url)[^\]]*\](.*?)\[\/(?:character|anime|manga|person|url)\]/gi, '$1')
+    .replace(/\[\/?[a-z]+(?:=[^\]]*)?\]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function resizeAmazonPoster(url, width = 500) {
+  const s = String(url || '').trim();
+  if (!s) return '';
+  if (/media-amazon\.com\/images\/M\//i.test(s) && /\._V1_\.(jpg|jpeg|png)$/i.test(s)) {
+    return s.replace(/\._V1_\.(jpg|jpeg|png)$/i, `._V1_UX${width}_.$1`);
+  }
+  return s;
+}
+
+function buildExternalCard({
+  id,
+  imdb_id = '',
+  tvmaze_id = '',
+  source = 'external',
+  type = 'movie',
+  title = '',
+  original_title = '',
+  overview = '',
+  year = '',
+  release_date = '',
+  vote_average = 0,
+  vote_count = 0,
+  poster = '',
+  poster_hq = '',
+  backdrop = '',
+  logo = '',
+  genres = [],
+  number_of_seasons = 0,
+  runtime = 0,
+  original_language = 'en',
+  is_upcoming = false
+}) {
+  const isTv = type === 'tv' || type === 'series';
+  const cleanTitle = String(title || original_title || 'Без названия').trim();
+  const cleanOrig = String(original_title || cleanTitle).trim();
+  const cleanYear = String(year || release_date || '').match(/\d{4}/)?.[0] || '';
+  const cleanPoster = String(poster || '').trim();
+  const cleanPosterHq = String(poster_hq || cleanPoster).trim();
+  const cleanBackdrop = String(backdrop || cleanPosterHq).trim();
+  const numRating = Number(vote_average) ? Number(Number(vote_average).toFixed(1)) : 0;
+
+  return {
+    id: String(id),
+    tmdb_id: '',
+    imdb_id: /^tt\d+$/i.test(String(imdb_id || '')) ? String(imdb_id).toLowerCase() : '',
+    tvmaze_id: tvmaze_id ? String(tvmaze_id) : '',
+    kinopoisk_id: '',
+    source,
+    type: isTv ? 'tv' : 'movie',
+    serial: isTv ? 1 : 0,
+    title: cleanTitle,
+    name: isTv ? cleanTitle : undefined,
+    original_title: cleanOrig,
+    original_name: isTv ? cleanOrig : undefined,
+    original_language: original_language || 'en',
+    overview: String(overview || '').trim(),
+    release_date: String(release_date || (cleanYear ? `${cleanYear}-01-01` : '')),
+    first_air_date: isTv ? String(release_date || (cleanYear ? `${cleanYear}-01-01` : '')) : undefined,
+    year: cleanYear,
+    vote_average: numRating,
+    vote_count: Number(vote_count || 0),
+    is_upcoming: Boolean(is_upcoming),
+    poster: cleanPoster,
+    poster_hq: cleanPosterHq,
+    backdrop: cleanBackdrop,
+    has_backdrop: Boolean(backdrop),
+    poster_path: cleanPoster,
+    backdrop_path: cleanBackdrop,
+    logo: logo || undefined,
+    number_of_seasons: number_of_seasons || (isTv ? 1 : 0),
+    runtime: Number(runtime || 0),
+    genres: Array.isArray(genres) ? genres.filter(Boolean) : []
+  };
+}
+
+async function searchImdbSuggestions(query) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const cacheKey = `ext_imdb_sug:${q.toLowerCase()}`;
+  const cached = getCached(catalogCache, cacheKey, 15 * 60 * 1000);
+  if (cached) return cached;
+
+  try {
+    const url = `https://v3.sg.media-imdb.com/suggestion/x/${encodeURIComponent(q)}.json`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': UA, 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(2600)
+    });
+    if (!res.ok) return setCached(catalogCache, cacheKey, []);
+    const json = await res.json();
+    const list = Array.isArray(json?.d) ? json.d : [];
+    const allowedQids = new Set(['movie', 'tvSeries', 'tvMiniSeries', 'tvMovie', 'tvSpecial']);
+    const out = [];
+    for (const item of list) {
+      const imdbId = String(item?.id || '').trim();
+      if (!/^tt\d+$/i.test(imdbId)) continue;
+      if (item.qid && !allowedQids.has(item.qid)) continue;
+      const isTv = item.qid === 'tvSeries' || item.qid === 'tvMiniSeries' || item.qid === 'tvSpecial';
+      const rawImg = item.i?.imageUrl || '';
+      out.push(buildExternalCard({
+        id: `imdb:${imdbId.toLowerCase()}`,
+        imdb_id: imdbId.toLowerCase(),
+        source: 'imdb',
+        type: isTv ? 'tv' : 'movie',
+        title: item.l || '',
+        original_title: item.l || '',
+        year: item.y ? String(item.y) : '',
+        poster: resizeAmazonPoster(rawImg, 500),
+        poster_hq: resizeAmazonPoster(rawImg, 780)
+      }));
+      if (out.length >= 8) break;
+    }
+    return setCached(catalogCache, cacheKey, out);
+  } catch {
+    return [];
+  }
+}
+
+async function searchCinemeta(query) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const cacheKey = `ext_cinemeta:${q.toLowerCase()}`;
+  const cached = getCached(catalogCache, cacheKey, 15 * 60 * 1000);
+  if (cached) return cached;
+
+  const fetchKind = async (kind) => {
+    try {
+      const url = `https://v3-cinemeta.strem.io/catalog/${kind}/top/search=${encodeURIComponent(q)}.json`;
+      const res = await fetch(url, {
+        headers: { 'User-Agent': UA, 'Accept': 'application/json' },
+        signal: AbortSignal.timeout(2600)
+      });
+      if (!res.ok) return [];
+      const json = await res.json();
+      const metas = Array.isArray(json?.metas) ? json.metas : [];
+      return metas.slice(0, 6).map(m => {
+        const imdbId = String(m.imdb_id || m.id || '').trim();
+        if (!/^tt\d+$/i.test(imdbId)) return null;
+        return buildExternalCard({
+          id: `imdb:${imdbId.toLowerCase()}`,
+          imdb_id: imdbId.toLowerCase(),
+          source: 'cinemeta',
+          type: kind === 'series' ? 'tv' : 'movie',
+          title: m.name || '',
+          original_title: m.name || '',
+          overview: m.description || '',
+          year: m.releaseInfo || m.year || '',
+          vote_average: parseFloat(m.imdbRating) || 0,
+          poster: m.poster || '',
+          poster_hq: m.poster || '',
+          backdrop: m.background || '',
+          logo: m.logo || '',
+          genres: Array.isArray(m.genres) ? m.genres : []
+        });
+      }).filter(Boolean);
+    } catch {
+      return [];
+    }
+  };
+
+  const [seriesList, movieList] = await Promise.all([fetchKind('series'), fetchKind('movie')]);
+  const combined = [];
+  const maxLen = Math.max(seriesList.length, movieList.length);
+  for (let i = 0; i < maxLen; i++) {
+    if (seriesList[i]) combined.push(seriesList[i]);
+    if (movieList[i]) combined.push(movieList[i]);
+  }
+  return setCached(catalogCache, cacheKey, combined);
+}
+
+async function searchTvMaze(query) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const cacheKey = `ext_tvmaze:${q.toLowerCase()}`;
+  const cached = getCached(catalogCache, cacheKey, 15 * 60 * 1000);
+  if (cached) return cached;
+
+  try {
+    const url = `https://api.tvmaze.com/search/shows?q=${encodeURIComponent(q)}`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': UA, 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(2600)
+    });
+    if (!res.ok) return setCached(catalogCache, cacheKey, []);
+    const list = await res.json();
+    if (!Array.isArray(list)) return setCached(catalogCache, cacheKey, []);
+    const out = [];
+    for (const row of list.slice(0, 6)) {
+      const s = row?.show;
+      if (!s || !s.id || !s.name) continue;
+      const imdbId = String(s.externals?.imdb || '').trim();
+      const hasImdb = /^tt\d+$/i.test(imdbId);
+      out.push(buildExternalCard({
+        id: hasImdb ? `imdb:${imdbId.toLowerCase()}` : `tvmaze:${s.id}`,
+        imdb_id: hasImdb ? imdbId.toLowerCase() : '',
+        tvmaze_id: String(s.id),
+        source: 'tvmaze',
+        type: 'tv',
+        title: s.name,
+        original_title: s.name,
+        overview: stripHtmlTags(s.summary || ''),
+        year: s.premiered ? s.premiered.slice(0, 4) : '',
+        release_date: s.premiered || '',
+        vote_average: Number(s.rating?.average) || 0,
+        poster: s.image?.medium || s.image?.original || '',
+        poster_hq: s.image?.original || s.image?.medium || '',
+        genres: Array.isArray(s.genres) ? s.genres : [],
+        runtime: Number(s.averageRuntime || s.runtime || 0)
+      }));
+    }
+    return setCached(catalogCache, cacheKey, out);
+  } catch {
+    return [];
+  }
+}
+
+async function searchShikimori(query) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const cacheKey = `ext_shiki:${q.toLowerCase()}`;
+  const cached = getCached(catalogCache, cacheKey, 15 * 60 * 1000);
+  if (cached) return cached;
+
+  try {
+    const url = `https://shikimori.one/api/animes?search=${encodeURIComponent(q)}&limit=5`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'OuloApp/1.0', 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(2600)
+    });
+    if (!res.ok) return setCached(catalogCache, cacheKey, []);
+    const list = await res.json();
+    if (!Array.isArray(list)) return setCached(catalogCache, cacheKey, []);
+    const out = [];
+    for (const a of list) {
+      if (!a || !a.id) continue;
+      const posterPath = a.image?.original || a.image?.preview || '';
+      const posterUrl = posterPath ? (posterPath.startsWith('http') ? posterPath : `https://shikimori.one${posterPath}`) : '';
+      const isMovie = String(a.kind || '').toLowerCase() === 'movie';
+      out.push(buildExternalCard({
+        id: `shiki:${a.id}`,
+        source: 'shikimori',
+        type: isMovie ? 'movie' : 'tv',
+        title: a.russian || a.name || '',
+        original_title: a.name || a.russian || '',
+        year: a.aired_on ? String(a.aired_on).slice(0, 4) : '',
+        release_date: a.aired_on || '',
+        vote_average: parseFloat(a.score) || 0,
+        poster: posterUrl,
+        poster_hq: posterUrl,
+        original_language: 'ja'
+      }));
+    }
+    return setCached(catalogCache, cacheKey, out);
+  } catch {
+    return [];
+  }
+}
+
+async function findTmdbByImdbId(imdbId, tmdbLang = 'ru-RU') {
+  const clean = String(imdbId || '').trim().toLowerCase();
+  if (!/^tt\d+$/.test(clean)) return null;
+  const cacheKey = `tmdb_find:${clean}:${tmdbLang}`;
+  const cached = getCached(catalogCache, cacheKey, 60 * 60 * 1000);
+  if (cached !== null) return cached;
+
+  try {
+    const data = await fetchTmdb(`find/${clean}`, {
+      external_source: 'imdb_id',
+      language: tmdbLang
+    });
+    const tvHit = Array.isArray(data?.tv_results) && data.tv_results[0] ? { raw: data.tv_results[0], type: 'tv' } : null;
+    const movHit = Array.isArray(data?.movie_results) && data.movie_results[0] ? { raw: data.movie_results[0], type: 'movie' } : null;
+    const chosen = tvHit || movHit;
+    if (!chosen) return setCached(catalogCache, cacheKey, false);
+    const card = normalizeCard(chosen.raw, chosen.type);
+    card.imdb_id = clean;
+    return setCached(catalogCache, cacheKey, {
+      card,
+      pop: Number(chosen.raw.popularity) || 0,
+      votes: Number(chosen.raw.vote_count) || 0
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function searchRuWikipediaTitles(query) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const cacheKey = `ext_ruwiki:${q.toLowerCase()}`;
+  const cached = getCached(catalogCache, cacheKey, 30 * 60 * 1000);
+  if (cached) return cached;
+
+  try {
+    const url = `https://ru.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q + ' фильм OR сериал')}&format=json&srlimit=3&utf8=1`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'OuloApp/1.0', 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(2500)
+    });
+    if (!res.ok) return setCached(catalogCache, cacheKey, []);
+    const json = await res.json();
+    const hits = Array.isArray(json?.query?.search) ? json.query.search : [];
+    const titles = [];
+    const seen = new Set([normName(q)]);
+    for (const h of hits) {
+      const clean = String(h?.title || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+      const norm = normName(clean);
+      if (clean && norm && !seen.has(norm)) {
+        seen.add(norm);
+        titles.push(clean);
+      }
+    }
+    return setCached(catalogCache, cacheKey, titles.slice(0, 2));
+  } catch {
+    return [];
+  }
+}
+
+async function getCinemetaDetails(imdbId, isTv) {
+  const clean = String(imdbId || '').trim().toLowerCase();
+  if (!/^tt\d+$/.test(clean)) return null;
+  const kind = isTv ? 'series' : 'movie';
+  const cacheKey = `ext_cinemeta_meta:${kind}:${clean}`;
+  const cached = getCached(catalogCache, cacheKey, 30 * 60 * 1000);
+  if (cached !== null) return cached;
+
+  const tryKind = async (k) => {
+    try {
+      const res = await fetch(`https://v3-cinemeta.strem.io/meta/${k}/${clean}.json`, {
+        headers: { 'User-Agent': UA, 'Accept': 'application/json' },
+        signal: AbortSignal.timeout(4000)
+      });
+      if (!res.ok) return null;
+      const json = await res.json();
+      return json?.meta || null;
+    } catch {
+      return null;
+    }
+  };
+
+  let meta = await tryKind(kind);
+  if (!meta) meta = await tryKind(isTv ? 'movie' : 'series');
+  if (!meta) return setCached(catalogCache, cacheKey, false);
+
+  const seasons = new Set();
+  if (Array.isArray(meta.videos)) {
+    for (const v of meta.videos) {
+      const sn = Number(v?.season || 0);
+      if (sn > 0) seasons.add(sn);
+    }
+  }
+  const runtimeMatch = String(meta.runtime || '').match(/\d+/);
+  const card = buildExternalCard({
+    id: `imdb:${clean}`,
+    imdb_id: clean,
+    source: 'cinemeta',
+    type: meta.type === 'series' ? 'tv' : 'movie',
+    title: meta.name || '',
+    original_title: meta.name || '',
+    overview: meta.description || '',
+    year: meta.releaseInfo || meta.year || '',
+    release_date: meta.released ? String(meta.released).slice(0, 10) : '',
+    vote_average: parseFloat(meta.imdbRating) || 0,
+    poster: meta.poster || '',
+    poster_hq: meta.poster || '',
+    backdrop: meta.background || '',
+    logo: meta.logo || '',
+    genres: Array.isArray(meta.genres) ? meta.genres : [],
+    number_of_seasons: seasons.size || (meta.type === 'series' ? 1 : 0),
+    runtime: runtimeMatch ? Number(runtimeMatch[0]) : 0
+  });
+  return setCached(catalogCache, cacheKey, card);
+}
+
+async function getTvMazeDetails(idOrImdb, byImdb = false) {
+  const key = String(idOrImdb || '').trim();
+  if (!key) return null;
+  const cacheKey = `ext_tvmaze_det:${byImdb ? 'imdb' : 'id'}:${key}`;
+  const cached = getCached(catalogCache, cacheKey, 30 * 60 * 1000);
+  if (cached !== null) return cached;
+
+  try {
+    const url = byImdb
+      ? `https://api.tvmaze.com/lookup/shows?imdb=${encodeURIComponent(key)}`
+      : `https://api.tvmaze.com/shows/${encodeURIComponent(key)}?embed=seasons`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': UA, 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(4000)
+    });
+    if (!res.ok) return setCached(catalogCache, cacheKey, false);
+    const s = await res.json();
+    if (!s || !s.id) return setCached(catalogCache, cacheKey, false);
+    const imdbId = String(s.externals?.imdb || '').trim().toLowerCase();
+    const seasons = Array.isArray(s._embedded?.seasons) ? s._embedded.seasons.length : 1;
+    const card = buildExternalCard({
+      id: byImdb && /^tt\d+$/.test(imdbId) ? `imdb:${imdbId}` : `tvmaze:${s.id}`,
+      imdb_id: /^tt\d+$/.test(imdbId) ? imdbId : '',
+      tvmaze_id: String(s.id),
+      source: 'tvmaze',
+      type: 'tv',
+      title: s.name || '',
+      original_title: s.name || '',
+      overview: stripHtmlTags(s.summary || ''),
+      year: s.premiered ? s.premiered.slice(0, 4) : '',
+      release_date: s.premiered || '',
+      vote_average: Number(s.rating?.average) || 0,
+      poster: s.image?.medium || s.image?.original || '',
+      poster_hq: s.image?.original || s.image?.medium || '',
+      genres: Array.isArray(s.genres) ? s.genres : [],
+      number_of_seasons: seasons || 1,
+      runtime: Number(s.averageRuntime || s.runtime || 0)
+    });
+    return setCached(catalogCache, cacheKey, card);
+  } catch {
+    return null;
+  }
+}
+
+async function getShikimoriDetails(shikiId) {
+  const num = String(shikiId || '').trim();
+  if (!/^\d+$/.test(num)) return null;
+  const cacheKey = `ext_shiki_det:${num}`;
+  const cached = getCached(catalogCache, cacheKey, 30 * 60 * 1000);
+  if (cached !== null) return cached;
+
+  try {
+    const res = await fetch(`https://shikimori.one/api/animes/${num}`, {
+      headers: { 'User-Agent': 'OuloApp/1.0', 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(4000)
+    });
+    if (!res.ok) return setCached(catalogCache, cacheKey, false);
+    const a = await res.json();
+    if (!a || !a.id) return setCached(catalogCache, cacheKey, false);
+    const posterPath = a.image?.original || a.image?.preview || '';
+    const posterUrl = posterPath ? (posterPath.startsWith('http') ? posterPath : `https://shikimori.one${posterPath}`) : '';
+    const isMovie = String(a.kind || '').toLowerCase() === 'movie';
+    const genres = Array.isArray(a.genres) ? a.genres.map(g => g.russian || g.name).filter(Boolean) : [];
+    const card = buildExternalCard({
+      id: `shiki:${a.id}`,
+      source: 'shikimori',
+      type: isMovie ? 'movie' : 'tv',
+      title: a.russian || a.name || '',
+      original_title: a.name || a.russian || '',
+      overview: stripShikiBbCode(a.description || ''),
+      year: a.aired_on ? String(a.aired_on).slice(0, 4) : '',
+      release_date: a.aired_on || '',
+      vote_average: parseFloat(a.score) || 0,
+      poster: posterUrl,
+      poster_hq: posterUrl,
+      genres,
+      number_of_seasons: isMovie ? 0 : 1,
+      runtime: Number(a.duration || 0),
+      original_language: 'ja'
+    });
+    return setCached(catalogCache, cacheKey, card);
+  } catch {
+    return null;
+  }
+}
+
+function wordStemScore(qw, tw) {
+  if (!qw || !tw) return 0;
+  if (qw === tw) return 1;
+  const minLen = Math.min(qw.length, tw.length);
+  const maxLen = Math.max(qw.length, tw.length);
+  if (minLen >= 4 && (tw.startsWith(qw) || qw.startsWith(tw)) && (maxLen - minLen) <= 3) {
+    return 0.92;
+  }
+  if (minLen >= 5) {
+    let shared = 0;
+    while (shared < minLen && qw[shared] === tw[shared]) shared++;
+    if (shared >= minLen - 1 && (maxLen - shared) <= 3) return 0.86;
+  }
+  return 0;
+}
+
+function titleTokenMatchScore(normTitle, normQuery) {
+  if (!normTitle || !normQuery) return 0;
+  if (normTitle === normQuery) return 200;
+  if (normTitle.startsWith(normQuery)) return 145;
+  if (normTitle.includes(normQuery)) return 95;
+
+  const qWords = normQuery.split(' ').filter(w => w.length >= 2);
+  const tWords = normTitle.split(' ').filter(Boolean);
+  if (!qWords.length || !tWords.length) return 0;
+
+  let sum = 0;
+  let matched = 0;
+  for (const qw of qWords) {
+    let best = 0;
+    for (const tw of tWords) {
+      const sc = wordStemScore(qw, tw);
+      if (sc > best) best = sc;
+      if (best === 1) break;
+    }
+    if (best >= 0.85) matched++;
+    sum += best;
+  }
+  const avg = sum / qWords.length;
+  if (matched === qWords.length) {
+    // All query words matched via exact or inflectional stem (e.g. "дневник вампира" -> "дневники вампира")
+    const lengthGap = Math.abs(tWords.length - qWords.length);
+    return lengthGap === 0 ? 186 : Math.max(125, 168 - lengthGap * 14);
+  }
+  if (avg >= 0.55) {
+    return Math.round(avg * 95);
+  }
+  return 0;
+}
+
 function scoreSearchResult(card, normQuery) {
   const tRu = normName(card.title || card.name || '');
   const tEn = normName(card.original_title || card.original_name || '');
-  let s = 0;
-  if (tRu === normQuery || tEn === normQuery) s += 200;
-  else if (tRu.startsWith(normQuery) || tEn.startsWith(normQuery)) s += 110;
-  else if (tRu.includes(normQuery) || tEn.includes(normQuery)) s += 60;
+  let s = Math.max(
+    titleTokenMatchScore(tRu, normQuery),
+    titleTokenMatchScore(tEn, normQuery)
+  );
   if (card.poster) s += 15;
   if (card.vote_average) s += Math.min(10, Number(card.vote_average));
+  if (card.tmdb_id) s += 8;
   return s;
 }
 
@@ -674,54 +1231,234 @@ async function searchCatalog(query, page = 1, lang = 'ru') {
     include_adult: 'false'
   });
 
-  // Run Russian е/ё equivalent variants in parallel (only for Russian queries)
-  const allYoVariants = prefLang !== 'ru' ? [] : generateYoQueryVariants(q);
-  const yoVariants = pageNum === 1 ? allYoVariants : allYoVariants.slice(0, 1);
-  if (yoVariants.length === 0) {
-    const data = await primaryPromise;
-    const results = (data.results || [])
-      .filter(x => (x.media_type === 'movie' || x.media_type === 'tv') && (x.poster_path || x.backdrop_path || x.title || x.name))
-      .map(x => {
-        const card = normalizeCard(x);
-        if (availability.isMarkedUnavailable(card, prefLang)) {
-          card.is_upcoming = true;
-          card.unavailable_on_lang = true;
-        }
-        return card;
-      });
-    return {
-      page: data.page || pageNum,
-      total_pages: data.total_pages || 1,
-      results
-    };
+  // For page > 1 keep pagination clean & fast with TMDB only
+  if (pageNum > 1) {
+    try {
+      const data = await primaryPromise;
+      const results = (data.results || [])
+        .filter(x => (x.media_type === 'movie' || x.media_type === 'tv') && (x.poster_path || x.backdrop_path || x.title || x.name))
+        .map(x => {
+          const card = normalizeCard(x);
+          if (availability.isMarkedUnavailable(card, prefLang)) {
+            card.is_upcoming = true;
+            card.unavailable_on_lang = true;
+          }
+          return card;
+        });
+      return {
+        page: data.page || pageNum,
+        total_pages: data.total_pages || 1,
+        results
+      };
+    } catch {
+      return { page: pageNum, total_pages: 1, results: [] };
+    }
   }
 
-  const settled = await Promise.allSettled([
-    primaryPromise,
-    ...yoVariants.map(vq => fetchTmdb('search/multi', {
-      query: vq,
-      page: String(pageNum),
-      include_adult: 'false'
-    }))
+  // Page 1: Multi-source parallel search across TMDB (+ RU е/ё), IMDb, Stremio Cinemeta, TVMaze, and Shikimori
+  const hasCyrillic = /[а-яёА-ЯЁ]/.test(q);
+  const yoVariants = prefLang === 'ru' ? generateYoQueryVariants(q) : [];
+
+  const [tmdbSettled, imdbRes, cinemetaRes, tvmazeRes, shikiRes] = await Promise.all([
+    Promise.allSettled([
+      primaryPromise,
+      ...yoVariants.map(vq => fetchTmdb('search/multi', {
+        query: vq,
+        page: '1',
+        language: tmdbLang,
+        include_adult: 'false'
+      }))
+    ]),
+    searchImdbSuggestions(q),
+    searchCinemeta(q),
+    searchTvMaze(q),
+    (prefLang === 'ru' && hasCyrillic) ? searchShikimori(q) : Promise.resolve([])
   ]);
 
   const seen = new Map();
+  const seenImdb = new Set();
+  const seenTitleYear = new Set();
   let maxTotalPages = 1;
-  for (const entry of settled) {
+
+  const markAvail = (card) => {
+    if (availability.isMarkedUnavailable(card, prefLang)) {
+      card.is_upcoming = true;
+      card.unavailable_on_lang = true;
+    }
+    return card;
+  };
+
+  const registerTitleYear = (card) => {
+    if (!card.year) return;
+    const n1 = normName(card.title || '');
+    const n2 = normName(card.original_title || '');
+    if (n1) seenTitleYear.add(`${card.type}:${n1}:${card.year}`);
+    if (n2) seenTitleYear.add(`${card.type}:${n2}:${card.year}`);
+  };
+
+  const isDupTitleYear = (card) => {
+    if (!card.year) return false;
+    const n1 = normName(card.title || '');
+    const n2 = normName(card.original_title || '');
+    return (n1 && seenTitleYear.has(`${card.type}:${n1}:${card.year}`)) ||
+      (n2 && seenTitleYear.has(`${card.type}:${n2}:${card.year}`));
+  };
+
+  // 1. Collect direct TMDB results
+  for (const entry of tmdbSettled) {
     if (entry.status !== 'fulfilled' || !entry.value) continue;
     const data = entry.value;
     if ((data.total_pages || 1) > maxTotalPages) maxTotalPages = data.total_pages || 1;
     const list = (data.results || [])
       .filter(x => (x.media_type === 'movie' || x.media_type === 'tv') && (x.poster_path || x.backdrop_path || x.title || x.name));
     for (const raw of list) {
-      const card = normalizeCard(raw);
-      if (availability.isMarkedUnavailable(card, prefLang)) {
-        card.is_upcoming = true;
-        card.unavailable_on_lang = true;
-      }
-      const key = `${card.type}:${card.id}`;
+      const card = markAvail(normalizeCard(raw));
+      const key = `tmdb:${card.type}:${card.id}`;
       if (!seen.has(key)) {
-        seen.set(key, { card, pop: Number(raw.popularity) || 0, votes: Number(raw.vote_count) || 0 });
+        seen.set(key, { card, pop: Number(raw.popularity) || 0, votes: Number(raw.vote_count) || 0, extBoost: 0 });
+        if (card.imdb_id) seenImdb.add(card.imdb_id.toLowerCase());
+        registerTitleYear(card);
+      }
+    }
+  }
+
+  // 2. Aggregate external candidates & score consensus across Cinemeta / IMDb / TVMaze
+  const extByImdb = new Map();
+  const extWithoutImdb = [];
+
+  const ingestExt = (list, sourceWeight) => {
+    for (let i = 0; i < (list || []).length; i++) {
+      const card = list[i];
+      if (!card) continue;
+      const rankBoost = Math.max(0, 14 - i * 2) + sourceWeight;
+      if (card.imdb_id) {
+        const key = card.imdb_id.toLowerCase();
+        const prev = extByImdb.get(key);
+        if (!prev) {
+          extByImdb.set(key, { card, boost: rankBoost, sources: 1 });
+        } else {
+          // Merge richer metadata (e.g. Cinemeta overview/backdrop/rating + IMDb poster)
+          prev.sources += 1;
+          prev.boost += rankBoost + 18;
+          if (!prev.card.poster && card.poster) {
+            prev.card.poster = card.poster;
+            prev.card.poster_hq = card.poster_hq || card.poster;
+          }
+          if (!prev.card.backdrop && card.has_backdrop && card.backdrop) {
+            prev.card.backdrop = card.backdrop;
+            prev.card.has_backdrop = true;
+          }
+          if (!prev.card.overview && card.overview) prev.card.overview = card.overview;
+          if (!prev.card.vote_average && card.vote_average) prev.card.vote_average = card.vote_average;
+          if (!prev.card.year && card.year) prev.card.year = card.year;
+          if (!prev.card.logo && card.logo) prev.card.logo = card.logo;
+        }
+      } else {
+        extWithoutImdb.push({ card, boost: rankBoost });
+      }
+    }
+  };
+
+  ingestExt(cinemetaRes, 10);
+  ingestExt(imdbRes, 8);
+  ingestExt(tvmazeRes, 6);
+  ingestExt(shikiRes, 5);
+
+  // 3. Cross-enrich top external IMDb IDs via TMDB find/{imdb_id} so users get full localized RU/TR/DE metadata
+  const extCandidates = Array.from(extByImdb.entries())
+    .sort((a, b) => b[1].boost - a[1].boost);
+
+  const toEnrich = extCandidates
+    .filter(([imdbId, entry]) => !seenImdb.has(imdbId) && !isDupTitleYear(entry.card))
+    .slice(0, 6);
+
+  const enrichedImdbResolved = new Set();
+  if (toEnrich.length > 0) {
+    const findSettled = await Promise.allSettled(
+      toEnrich.map(([imdbId]) => findTmdbByImdbId(imdbId, tmdbLang))
+    );
+    for (let i = 0; i < toEnrich.length; i++) {
+      const [imdbId, extEntry] = toEnrich[i];
+      const res = findSettled[i];
+      const hit = res.status === 'fulfilled' ? res.value : null;
+      if (hit && hit.card) {
+        enrichedImdbResolved.add(imdbId);
+        seenImdb.add(imdbId);
+        const card = markAvail(hit.card);
+        const key = `tmdb:${card.type}:${card.id}`;
+        if (!seen.has(key)) {
+          seen.set(key, {
+            card,
+            pop: hit.pop || 0,
+            votes: hit.votes || 0,
+            extBoost: Math.min(28, extEntry.sources > 1 ? 24 : 12)
+          });
+          registerTitleYear(card);
+        } else {
+          const existing = seen.get(key);
+          if (!existing.card.imdb_id) existing.card.imdb_id = imdbId;
+          existing.extBoost = Math.max(existing.extBoost || 0, 14);
+        }
+      }
+    }
+  }
+
+  // 4. Keep non-TMDB external titles natively (shows/movies absent from TMDB!)
+  for (const [imdbId, extEntry] of extCandidates) {
+    if (enrichedImdbResolved.has(imdbId) || seenImdb.has(imdbId)) continue;
+    const card = extEntry.card;
+    if (isDupTitleYear(card)) {
+      seenImdb.add(imdbId);
+      continue;
+    }
+    if (!card.poster && seen.size >= 6) continue;
+    seenImdb.add(imdbId);
+    markAvail(card);
+    seen.set(`imdb:${imdbId}`, {
+      card,
+      pop: extEntry.sources > 1 ? 25 : 8,
+      votes: card.vote_average ? 150 : 20,
+      extBoost: Math.min(22, extEntry.boost * 0.45)
+    });
+    registerTitleYear(card);
+  }
+
+  for (const { card, boost } of extWithoutImdb) {
+    if (isDupTitleYear(card)) continue;
+    if (!card.poster && seen.size >= 6) continue;
+    markAvail(card);
+    seen.set(`ext:${card.id}`, {
+      card,
+      pop: 6,
+      votes: card.vote_average ? 80 : 10,
+      extBoost: Math.min(18, boost * 0.4)
+    });
+    registerTitleYear(card);
+  }
+
+  // 5. Last-resort zero-result Russian Wikipedia title correction fallback (0ms cost on normal queries)
+  if (seen.size === 0 && hasCyrillic) {
+    const wikiTitles = await searchRuWikipediaTitles(q);
+    if (wikiTitles.length > 0) {
+      const retrySettled = await Promise.allSettled(
+        wikiTitles.map(wt => fetchTmdb('search/multi', {
+          query: wt,
+          page: '1',
+          language: tmdbLang,
+          include_adult: 'false'
+        }))
+      );
+      for (const entry of retrySettled) {
+        if (entry.status !== 'fulfilled' || !entry.value) continue;
+        const list = (entry.value.results || [])
+          .filter(x => (x.media_type === 'movie' || x.media_type === 'tv') && (x.poster_path || x.backdrop_path || x.title || x.name));
+        for (const raw of list) {
+          const card = markAvail(normalizeCard(raw));
+          const key = `tmdb:${card.type}:${card.id}`;
+          if (!seen.has(key)) {
+            seen.set(key, { card, pop: Number(raw.popularity) || 0, votes: Number(raw.vote_count) || 0, extBoost: 10 });
+          }
+        }
       }
     }
   }
@@ -729,8 +1466,10 @@ async function searchCatalog(query, page = 1, lang = 'ru') {
   const normQ = normName(q);
   const merged = Array.from(seen.values());
   merged.sort((a, b) => {
-    const sa = scoreSearchResult(a.card, normQ) + Math.min(40, Math.log10(1 + a.pop) * 14 + Math.log10(1 + a.votes) * 6);
-    const sb = scoreSearchResult(b.card, normQ) + Math.min(40, Math.log10(1 + b.pop) * 14 + Math.log10(1 + b.votes) * 6);
+    const popA = Math.min(55, Math.log10(1 + a.pop) * 15 + Math.log10(1 + a.votes) * 9);
+    const popB = Math.min(55, Math.log10(1 + b.pop) * 15 + Math.log10(1 + b.votes) * 9);
+    const sa = scoreSearchResult(a.card, normQ) + popA + (a.extBoost || 0);
+    const sb = scoreSearchResult(b.card, normQ) + popB + (b.extBoost || 0);
     return sb - sa;
   });
 
@@ -742,47 +1481,50 @@ async function searchCatalog(query, page = 1, lang = 'ru') {
 }
 
 async function resolveExternalIds(movie) {
-  const id = movie.tmdb_id || movie.id;
+  const rawId = String(movie.tmdb_id || movie.id || '').trim();
+  const isNumericTmdb = /^\d+$/.test(rawId);
   const serial = movie.serial || (movie.type === 'tv' ? 1 : 0);
-  const cacheKey = `ext_${serial}_${id}`;
+  const cacheKey = `ext_${serial}_${rawId || movie.imdb_id || ''}`;
   const cached = getCached(z01Cache, cacheKey, 60 * 60 * 1000);
   if (cached) return cached;
 
-  let imdb_id = movie.imdb_id || '';
+  let imdb_id = movie.imdb_id || (rawId.startsWith('imdb:') ? rawId.slice(5).trim() : '');
   let kinopoisk_id = movie.kinopoisk_id || '';
 
-  // 1. Try TMDB external_ids if imdb_id is missing
-  if (!imdb_id && id) {
+  // 1. Try TMDB external_ids if imdb_id is missing (only for numeric TMDB IDs)
+  if (!imdb_id && isNumericTmdb) {
     try {
-      const tmdbExt = await fetchTmdb(`${serial ? 'tv' : 'movie'}/${id}/external_ids`);
+      const tmdbExt = await fetchTmdb(`${serial ? 'tv' : 'movie'}/${rawId}/external_ids`);
       if (tmdbExt && tmdbExt.imdb_id) imdb_id = tmdbExt.imdb_id;
     } catch {}
   }
 
   // 2. Query Z01 externalids servers (s2.z01.online and z01.online)
-  const uid = 'rave' + crypto.randomBytes(3).toString('hex');
-  for (const srv of ['http://s2.z01.online', 'https://z01.online', 'http://s3.z01.online']) {
-    if (imdb_id && kinopoisk_id && kinopoisk_id !== '0') break;
-    try {
-      const q = new URLSearchParams({
-        id: String(id || ''),
-        serial: String(serial ? 1 : 0),
-        uid
-      });
-      if (imdb_id) q.set('imdb_id', imdb_id);
-      if (kinopoisk_id) q.set('kinopoisk_id', kinopoisk_id);
-      const r = await fetch(`${srv}/externalids?${q.toString()}`, {
-        headers: { 'User-Agent': UA },
-        signal: AbortSignal.timeout(3500)
-      });
-      if (r.ok) {
-        const j = await r.json();
-        if (j.imdb_id && !imdb_id) imdb_id = j.imdb_id;
-        if (j.kinopoisk_id && String(j.kinopoisk_id) !== '0' && !kinopoisk_id) {
-          kinopoisk_id = String(j.kinopoisk_id);
+  if (isNumericTmdb || imdb_id) {
+    const uid = 'rave' + crypto.randomBytes(3).toString('hex');
+    for (const srv of ['http://s2.z01.online', 'https://z01.online', 'http://s3.z01.online']) {
+      if (imdb_id && kinopoisk_id && kinopoisk_id !== '0') break;
+      try {
+        const q = new URLSearchParams({
+          id: isNumericTmdb ? rawId : '',
+          serial: String(serial ? 1 : 0),
+          uid
+        });
+        if (imdb_id) q.set('imdb_id', imdb_id);
+        if (kinopoisk_id) q.set('kinopoisk_id', kinopoisk_id);
+        const r = await fetch(`${srv}/externalids?${q.toString()}`, {
+          headers: { 'User-Agent': UA },
+          signal: AbortSignal.timeout(3500)
+        });
+        if (r.ok) {
+          const j = await r.json();
+          if (j.imdb_id && !imdb_id) imdb_id = j.imdb_id;
+          if (j.kinopoisk_id && String(j.kinopoisk_id) !== '0' && !kinopoisk_id) {
+            kinopoisk_id = String(j.kinopoisk_id);
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    }
   }
 
   return setCached(z01Cache, cacheKey, { imdb_id, kinopoisk_id });
@@ -806,10 +1548,80 @@ function pickBestYouTubeTrailer(videosObj) {
 
 async function getCatalogDetails(id, type = 'movie', lang = 'ru') {
   const prefLang = normalizeLang(lang);
+  const tmdbLang = tmdbLanguageFor(prefLang);
   const isTv = type === 'tv' || type === '1' || type === 'serial';
-  const endpoint = isTv ? `tv/${id}` : `movie/${id}`;
+  const idStr = String(id || '').trim();
+
+  // Handle non-TMDB IDs seamlessly (imdb:tt..., tvmaze:..., shiki:...)
+  if (idStr.startsWith('imdb:')) {
+    const imdbId = idStr.slice(5).trim().toLowerCase();
+    // If TMDB actually knows this IMDb ID, return full localized TMDB details!
+    const tmdbHit = await findTmdbByImdbId(imdbId, tmdbLang);
+    if (tmdbHit && tmdbHit.card && tmdbHit.card.id) {
+      return getCatalogDetails(tmdbHit.card.id, tmdbHit.card.type, prefLang);
+    }
+    const [cinemetaCard, tvmazeCard] = await Promise.all([
+      getCinemetaDetails(imdbId, isTv),
+      isTv ? getTvMazeDetails(imdbId, true) : Promise.resolve(null)
+    ]);
+    const card = cinemetaCard || tvmazeCard;
+    if (!card) throw new Error('Тайтл не найден во внешних источниках');
+    if (cinemetaCard && tvmazeCard) {
+      if (!card.overview && tvmazeCard.overview) card.overview = tvmazeCard.overview;
+      if (!card.poster && tvmazeCard.poster) {
+        card.poster = tvmazeCard.poster;
+        card.poster_hq = tvmazeCard.poster_hq;
+      }
+      if (!card.vote_average && tvmazeCard.vote_average) card.vote_average = tvmazeCard.vote_average;
+      if (!card.genres?.length && tvmazeCard.genres?.length) card.genres = tvmazeCard.genres;
+    }
+    if (availability.isMarkedUnavailable(card, prefLang)) {
+      card.is_upcoming = true;
+      card.unavailable_on_lang = true;
+    }
+    const ext = await resolveExternalIds(card);
+    if (ext.imdb_id) card.imdb_id = ext.imdb_id;
+    if (ext.kinopoisk_id) card.kinopoisk_id = ext.kinopoisk_id;
+    card.similar = [];
+    return card;
+  }
+
+  if (idStr.startsWith('tvmaze:')) {
+    const tvmazeId = idStr.slice(7).trim();
+    const card = await getTvMazeDetails(tvmazeId, false);
+    if (!card) throw new Error('Сериал не найден на TVMaze');
+    if (card.imdb_id) {
+      const tmdbHit = await findTmdbByImdbId(card.imdb_id, tmdbLang);
+      if (tmdbHit && tmdbHit.card && tmdbHit.card.id) {
+        return getCatalogDetails(tmdbHit.card.id, tmdbHit.card.type, prefLang);
+      }
+    }
+    if (availability.isMarkedUnavailable(card, prefLang)) {
+      card.is_upcoming = true;
+      card.unavailable_on_lang = true;
+    }
+    const ext = await resolveExternalIds(card);
+    if (ext.imdb_id) card.imdb_id = ext.imdb_id;
+    if (ext.kinopoisk_id) card.kinopoisk_id = ext.kinopoisk_id;
+    card.similar = [];
+    return card;
+  }
+
+  if (idStr.startsWith('shiki:')) {
+    const shikiId = idStr.slice(6).trim();
+    const card = await getShikimoriDetails(shikiId);
+    if (!card) throw new Error('Аниме не найдено на Shikimori');
+    if (availability.isMarkedUnavailable(card, prefLang)) {
+      card.is_upcoming = true;
+      card.unavailable_on_lang = true;
+    }
+    card.similar = [];
+    return card;
+  }
+
+  const endpoint = isTv ? `tv/${idStr}` : `movie/${idStr}`;
   const raw = await fetchTmdb(endpoint, {
-    language: tmdbLanguageFor(prefLang),
+    language: tmdbLang,
     append_to_response: 'external_ids,images,videos,recommendations',
     include_image_language: tmdbImageLangsFor(prefLang)
   });
@@ -819,7 +1631,7 @@ async function getCatalogDetails(id, type = 'movie', lang = 'ru') {
     card.unavailable_on_lang = true;
   }
   const pickedLogo = pickBestLogo(raw?.images, prefLang);
-  const logoKey = `${isTv ? 'tv' : 'movie'}:${id}:${prefLang}`;
+  const logoKey = `${isTv ? 'tv' : 'movie'}:${idStr}:${prefLang}`;
   setCached(logoCache, logoKey, pickedLogo || { url: '', lang: '' });
   if (pickedLogo && pickedLogo.url) {
     card.logo = pickedLogo.url;
@@ -858,7 +1670,9 @@ async function getCatalogDetails(id, type = 'movie', lang = 'ru') {
 
 async function getTvLastAiredEpisode(tvId, lang = 'ru') {
   try {
-    const raw = await fetchTmdb(`tv/${tvId}`, { language: tmdbLanguageFor(lang) });
+    const idStr = String(tvId || '').trim();
+    if (!/^\d+$/.test(idStr)) return null;
+    const raw = await fetchTmdb(`tv/${idStr}`, { language: tmdbLanguageFor(lang) });
     const ep = raw?.last_episode_to_air;
     if (!ep || !ep.season_number || !ep.episode_number) return null;
     return {
@@ -878,20 +1692,22 @@ function buildZ01Params(movie, uid) {
   const title = movie.title || movie.name || '';
   const original_title = movie.original_title || movie.original_name || title;
   const year = String(movie.year || movie.release_date || movie.first_air_date || '0000').slice(0, 4);
+  const rawId = String(movie.tmdb_id || movie.id || '').trim();
+  const numericTmdbId = /^\d+$/.test(rawId) ? rawId : '';
 
   const q = new URLSearchParams();
-  q.set('id', String(movie.tmdb_id || movie.id || ''));
+  q.set('id', numericTmdbId || (movie.imdb_id ? String(movie.imdb_id) : rawId));
   if (movie.imdb_id) q.set('imdb_id', String(movie.imdb_id));
   if (movie.kinopoisk_id && String(movie.kinopoisk_id) !== '0') {
     q.set('kinopoisk_id', String(movie.kinopoisk_id));
   }
-  q.set('tmdb_id', String(movie.tmdb_id || movie.id || ''));
+  q.set('tmdb_id', numericTmdbId);
   q.set('title', title);
   q.set('original_title', original_title);
   q.set('serial', isSerial ? '1' : '0');
   q.set('original_language', movie.original_language || 'en');
   q.set('year', year);
-  q.set('source', 'tmdb');
+  q.set('source', numericTmdbId ? 'tmdb' : 'imdb');
   q.set('clarification', movie.clarification ? '1' : '0');
   q.set('similar', movie.similar ? 'true' : 'false');
   q.set('rchtype', 'web');
