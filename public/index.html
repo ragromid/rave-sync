@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_134" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_135" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -1619,6 +1619,20 @@
             </label>
           </div>
 
+          <div class="settings-item" id="roomVisualWindRow">
+            <div class="settings-item-left">
+              <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg></span>
+              <div class="settings-item-info">
+                <span class="settings-item-title">4D Ветер по картинке <span class="pro-badge tiny">PRO</span></span>
+                <span class="settings-item-sub">Потоки воздуха и пыли вокруг экрана по движению и цвету кадра</span>
+              </div>
+            </div>
+            <label class="switch-ui">
+              <input type="checkbox" id="roomVisualWindToggle" checked />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
           <div class="settings-item settings-item-col">
             <div class="settings-item-top">
               <div class="settings-item-left">
@@ -1992,11 +2006,11 @@
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_134';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_135';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_134';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_135';
       document.body.appendChild(s);
     })();
   </script>

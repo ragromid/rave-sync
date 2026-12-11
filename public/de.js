@@ -513,7 +513,11 @@
     'IMAX Динамика и блики': 'IMAX-Zoom & Anamorphe Flares',
     'Плавный IMAX-зум на экшене и оптические анаморфные блики': 'Sanfter IMAX-Action-Zoom und optische anamorphe Lens Flares',
     'IMAX Динамика и блики включены': 'IMAX-Zoom & Anamorphe Flares aktiviert',
-    'IMAX Динамика и блики выключены': 'IMAX-Zoom & Anamorphe Flares deaktiviert'
+    'IMAX Динамика и блики выключены': 'IMAX-Zoom & Anamorphe Flares deaktiviert',
+    '4D Ветер по картинке': '4D-Bildwind',
+    'Потоки воздуха и пыли вокруг экрана по движению и цвету кадра': 'Luftströme und Staub ums Bild, gesteuert von Bewegung und Farbe der Szene',
+    '4D Ветер по картинке включён': '4D-Bildwind aktiviert',
+    '4D Ветер по картинке выключен': '4D-Bildwind deaktiviert'
   };
 
   var DE_PATTERNS = [

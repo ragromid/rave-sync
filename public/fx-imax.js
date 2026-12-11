@@ -44,6 +44,14 @@ class OuloImaxOpticsEngine {
     this.probeCtx = this.probeCanvas.getContext('2d', { willReadFrequently: true });
     this.corsCheckedSrc = '';
     this.corsBlocked = false;
+    this.prevLumaGrid = null;
+    this.windHoldCount = 0;
+    this.windSmoothVx = 0;
+    this.windSmoothVy = 0;
+    this.windSmoothStrength = 0;
+    this.windActiveCallback = null;
+    this.opticsEnabled = false;
+    this.windEnabled = false;
 
     // Single tasteful tracked optical highlight slot with per-appearance organic DNA
     this.liveFlares = [
@@ -117,11 +125,12 @@ class OuloImaxOpticsEngine {
     };
   }
 
-  attach({ video, wrapper, canvas }) {
+  attach({ video, wrapper, canvas, onVisualWind }) {
     this.video = video;
     this.wrapper = wrapper;
     this.canvas = canvas;
     this.ctx = canvas ? canvas.getContext('2d', { alpha: true }) : null;
+    this.windActiveCallback = typeof onVisualWind === 'function' ? onVisualWind : null;
   }
 
   syncCanvasSize() {
@@ -154,6 +163,12 @@ class OuloImaxOpticsEngine {
     this.zoomPunch = 0;
     this.actionTension = 0;
     this.applyVideoZoom(1.0, true);
+    this.prevLumaGrid = null;
+    this.windHoldCount = 0;
+    this.windSmoothVx = 0;
+    this.windSmoothVy = 0;
+    this.windSmoothStrength = 0;
+    this.windActiveCallback?.({ vx: 0, vy: 0, strength: 0, rgb: [196, 224, 248] });
   }
 
   resetForNewMedia() {
@@ -162,10 +177,31 @@ class OuloImaxOpticsEngine {
     this.clearVisuals();
   }
 
-  setEnabled(on) {
-    const next = !!on;
+  setEnabled(opticsOn, windOn = this.windEnabled) {
+    this.opticsEnabled = !!opticsOn;
+    this.windEnabled = !!windOn;
+    const next = this.opticsEnabled || this.windEnabled;
     this.enabled = next;
-    document.body.classList.toggle('fx-imax-on', next);
+    document.body.classList.toggle('fx-imax-on', this.opticsEnabled);
+    if (!this.opticsEnabled) {
+      if (this.ctx && this.canvas) this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      this.burstFlares.length = 0;
+      this.liveFlares[0].alpha = 0;
+      this.liveFlares[0].targetAlpha = 0;
+      this.zoomScale = 1.0;
+      this.zoomVel = 0;
+      this.zoomPunch = 0;
+      this.actionTension = 0;
+      this.applyVideoZoom(1.0, true);
+    }
+    if (!this.windEnabled) {
+      this.prevLumaGrid = null;
+      this.windHoldCount = 0;
+      this.windSmoothVx = 0;
+      this.windSmoothVy = 0;
+      this.windSmoothStrength = 0;
+      this.windActiveCallback?.({ vx: 0, vy: 0, strength: 0, rgb: [196, 224, 248] });
+    }
     if (!next) {
       this.stopLoop();
       this.clearVisuals();
@@ -229,7 +265,7 @@ class OuloImaxOpticsEngine {
   }
 
   onCue(cue, isDemo = false) {
-    if (!this.enabled || !cue || typeof cue !== 'object') return;
+    if (!this.opticsEnabled || !cue || typeof cue !== 'object') return;
     const type = String(cue.type || 'bass').toLowerCase();
     const intensity = clamp(Number(cue.intensity) || 0.75, 0.15, 1.0);
     const rgb = Array.isArray(cue.rgb) && cue.rgb.length === 3 ? cue.rgb : [120, 208, 255];
@@ -290,13 +326,165 @@ class OuloImaxOpticsEngine {
   }
 
   runDemo() {
-    if (!this.enabled) return;
+    if (!this.opticsEnabled) return;
     this.onCue({ type: 'explosion', intensity: 0.92, pan: rand(-0.55, 0.1), rgb: [255, 168, 72] }, true);
     setTimeout(() => {
-      if (this.enabled) {
+      if (this.opticsEnabled) {
         this.onCue({ type: 'lightning', intensity: 0.88, pan: rand(0.1, 0.55), rgb: [130, 215, 255] }, true);
       }
     }, 360);
+  }
+
+  estimateOpticalWind(lumaGrid, data) {
+    if (!this.windEnabled || !this.windActiveCallback) {
+      this.prevLumaGrid = null;
+      return;
+    }
+    const prev = this.prevLumaGrid;
+    if (!prev || prev.length !== lumaGrid.length) {
+      this.prevLumaGrid = new Float32Array(lumaGrid);
+      return;
+    }
+
+    // 1) Measure frame-to-frame motion (reject static shots & hard montage cuts)
+    const minY = 3;
+    const maxY = PROBE_H - 4;
+    const minX = 4;
+    const maxX = PROBE_W - 4;
+    let diffSum = 0;
+    let samples = 0;
+    let activeCells = 0;
+
+    for (let y = minY; y < maxY; y += 2) {
+      const ro = y * PROBE_W;
+      for (let x = minX; x < maxX; x += 2) {
+        const d = Math.abs(lumaGrid[ro + x] - prev[ro + x]);
+        diffSum += d;
+        if (d > 6.5) activeCells++;
+        samples++;
+      }
+    }
+    const mad = samples > 0 ? diffSum / samples : 0;
+    const activeRatio = samples > 0 ? activeCells / samples : 0;
+
+    // Scene cut (sudden global jump) or still frame -> decay wind smoothly without false gust
+    if (mad > 32 || mad < 2.1) {
+      this.prevLumaGrid.set(lumaGrid);
+      this.windHoldCount = 0;
+      this.windSmoothStrength *= 0.84;
+      if (this.windSmoothStrength < 0.03) this.windSmoothStrength = 0;
+      this.windActiveCallback({
+        vx: this.windSmoothVx,
+        vy: this.windSmoothVy,
+        strength: this.windSmoothStrength,
+        rgb: [204, 224, 245]
+      });
+      return;
+    }
+
+    // 2) Fast 2D shift-correlation optical flow across dx in [-3..+3], dy in [-1..+1]
+    //    Finds the true dominant sweep direction of the picture (wind, fast pan, vehicle, storm)
+    let sad0 = 0;
+    for (let y = minY; y < maxY; y += 2) {
+      const ro = y * PROBE_W;
+      for (let x = minX; x < maxX; x += 2) {
+        sad0 += Math.abs(lumaGrid[ro + x] - prev[ro + x]);
+      }
+    }
+
+    let bestDx = 0;
+    let bestDy = 0;
+    let bestSad = sad0;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        let sad = 0;
+        for (let y = minY; y < maxY; y += 2) {
+          const roCur = y * PROBE_W;
+          const roPrev = (y - dy) * PROBE_W;
+          for (let x = minX; x < maxX; x += 2) {
+            sad += Math.abs(lumaGrid[roCur + x] - prev[roPrev + (x - dx)]);
+          }
+        }
+        if (sad < bestSad) {
+          bestSad = sad;
+          bestDx = dx;
+          bestDy = dy;
+        }
+      }
+    }
+
+    // Store current frame for next tick
+    this.prevLumaGrid.set(lumaGrid);
+
+    const coherence = sad0 > 1 ? (sad0 - bestSad) / sad0 : 0;
+    // Coherent directional sweep OR broad turbulent motion across the frame (trees, storm, dust, snow)
+    const hasDirectionalFlow = bestDx !== 0 && coherence >= 0.14 && mad >= 3.2;
+    const hasTurbulentGust = !hasDirectionalFlow && activeRatio >= 0.56 && mad >= 7.5 && mad <= 25;
+
+    let targetStrength = 0;
+    let targetVx = this.windSmoothVx || 1;
+    let targetVy = 0;
+
+    if (hasDirectionalFlow) {
+      this.windHoldCount = Math.min(8, this.windHoldCount + 1);
+      if (this.windHoldCount >= 2) {
+        // Motion of picture features: if pixels shift +dx, wind sweeps in +dx direction
+        targetVx = clamp(bestDx / 2.2, -1.35, 1.35);
+        targetVy = clamp(bestDy * 0.35, -0.45, 0.45);
+        const speedNorm = clamp((Math.abs(bestDx) / 3) * 0.65 + coherence * 0.75 + (mad / 22) * 0.35, 0, 1);
+        targetStrength = clamp(speedNorm, 0.22, 1.0);
+      }
+    } else if (hasTurbulentGust) {
+      this.windHoldCount = Math.min(6, this.windHoldCount + 1);
+      if (this.windHoldCount >= 3) {
+        const dir = this.windSmoothVx >= 0 ? 0.85 : -0.85;
+        targetVx = dir;
+        targetVy = 0.08;
+        targetStrength = clamp((mad - 6.5) / 18, 0.18, 0.62);
+      }
+    } else {
+      this.windHoldCount = Math.max(0, this.windHoldCount - 1);
+    }
+
+    // 3) Sample soft airy scene color from frame perimeter (sandstorm gold, icy blue, misty green, storm slate)
+    let rSum = 0;
+    let gSum = 0;
+    let bSum = 0;
+    let cCount = 0;
+    for (let y = 2; y < PROBE_H - 2; y += 3) {
+      for (let x = 2; x < PROBE_W - 2; x += 6) {
+        const o = (y * PROBE_W + x) * 4;
+        rSum += data[o];
+        gSum += data[o + 1];
+        bSum += data[o + 2];
+        cCount++;
+      }
+    }
+    const avgR = cCount ? rSum / cCount : 170;
+    const avgG = cCount ? gSum / cCount : 195;
+    const avgB = cCount ? bSum / cCount : 220;
+    // Lift toward luminous airy mist so ribbons stay sleek & visible over dark Ambilight
+    const airRgb = [
+      Math.round(lerp(avgR, 224, 0.58)),
+      Math.round(lerp(avgG, 234, 0.58)),
+      Math.round(lerp(avgB, 248, 0.58))
+    ];
+
+    const easeUp = targetStrength > this.windSmoothStrength ? 0.34 : 0.14;
+    this.windSmoothStrength = lerp(this.windSmoothStrength, targetStrength, easeUp);
+    if (targetStrength > 0.05) {
+      this.windSmoothVx = lerp(this.windSmoothVx, targetVx, 0.28);
+      this.windSmoothVy = lerp(this.windSmoothVy, targetVy, 0.25);
+    }
+    if (this.windSmoothStrength < 0.025) this.windSmoothStrength = 0;
+
+    this.windActiveCallback({
+      vx: this.windSmoothVx,
+      vy: this.windSmoothVy,
+      strength: this.windSmoothStrength,
+      rgb: airRgb
+    });
   }
 
   scanVideoHighlights(now) {
@@ -335,6 +523,14 @@ class OuloImaxOpticsEngine {
         lumaGrid[i] = lum;
         lumaSum += lum;
         if (lum >= 242) hotCount++;
+      }
+
+      // Feed real-time optical flow wind detector from the exact same frame buffer (zero extra drawImage!)
+      this.estimateOpticalWind(lumaGrid, data);
+
+      if (!this.opticsEnabled) {
+        clearLive();
+        return;
       }
       const meanLuma = lumaSum / total;
       const hotRatio = hotCount / total;
@@ -651,6 +847,15 @@ class OuloImaxOpticsEngine {
       this.scanVideoHighlights(now);
     } else {
       this.liveFlares[0].targetAlpha = 0;
+      if (this.windSmoothStrength > 0) {
+        this.windSmoothStrength = 0;
+        this.windActiveCallback?.({ vx: 0, vy: 0, strength: 0, rgb: [196, 224, 248] });
+      }
+    }
+
+    if (!this.opticsEnabled) {
+      this.rafId = requestAnimationFrame(this.tickBound);
+      return;
     }
 
     // Spring-damped IMAX Action Zoom

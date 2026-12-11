@@ -10128,6 +10128,7 @@ body.fx-imax-on.in-room-view #mainVideo {
   transform-origin: center center;
 }
 body.tv-mode .fx-anamorphic-canvas,
-body.tv-mode #roomImaxOpticsRow {
+body.tv-mode #roomImaxOpticsRow,
+body.tv-mode #roomVisualWindRow {
   display: none !important;
 }

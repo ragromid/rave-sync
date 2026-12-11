@@ -59,6 +59,7 @@ ATMO_COLORS = {
     "horror": [155, 22, 42],
     "neon": [196, 68, 255],
     "ocean": [34, 178, 214],
+    "wind": [196, 224, 248],
     "neutral": [120, 140, 175],
 }
 
@@ -777,6 +778,9 @@ def fuse_atmosphere_cues(clip_timeline: list, yamnet_timeline: list, time_offset
             mode = "neutral"
         elif yscores.get("wind", 0.0) >= 0.35 and mode == "snow":
             conf = min(1.0, conf + 0.15)
+        elif yscores.get("wind", 0.0) >= 0.34 and mode == "neutral":
+            mode = "wind"
+            conf = max(conf, min(0.92, yscores["wind"] * 1.35))
 
         if mode == "lightning":
             mode = "rain"

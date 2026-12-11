@@ -515,7 +515,11 @@
     'IMAX Динамика и блики': 'IMAX Zoom ve Anamorfik Parlamalar',
     'Плавный IMAX-зум на экшене и оптические анаморфные блики': 'Aksiyon sahnelerinde yumuşak IMAX zoom ve optik anamorfik lens parlamaları',
     'IMAX Динамика и блики включены': 'IMAX Zoom ve Anamorfik Parlamalar açıldı',
-    'IMAX Динамика и блики выключены': 'IMAX Zoom ve Anamorfik Parlamalar kapatıldı'
+    'IMAX Динамика и блики выключены': 'IMAX Zoom ve Anamorfik Parlamalar kapatıldı',
+    '4D Ветер по картинке': '4D Görüntü Tabanlı Rüzgar',
+    'Потоки воздуха и пыли вокруг экрана по движению и цвету кадра': 'Kare hareketine ve rengine göre ekran etrafında hava akımları ve toz',
+    '4D Ветер по картинке включён': '4D Görüntü Tabanlı Rüzgar açıldı',
+    '4D Ветер по картинке выключен': '4D Görüntü Tabanlı Rüzgar kapatıldı'
   };
 
   var TR_PATTERNS = [

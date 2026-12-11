@@ -11847,6 +11847,7 @@
     const projectorBeamToggle = $('roomProjectorBeamToggle');
     const jumpscareToggle = $('roomJumpscareToggle');
     const imaxOpticsToggle = $('roomImaxOpticsToggle');
+    const visualWindToggle = $('roomVisualWindToggle');
     const anamorphicCanvas = $('fxAnamorphicCanvas');
 
     const hapticToggle = $('roomHapticToggle');
@@ -11872,6 +11873,7 @@
     let projectorBeamEnabled = localStorage.getItem('oulo_fx_beam') !== '0';
     let jumpscareEnabled = localStorage.getItem('oulo_fx_jumpscare') !== '0';
     let imaxOpticsEnabled = localStorage.getItem('oulo_fx_imax_optics') !== '0';
+    let visualWindEnabled = localStorage.getItem('oulo_fx_wind') !== '0';
     let imaxEngine = null;
     let imaxLoadingPromise = null;
 
@@ -12041,12 +12043,15 @@
       }, 260);
     }
 
-    // --- B. OUTSIDE-VIDEO ATMOSPHERIC PARTICLES ENGINE (Sparks / Snow / Rain / Neon / Ocean) ---
+    // --- B. OUTSIDE-VIDEO ATMOSPHERIC PARTICLES + PICTURE-BASED 4D WIND ENGINE ---
     const pCtx = particlesCanvas ? particlesCanvas.getContext('2d') : null;
     let particleMode = 'neutral';
     let particleModeUntil = 0;
     let particlesArr = [];
     let sparkBursts = [];
+    let windRibbons = [];
+    let windMotes = [];
+    let windState = { vx: 0.9, vy: 0.05, strength: 0, rgb: [204, 226, 248], demoUntil: 0, demoStrength: 0, demoVx: 1.0 };
     let particleRaf = 0;
     let lastParticleTick = 0;
     let cachedExcludeRect = null;
@@ -12112,10 +12117,101 @@
         cancelAnimationFrame(particleRaf);
         particleRaf = 0;
       }
+      windRibbons.length = 0;
+      windMotes.length = 0;
       if (pCtx && particlesCanvas) {
         pCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
       }
       particlesCanvas?.classList.remove('active');
+    }
+
+    function spawnWindRibbon(vw, vh, rect, vx, vy, strength, rgb) {
+      const dir = vx >= 0 ? 1 : -1;
+      const len = (130 + Math.random() * 170) * (0.75 + strength * 0.55);
+      // Distribute across top/bottom/side Ambilight strips around the video
+      let x = dir > 0 ? -len * 0.45 + Math.random() * (vw * 0.45) : vw + len * 0.45 - Math.random() * (vw * 0.45);
+      let y = Math.random() * vh;
+      if (rect && Math.random() < 0.65) {
+        // Favor upper/lower cinema Ambilight bands or outer side wings where wind is most visible
+        const topSpace = Math.max(0, rect.top);
+        const botSpace = Math.max(0, vh - rect.bottom);
+        if (topSpace > 22 && Math.random() < 0.45) {
+          y = 6 + Math.random() * (topSpace - 10);
+        } else if (botSpace > 22 && Math.random() < 0.55) {
+          y = rect.bottom + 6 + Math.random() * (botSpace - 10);
+        } else {
+          x = dir > 0 ? -len * 0.3 : vw + len * 0.3;
+          y = Math.random() * vh;
+        }
+      }
+      const speed = (6.5 + Math.random() * 7.5) * (0.65 + strength * 0.85);
+      return {
+        x,
+        y,
+        vx: dir * speed,
+        vy: vy * speed * 0.35 + (Math.random() - 0.5) * 0.6,
+        len,
+        amp: 4 + Math.random() * 12,
+        freq: 0.018 + Math.random() * 0.022,
+        phase: Math.random() * Math.PI * 2,
+        width: 1.0 + Math.random() * 1.5,
+        alpha: (0.12 + Math.random() * 0.22) * Math.min(1, 0.5 + strength * 0.65),
+        life: 1,
+        decay: 0.011 + Math.random() * 0.011,
+        col: `${rgb[0]},${rgb[1]},${rgb[2]}`
+      };
+    }
+
+    function spawnWindMote(vw, vh, rect, vx, vy, strength, rgb) {
+      const dir = vx >= 0 ? 1 : -1;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const x = attempt < 2
+          ? (dir > 0 ? -12 + Math.random() * (vw * 0.35) : vw + 12 - Math.random() * (vw * 0.35))
+          : Math.random() * vw;
+        const y = Math.random() * vh;
+        if (isInsidePlayerRect(x, y, rect)) continue;
+        const speed = (3.6 + Math.random() * 5.8) * (0.6 + strength * 0.85);
+        return {
+          x,
+          y,
+          vx: dir * speed,
+          vy: vy * speed * 0.35 + (Math.random() - 0.5) * 0.85,
+          r: 0.9 + Math.random() * 1.6,
+          phase: Math.random() * Math.PI * 2,
+          alpha: (0.20 + Math.random() * 0.30) * Math.min(1, 0.55 + strength * 0.6),
+          life: 1,
+          decay: 0.010 + Math.random() * 0.012,
+          col: `${rgb[0]},${rgb[1]},${rgb[2]}`
+        };
+      }
+      return null;
+    }
+
+    function onVisualWind(data) {
+      if (!data || typeof data !== 'object') return;
+      if (!visualWindEnabled || !cinemaFxEnabled || !canRunProVisualFx(false)) {
+        windState.strength = 0;
+        return;
+      }
+      const s = Math.max(0, Math.min(1, Number(data.strength) || 0));
+      windState.strength = s;
+      if (s > 0.03) {
+        windState.vx = Number.isFinite(Number(data.vx)) ? Number(data.vx) : 1;
+        windState.vy = Number.isFinite(Number(data.vy)) ? Number(data.vy) : 0;
+        if (Array.isArray(data.rgb) && data.rgb.length === 3) windState.rgb = data.rgb;
+      }
+      if (s > 0.08 && particlesCanvas && pCtx) {
+        ensureParticlesLoop();
+      }
+    }
+
+    function triggerWindGust(dir = 1, strength = 0.85, rgb = [198, 228, 255], forceDemo = false, durationMs = 2400) {
+      if (!particlesCanvas || !pCtx || (!forceDemo && (!visualWindEnabled || !cinemaFxEnabled)) || !canRunProVisualFx(forceDemo)) return;
+      windState.demoVx = dir >= 0 ? 1.15 : -1.15;
+      windState.demoStrength = Math.max(0.25, Math.min(1, strength));
+      windState.demoUntil = Date.now() + durationMs;
+      if (Array.isArray(rgb) && rgb.length === 3) windState.rgb = rgb;
+      ensureParticlesLoop();
     }
 
     function ensureParticlesLoop() {
@@ -12129,11 +12225,17 @@
 
     function setAtmosphereMode(mode, intensity = 0.7, durationMs = 13500) {
       const m = String(mode || 'neutral').toLowerCase();
-      if (!particlesEnabled || !cinemaFxEnabled || !canRunProVisualFx(false)) {
+      if (!cinemaFxEnabled || !canRunProVisualFx(false)) {
         particleMode = 'neutral';
         return;
       }
-      if (!['fire', 'snow', 'rain', 'neon', 'ocean'].includes(m)) {
+      if (m === 'wind') {
+        if (visualWindEnabled) {
+          triggerWindGust(Math.random() < 0.5 ? 1 : -1, Math.max(0.45, intensity), lastSceneRgb.map(c => Math.round(c * 0.42 + 230 * 0.58)), false, Math.min(12000, durationMs));
+        }
+        return;
+      }
+      if (!particlesEnabled || !['fire', 'snow', 'rain', 'neon', 'ocean'].includes(m)) {
         particleMode = 'neutral';
         return;
       }
@@ -12199,6 +12301,16 @@
       const rect = getExcludeRect(now);
       pCtx.clearRect(0, 0, vw, vh);
 
+      // Compute active picture-based 4D wind vector (optical flow + gust/demo)
+      const demoWindActive = now < windState.demoUntil;
+      const liveWindActive = !videoPaused && visualWindEnabled && cinemaFxEnabled && windState.strength > 0.06;
+      const effWindStrength = demoWindActive
+        ? Math.max(windState.demoStrength * Math.min(1, (windState.demoUntil - now) / 600), liveWindActive ? windState.strength : 0)
+        : (liveWindActive ? windState.strength : 0);
+      const effWindVx = demoWindActive ? windState.demoVx : (windState.vx || 1);
+      const effWindVy = demoWindActive ? 0.06 : (windState.vy || 0);
+      const windRgb = windState.rgb || [204, 226, 248];
+
       const targetCount = (particleMode !== 'neutral' && particlesEnabled && cinemaFxEnabled)
         ? (particleMode === 'rain' ? 28 : 22)
         : 0;
@@ -12210,8 +12322,9 @@
 
       for (let i = particlesArr.length - 1; i >= 0; i--) {
         const p = particlesArr[i];
-        p.x += p.vx;
-        p.y += p.vy;
+        // Physical wind coupling: snow, rain and sparks bend naturally with picture wind!
+        p.x += p.vx + effWindVx * effWindStrength * 2.4;
+        p.y += p.vy + effWindVy * effWindStrength * 0.9;
         p.life -= p.decay;
         if (p.life <= 0 || p.x < -30 || p.x > vw + 30 || p.y < -40 || p.y > vh + 40) {
           particlesArr.splice(i, 1);
@@ -12224,7 +12337,7 @@
           pCtx.lineWidth = p.r;
           pCtx.beginPath();
           pCtx.moveTo(p.x, p.y);
-          pCtx.lineTo(p.x + p.vx * 1.4, p.y + p.len);
+          pCtx.lineTo(p.x + (p.vx + effWindVx * effWindStrength * 2.4) * 1.4, p.y + p.len);
           pCtx.stroke();
         } else {
           pCtx.fillStyle = `rgba(${p.col},${a.toFixed(2)})`;
@@ -12234,9 +12347,84 @@
         }
       }
 
+      // Picture-based 4D Wind Ribbons (silky aerodynamic airflow curves outside video frame)
+      const targetRibbons = effWindStrength > 0.08 ? Math.round(4 + effWindStrength * 9) : 0;
+      while (windRibbons.length < targetRibbons) {
+        windRibbons.push(spawnWindRibbon(vw, vh, rect, effWindVx, effWindVy, effWindStrength, windRgb));
+      }
+      const targetMotes = effWindStrength > 0.08 ? Math.round(6 + effWindStrength * 14) : 0;
+      while (windMotes.length < targetMotes) {
+        const nm = spawnWindMote(vw, vh, rect, effWindVx, effWindVy, effWindStrength, windRgb);
+        if (!nm) break;
+        windMotes.push(nm);
+      }
+
+      if (windRibbons.length > 0) {
+        pCtx.save();
+        pCtx.lineCap = 'round';
+        for (let i = windRibbons.length - 1; i >= 0; i--) {
+          const wb = windRibbons[i];
+          wb.x += wb.vx;
+          wb.y += wb.vy + Math.sin(wb.phase + wb.x * wb.freq) * 0.45;
+          wb.phase += 0.09;
+          wb.life -= wb.decay;
+          if (wb.life <= 0 || wb.x < -wb.len - 60 || wb.x > vw + wb.len + 60 || wb.y < -60 || wb.y > vh + 60) {
+            windRibbons.splice(i, 1);
+            continue;
+          }
+          const env = Math.sin(Math.min(1, Math.max(0, wb.life)) * Math.PI);
+          const a = Math.max(0, Math.min(0.45, wb.alpha * env));
+          if (a < 0.015) continue;
+
+          const dir = wb.vx >= 0 ? 1 : -1;
+          const tailX = wb.x - dir * wb.len;
+          const grad = pCtx.createLinearGradient(tailX, wb.y, wb.x, wb.y);
+          grad.addColorStop(0, `rgba(${wb.col},0)`);
+          grad.addColorStop(0.35, `rgba(${wb.col},${(a * 0.65).toFixed(3)})`);
+          grad.addColorStop(0.72, `rgba(${wb.col},${a.toFixed(3)})`);
+          grad.addColorStop(1, `rgba(${wb.col},0)`);
+
+          pCtx.strokeStyle = grad;
+          pCtx.lineWidth = wb.width;
+          pCtx.beginPath();
+          const steps = 6;
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            const px = tailX + dir * wb.len * t;
+            const py = wb.y + Math.sin(wb.phase + px * wb.freq) * wb.amp * Math.sin(t * Math.PI);
+            if (s === 0) pCtx.moveTo(px, py);
+            else pCtx.lineTo(px, py);
+          }
+          pCtx.stroke();
+        }
+        pCtx.restore();
+      }
+
+      for (let i = windMotes.length - 1; i >= 0; i--) {
+        const m = windMotes[i];
+        m.phase += 0.14;
+        m.x += m.vx;
+        m.y += m.vy + Math.sin(m.phase) * 0.7;
+        m.life -= m.decay;
+        if (m.life <= 0 || m.x < -30 || m.x > vw + 30 || m.y < -30 || m.y > vh + 30) {
+          windMotes.splice(i, 1);
+          continue;
+        }
+        if (isInsidePlayerRect(m.x, m.y, rect)) continue;
+        const a = Math.max(0, Math.min(0.55, m.alpha * Math.sin(Math.min(1, Math.max(0, m.life)) * Math.PI)));
+        if (a < 0.015) continue;
+        pCtx.strokeStyle = `rgba(${m.col},${a.toFixed(3)})`;
+        pCtx.lineWidth = m.r;
+        pCtx.lineCap = 'round';
+        pCtx.beginPath();
+        pCtx.moveTo(m.x, m.y);
+        pCtx.lineTo(m.x - m.vx * 1.35, m.y - m.vy * 1.1);
+        pCtx.stroke();
+      }
+
       for (let i = sparkBursts.length - 1; i >= 0; i--) {
         const s = sparkBursts[i];
-        s.x += s.vx;
+        s.x += s.vx + effWindVx * effWindStrength * 1.2;
         s.y += s.vy;
         s.vy += 0.06;
         s.vx *= 0.985;
@@ -12257,7 +12445,7 @@
         pCtx.clearRect(rect.left - 2, rect.top - 2, rect.width + 4, rect.height + 4);
       }
 
-      if (particlesArr.length > 0 || sparkBursts.length > 0 || targetCount > 0) {
+      if (particlesArr.length > 0 || sparkBursts.length > 0 || windRibbons.length > 0 || windMotes.length > 0 || targetCount > 0 || effWindStrength > 0.06) {
         particleRaf = requestAnimationFrame(tickParticles);
       } else {
         stopParticlesLoop();
@@ -12881,6 +13069,7 @@
       if (projectorBeamToggle) projectorBeamToggle.checked = pro && projectorBeamEnabled;
       if (jumpscareToggle) jumpscareToggle.checked = pro && jumpscareEnabled;
       if (imaxOpticsToggle) imaxOpticsToggle.checked = pro && imaxOpticsEnabled && !state.tvMode;
+      if (visualWindToggle) visualWindToggle.checked = pro && visualWindEnabled && !state.tvMode;
       syncImaxEngineState();
 
       if (hapticToggle) hapticToggle.checked = hapticEnabled;
@@ -12954,14 +13143,15 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261210_oulo_134')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261210_oulo_135')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
               imaxEngine.attach({
                 video: mainVideo,
                 wrapper: playerWrapEl,
-                canvas: anamorphicCanvas
+                canvas: anamorphicCanvas,
+                onVisualWind
               });
             }
             return imaxEngine;
@@ -12978,15 +13168,19 @@
     }
 
     function syncImaxEngineState() {
-      const shouldRun = isUserPremium() && cinemaFxEnabled && imaxOpticsEnabled && !state.tvMode && !prefersReducedMotion();
-      if (!shouldRun) {
-        if (imaxEngine) imaxEngine.setEnabled(false);
+      const baseOk = isUserPremium() && cinemaFxEnabled && !state.tvMode && !prefersReducedMotion();
+      const opticsOn = baseOk && imaxOpticsEnabled;
+      const windOn = baseOk && visualWindEnabled;
+      if (!opticsOn && !windOn) {
+        if (imaxEngine) imaxEngine.setEnabled(false, false);
         else document.body.classList.remove('fx-imax-on');
+        windState.strength = 0;
         return;
       }
       loadImaxEngine().then((eng) => {
         if (!eng) return;
-        eng.setEnabled(isUserPremium() && cinemaFxEnabled && imaxOpticsEnabled && !state.tvMode && !prefersReducedMotion());
+        const okNow = isUserPremium() && cinemaFxEnabled && !state.tvMode && !prefersReducedMotion();
+        eng.setEnabled(okNow && imaxOpticsEnabled, okNow && visualWindEnabled);
       });
     }
 
@@ -12995,6 +13189,14 @@
       try { localStorage.setItem('oulo_fx_imax_optics', imaxOpticsEnabled ? '1' : '0'); } catch {}
       syncImaxEngineState();
       showToast(imaxOpticsEnabled ? 'IMAX Динамика и блики включены' : 'IMAX Динамика и блики выключены');
+    }));
+
+    visualWindToggle?.addEventListener('change', () => guardProToggle(visualWindToggle, () => {
+      visualWindEnabled = !!visualWindToggle.checked;
+      try { localStorage.setItem('oulo_fx_wind', visualWindEnabled ? '1' : '0'); } catch {}
+      if (!visualWindEnabled) windState.strength = 0;
+      syncImaxEngineState();
+      showToast(visualWindEnabled ? '4D Ветер по картинке включён' : '4D Ветер по картинке выключен');
     }));
 
     analyzeBtn?.addEventListener('click', triggerServerFxAnalyze);
@@ -13055,6 +13257,7 @@
       triggerShockwave(testCue.rgb, 0.96, true);
       triggerFlashBloom(testCue.rgb, 0.9, true);
       triggerStereoSweep(-0.85, [96, 200, 255], 0.9, true);
+      triggerWindGust(1, 0.9, [202, 232, 255], true, 2400);
       if (imaxEngine) imaxEngine.runDemo();
       setTimeout(() => triggerStereoSweep(0.85, [255, 138, 60], 0.9, true), 420);
       setTimeout(() => triggerLightning(0.95, true), 780);
