@@ -16,9 +16,11 @@
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_144" />
-  <script src="/socket.io/socket.io.js"></script>
+  <link rel="preload" as="style" href="/styles.min.css?v=20261212_oulo_145" />
+  <link rel="preload" as="script" href="/socket.io/socket.io.js" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
+  <link rel="stylesheet" href="/styles.min.css?v=20261212_oulo_145" />
 </head>
 <body>
   <!-- Full-Viewport Seamless Ambient Lighting Canvas (EMA low-pass blurred 160x90 — zero clipping edges) -->
@@ -2004,6 +2006,7 @@
     </div>
   </div>
 
+  <!--OULO_BOOTSTRAP-->
   <script>
     (function () {
       var ua = (navigator && navigator.userAgent) || '';
@@ -2038,15 +2041,19 @@
           typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.closest === 'function' &&
           typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
+      var v = '20261212_oulo_145';
+      function loadSeq(src) {
+        var el = document.createElement('script');
+        el.src = src;
+        el.async = false;
+        document.body.appendChild(el);
+      }
+      loadSeq('/socket.io/socket.io.js');
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
-        var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_144';
-        document.body.appendChild(langScript);
+        loadSeq('/' + langMatch[1].toLowerCase() + '.min.js?v=' + v);
       }
-      var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_144';
-      document.body.appendChild(s);
+      loadSeq((modern ? '/app.min.js' : '/app.tv.js') + '?v=' + v);
     })();
   </script>
 </body>

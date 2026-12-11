@@ -10766,6 +10766,12 @@ body.tv-mode .tv-timeline-bar.tv-focused .tv-timeline-track {
 body.tv-mode label.switch-ui.tv-focused {
   border-radius: 999px;
 }
+/* Offscreen card virtualization on desktop/mobile (skips off-screen layout/paint, keeps all animations 100% identical) */
+body:not(.tv-mode) .poster-card {
+  content-visibility: auto;
+  contain-intrinsic-size: 185px 310px;
+}
+
 body.tv-mode input.tv-focused,
 body.tv-mode textarea.tv-focused,
 body.tv-mode select.tv-focused {

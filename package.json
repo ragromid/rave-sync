@@ -15,6 +15,7 @@
   "devDependencies": {
     "@babel/core": "^8.1.2",
     "@babel/preset-env": "^8.0.7",
+    "esbuild": "^0.28.2",
     "regenerator-runtime": "^0.14.1"
   }
 }

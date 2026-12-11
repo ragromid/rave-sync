@@ -181,13 +181,51 @@ const authLimiter = createRateLimiter({ windowMs: 60000, max: 25, message: 'Сл
 const adminLoginLimiter = createRateLimiter({ windowMs: 60000, max: 10, message: 'Слишком много попыток входа в админ-панель.' });
 const proxyLimiter = createRateLimiter({ windowMs: 60000, max: 2500, message: 'Превышен лимит запросов к видеопрокси.' });
 
-// Dynamic OpenGraph social preview for shared room links (Telegram / Discord / VK)
+// Dynamic OpenGraph social preview & Zero-RTT Bootstrap HTML Renderer
 const fs = require('fs');
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const STATIC_MEM_CACHE = new Map();
+const STATIC_MIME = {
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml'
+};
+
+function getPrecompressedStaticAsset(relPath) {
+  const ext = path.extname(relPath).toLowerCase();
+  const contentType = STATIC_MIME[ext];
+  if (!contentType) return null;
+  const fullPath = path.resolve(PUBLIC_DIR, '.' + relPath);
+  if (!fullPath.startsWith(PUBLIC_DIR + path.sep)) return null;
+  try {
+    const stat = fs.statSync(fullPath);
+    if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return null;
+    const prev = STATIC_MEM_CACHE.get(fullPath);
+    if (prev && prev.mtimeMs === stat.mtimeMs && prev.size === stat.size) return prev;
+    const raw = fs.readFileSync(fullPath);
+    const br = zlib.brotliCompressSync(raw, {
+      params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 }
+    });
+    const gzip = zlib.gzipSync(raw, { level: 7 });
+    const etag = `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+    const entry = { mtimeMs: stat.mtimeMs, size: stat.size, raw, br, gzip, etag, contentType };
+    STATIC_MEM_CACHE.set(fullPath, entry);
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
 let cachedIndexHtml = '';
+let cachedIndexMtime = 0;
 function getIndexHtmlTemplate() {
   try {
-    if (!cachedIndexHtml) {
-      cachedIndexHtml = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+    const idxPath = path.join(PUBLIC_DIR, 'index.html');
+    const st = fs.statSync(idxPath);
+    if (!cachedIndexHtml || cachedIndexMtime !== st.mtimeMs) {
+      cachedIndexHtml = fs.readFileSync(idxPath, 'utf8');
+      cachedIndexMtime = st.mtimeMs;
     }
     return cachedIndexHtml;
   } catch {
@@ -203,39 +241,111 @@ function escapeHtmlAttr(str) {
     .replace(/>/g, '&gt;');
 }
 
-app.get('/', (req, res, next) => {
+function safeInlineJson(obj) {
+  return JSON.stringify(obj)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function sizeTmdbUrlServer(url, size) {
+  if (!url || !size) return '';
+  return String(url).replace(/\/t\/p\/(?:original|w\d+)\//i, `/t/p/${size}/`);
+}
+
+const LOCALIZED_TITLES = {
+  tr: 'oulo — birlikte izle',
+  de: 'oulo — zusammen schauen',
+  en: 'oulo — watch together'
+};
+
+function renderBootstrappedIndexHtml(lang = 'ru', extraHeadTags = '') {
+  let html = getIndexHtmlTemplate();
+  if (!html) return '';
+  const normLang = (lang === 'tr' || lang === 'de' || lang === 'en') ? lang : 'ru';
+  if (LOCALIZED_TITLES[normLang]) {
+    html = html
+      .replace('<html lang="ru">', `<html lang="${normLang}">`)
+      .replace('<title>oulo — совместный просмотр</title>', `<title>${LOCALIZED_TITLES[normLang]}</title>`);
+  }
+
+  const preloadTags = [];
+  if (extraHeadTags) preloadTags.push(extraHeadTags);
+
+  let inlineFeedScript = '';
+  const warmFeed = typeof z01.getCachedCatalogFeed === 'function'
+    ? z01.getCachedCatalogFeed('trending', 1, normLang)
+    : null;
+  if (warmFeed && Array.isArray(warmFeed.results) && warmFeed.results.length > 0) {
+    const heroCandidate = warmFeed.results.find(m => m && !m.is_upcoming && m.has_backdrop !== false && m.backdrop && m.backdrop_path)
+      || warmFeed.results.find(m => m && !m.is_upcoming && (m.backdrop || m.poster));
+    if (heroCandidate) {
+      const heroImg = sizeTmdbUrlServer(heroCandidate.backdrop || heroCandidate.poster_hq || heroCandidate.poster || '', 'w1280');
+      if (heroImg) {
+        preloadTags.push(`<link rel="preload" as="image" href="${escapeHtmlAttr(heroImg)}" fetchpriority="high" />`);
+      }
+      if (heroCandidate.logo) {
+        preloadTags.push(`<link rel="preload" as="image" href="${escapeHtmlAttr(heroCandidate.logo)}" />`);
+      }
+    }
+    const payload = {
+      category: 'trending',
+      lang: normLang,
+      page: warmFeed.page || 1,
+      total_pages: warmFeed.total_pages || 1,
+      results: warmFeed.results
+    };
+    inlineFeedScript = `<script>window.__OULO_INIT_FEED__=${safeInlineJson(payload)};</script>\n  `;
+  }
+
+  if (preloadTags.length > 0) {
+    html = html.replace('</head>', `  ${preloadTags.join('\n  ')}\n</head>`);
+  }
+  if (inlineFeedScript) {
+    if (html.includes('<!--OULO_BOOTSTRAP-->')) {
+      html = html.replace('<!--OULO_BOOTSTRAP-->', inlineFeedScript.trim());
+    } else {
+      html = html.replace('</body>', `  ${inlineFeedScript}</body>`);
+    }
+  }
+  return html;
+}
+
+app.get(['/', '/index.html'], (req, res) => {
   const roomCode = String(req.query.room || '').replace(/^#/, '').trim().toUpperCase();
-  if (!roomCode) return next();
-  hydrateRoomsFromDb();
-  const room = rooms.get(roomCode);
-  if (!room) return next();
-  const tpl = getIndexHtmlTemplate();
-  if (!tpl) return next();
+  let ogTags = '';
+  if (roomCode) {
+    hydrateRoomsFromDb();
+    const room = rooms.get(roomCode);
+    if (room) {
+      const isPriv = room.isPublic === false;
+      const mediaTitle = isPriv ? 'Приватная комната' : (room.media?.title || room.name || 'Совместный просмотр');
+      const epTag = !isPriv && room.media?.season && room.media?.episode ? ` (S${room.media.season}E${room.media.episode})` : '';
+      const viewers = Math.max(1, getUniqueParticipants(room).length || 1);
+      const ogTitle = isPriv ? `🔒 Приватная комната #${room.code} в oulo` : `🍿 ${mediaTitle}${epTag} — Комната #${room.code} в oulo`;
+      const ogDesc = isPriv ? 'Присоединяйтесь к совместному просмотру по приглашению.' : `Сейчас смотрят: ${viewers} чел. Присоединяйтесь к синхронному просмотру в 1 клик!`;
+      const ogImage = isPriv ? '' : (room.media?.backdrop || room.media?.poster || '');
 
-  const isPriv = room.isPublic === false;
-  const mediaTitle = isPriv ? 'Приватная комната' : (room.media?.title || room.name || 'Совместный просмотр');
-  const epTag = !isPriv && room.media?.season && room.media?.episode ? ` (S${room.media.season}E${room.media.episode})` : '';
-  const viewers = Math.max(1, getUniqueParticipants(room).length || 1);
-  const ogTitle = isPriv ? `🔒 Приватная комната #${room.code} в oulo` : `🍿 ${mediaTitle}${epTag} — Комната #${room.code} в oulo`;
-  const ogDesc = isPriv ? 'Присоединяйтесь к совместному просмотру по приглашению.' : `Сейчас смотрят: ${viewers} чел. Присоединяйтесь к синхронному просмотру в 1 клик!`;
-  const ogImage = isPriv ? '' : (room.media?.backdrop || room.media?.poster || '');
-
-  const ogTags = [
-    `<meta property="og:type" content="website" />`,
-    `<meta property="og:site_name" content="oulo" />`,
-    `<meta property="og:title" content="${escapeHtmlAttr(ogTitle)}" />`,
-    `<meta property="og:description" content="${escapeHtmlAttr(ogDesc)}" />`,
-    `<meta name="twitter:card" content="summary_large_image" />`,
-    `<meta name="twitter:title" content="${escapeHtmlAttr(ogTitle)}" />`,
-    `<meta name="twitter:description" content="${escapeHtmlAttr(ogDesc)}" />`,
-    ogImage ? `<meta property="og:image" content="${escapeHtmlAttr(ogImage)}" />` : '',
-    ogImage ? `<meta name="twitter:image" content="${escapeHtmlAttr(ogImage)}" />` : ''
-  ].filter(Boolean).join('\n  ');
-
-  const injected = tpl.replace('</head>', `  ${ogTags}\n</head>`);
+      ogTags = [
+        `<meta property="og:type" content="website" />`,
+        `<meta property="og:site_name" content="oulo" />`,
+        `<meta property="og:title" content="${escapeHtmlAttr(ogTitle)}" />`,
+        `<meta property="og:description" content="${escapeHtmlAttr(ogDesc)}" />`,
+        `<meta name="twitter:card" content="summary_large_image" />`,
+        `<meta name="twitter:title" content="${escapeHtmlAttr(ogTitle)}" />`,
+        `<meta name="twitter:description" content="${escapeHtmlAttr(ogDesc)}" />`,
+        ogImage ? `<meta property="og:image" content="${escapeHtmlAttr(ogImage)}" />` : '',
+        ogImage ? `<meta name="twitter:image" content="${escapeHtmlAttr(ogImage)}" />` : ''
+      ].filter(Boolean).join('\n  ');
+    }
+  }
+  const html = renderBootstrappedIndexHtml('ru', ogTags);
+  if (!html) return res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
   res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  return res.send(injected);
+  return res.send(html);
 });
 
 // ================= MEDIA STATION X (MSX) SMART TV PORTAL (LIKE LAMPA.MX) =================
@@ -271,13 +381,46 @@ app.get(['/msx/plugin.html', '/msx/index.html'], (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'msx', 'plugin.html'));
 });
 
-app.use(express.static(path.join(__dirname, 'public'), {
+// Zero-I/O, Zero-CPU RAM Pre-Compressed Static Asset Server for JS/CSS/JSON/SVG
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const asset = getPrecompressedStaticAsset(req.path);
+  if (!asset) return next();
+
+  const hasVersion = Boolean(req.query && req.query.v);
+  res.setHeader('Content-Type', asset.contentType);
+  res.setHeader('ETag', asset.etag);
+  res.setHeader('Vary', 'Accept-Encoding');
+  res.setHeader(
+    'Cache-Control',
+    hasVersion ? 'public, max-age=31536000, immutable' : 'public, max-age=3600, must-revalidate'
+  );
+
+  if (req.headers['if-none-match'] === asset.etag) {
+    return res.status(304).end();
+  }
+
+  const ae = String(req.headers['accept-encoding'] || '');
+  let body = asset.raw;
+  if (/\bbr\b/i.test(ae)) {
+    res.setHeader('Content-Encoding', 'br');
+    body = asset.br;
+  } else if (/\bgzip\b/i.test(ae)) {
+    res.setHeader('Content-Encoding', 'gzip');
+    body = asset.gzip;
+  }
+  res.setHeader('Content-Length', String(body.length));
+  if (req.method === 'HEAD') return res.status(200).end();
+  return res.status(200).end(body);
+});
+
+app.use(express.static(PUBLIC_DIR, {
+  index: false,
   etag: true,
   setHeaders(res, filePath) {
     if (/\.(html)$/i.test(filePath)) {
       res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     } else if (/\.(js|css)$/i.test(filePath)) {
-      // Versioned via ?v=... in index.html; revalidate quickly on bare paths
       res.setHeader('Cache-Control', 'public, max-age=3600, must-revalidate');
     } else if (/\.(png|jpg|jpeg|webp|svg|ico|woff2)$/i.test(filePath)) {
       res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
@@ -1465,6 +1608,7 @@ app.get('/api/catalog/feed', async (req, res) => {
   try {
     const { category = 'trending', page = 1, lang = 'ru' } = req.query;
     const data = await z01.getCatalogFeed(category, page, lang);
+    res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
     res.json(data);
   } catch (e) {
     res.status(500).json({ error: e.message || 'Ошибка загрузки каталога' });
@@ -1475,6 +1619,7 @@ app.get('/api/catalog/search', async (req, res) => {
   try {
     const { q = '', page = 1, lang = 'ru' } = req.query;
     const data = await z01.searchCatalog(q, page, lang);
+    res.setHeader('Cache-Control', 'public, max-age=60');
     res.json(data);
   } catch (e) {
     res.status(500).json({ error: e.message || 'Ошибка поиска' });
@@ -1486,6 +1631,7 @@ app.get('/api/catalog/details', async (req, res) => {
     const { id, type = 'movie', lang = 'ru' } = req.query;
     if (!id) return res.status(400).json({ error: 'Missing id' });
     const card = await z01.getCatalogDetails(id, type, lang);
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
     res.json({ movie: card });
   } catch (e) {
     res.status(500).json({ error: e.message || 'Ошибка получения деталей' });
@@ -1497,6 +1643,7 @@ app.get('/api/catalog/logo', async (req, res) => {
     const { id, type = 'movie', lang = 'ru' } = req.query;
     if (!id) return res.status(400).json({ error: 'Missing id' });
     const info = await z01.getMovieLogo(id, type, lang);
+    res.setHeader('Cache-Control', 'public, max-age=21600');
     res.json({ logo: info?.url || '', logo_lang: info?.lang || '' });
   } catch {
     res.json({ logo: '', logo_lang: '' });
@@ -4259,32 +4406,17 @@ app.all('/api/*', (req, res) => {
   res.status(404).json({ error: 'API маршрут не найден' });
 });
 
-const LOCALIZED_TITLES = {
-  tr: 'oulo — birlikte izle',
-  de: 'oulo — zusammen schauen',
-  en: 'oulo — watch together'
-};
-
-function renderLocalizedIndexHtml(lang) {
-  const tpl = getIndexHtmlTemplate();
-  if (!tpl || !LOCALIZED_TITLES[lang]) return tpl;
-  return tpl
-    .replace('<html lang="ru">', `<html lang="${lang}">`)
-    .replace('<title>oulo — совместный просмотр</title>', `<title>${LOCALIZED_TITLES[lang]}</title>`);
-}
-
-// SPA fallback (serves localized HTML on /tr, /de, /en and nested routes with zero redirects)
+// SPA fallback (serves bootstrapped localized HTML on /, /tr, /de, /en and nested routes with zero redirects)
 app.get('*', (req, res) => {
   const langMatch = req.path.match(/^\/(tr|de|en)(\/|$)/i);
-  if (langMatch) {
-    const html = renderLocalizedIndexHtml(langMatch[1].toLowerCase());
-    if (html) {
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache');
-      return res.status(200).send(html);
-    }
+  const lang = langMatch ? langMatch[1].toLowerCase() : 'ru';
+  const html = renderBootstrappedIndexHtml(lang);
+  if (html) {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    return res.status(200).send(html);
   }
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
 });
 
 function notifyTitleBecameAvailable(movie, lang, sourceLabel) {
@@ -4369,14 +4501,26 @@ db.initCloudDb().finally(() => {
   hydrateRoomsFromDb();
   server.listen(PORT, () => {
     console.log(`oulo server running at http://localhost:${PORT}`);
-    // Pre-warm catalog feeds in background for instant homepage loads
-    setTimeout(() => {
+    // Pre-compress key static bundles into RAM immediately so first client hits 0ms disk/CPU cache
+    for (const rel of ['/styles.min.css', '/app.min.js', '/app.tv.js', '/tr.min.js', '/de.min.js', '/en.min.js', '/manifest.json']) {
+      getPrecompressedStaticAsset(rel);
+    }
+
+    // Keep homepage catalog feeds permanently hot in RAM across all 4 languages (0ms SSR bootstrap!)
+    const warmFeeds = (forceRefresh = false) => {
       Promise.allSettled([
-        z01.getCatalogFeed('trending', 1),
-        z01.getCatalogFeed('popular_movies', 1),
-        z01.getCatalogFeed('popular_tv', 1)
+        z01.getCatalogFeed('trending', 1, 'ru', { forceRefresh }),
+        z01.getCatalogFeed('trending', 1, 'tr', { forceRefresh }),
+        z01.getCatalogFeed('trending', 1, 'de', { forceRefresh }),
+        z01.getCatalogFeed('trending', 1, 'en', { forceRefresh }),
+        z01.getCatalogFeed('popular_movies', 1, 'ru', { forceRefresh }),
+        z01.getCatalogFeed('popular_tv', 1, 'ru', { forceRefresh }),
+        z01.getCatalogFeed('turkish_tv', 1, 'tr', { forceRefresh })
       ]).catch(() => {});
-    }, 1500);
+    };
+    setTimeout(() => warmFeeds(false), 400);
+    const feedWarmTimer = setInterval(() => warmFeeds(true), 8 * 60 * 1000);
+    if (feedWarmTimer.unref) feedWarmTimer.unref();
 
     // Start Weekly Per-Language Availability Cron Job (moves unavailable titles to "Скоро" per language)
     availability.startWeeklyScheduler(

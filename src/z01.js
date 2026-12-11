@@ -28,10 +28,12 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 
 // Simple in-memory caches
 const catalogCache = new Map();
+const feedResultCache = new Map();
 const z01Cache = new Map();
 const logoCache = new Map();
 const logoInFlight = new Map();
 const CACHE_TTL = 5 * 60 * 1000;
+const FEED_CACHE_TTL = 12 * 60 * 1000;
 const LOGO_CACHE_TTL = 6 * 60 * 60 * 1000;
 
 const SUPPORTED_LANGS = new Set(['ru', 'tr', 'de', 'en']);
@@ -401,9 +403,21 @@ async function fetchTmdb(endpoint, queryParams = {}) {
   throw lastErr || new Error('Failed to fetch TMDB');
 }
 
-async function getCatalogFeed(category = 'trending', page = 1, lang = 'ru') {
+function getCachedCatalogFeed(category = 'trending', page = 1, lang = 'ru') {
   const p = String(page || 1);
   const prefLang = normalizeLang(lang);
+  const key = `feed:${category}:${p}:${prefLang}`;
+  return getCached(feedResultCache, key, FEED_CACHE_TTL);
+}
+
+async function getCatalogFeed(category = 'trending', page = 1, lang = 'ru', opts = {}) {
+  const p = String(page || 1);
+  const prefLang = normalizeLang(lang);
+  const feedKey = `feed:${category}:${p}:${prefLang}`;
+  if (!opts.forceRefresh) {
+    const cachedFeed = getCached(feedResultCache, feedKey, FEED_CACHE_TTL);
+    if (cachedFeed) return cachedFeed;
+  }
   const tmdbLang = tmdbLanguageFor(prefLang);
   let data;
   let forceType = null;
@@ -592,11 +606,12 @@ async function getCatalogFeed(category = 'trending', page = 1, lang = 'ru') {
     }
   }
 
-  return {
+  const feedPayload = {
     page: data.page || 1,
     total_pages: data.total_pages || 1,
     results
   };
+  return setCached(feedResultCache, feedKey, feedPayload);
 }
 
 // Common Russian ё-stems for fast 1-shot е -> ё query enrichment (uses Cyrillic-safe boundaries, NOT ASCII \b)
@@ -3632,6 +3647,7 @@ async function resolveZ01Stream({ url, method, headers, qualities, subtitles, ui
 
 module.exports = {
   getCatalogFeed,
+  getCachedCatalogFeed,
   searchCatalog,
   getCatalogDetails,
   getTvLastAiredEpisode,

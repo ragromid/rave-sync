@@ -1,10 +1,15 @@
 const fs = require('fs');
 const path = require('path');
 const babel = require('@babel/core');
+const esbuild = require('esbuild');
 
 const rootDir = path.resolve(__dirname, '..');
-const srcPath = path.join(rootDir, 'public', 'app.js');
-const outPath = path.join(rootDir, 'public', 'app.tv.js');
+const pubDir = path.join(rootDir, 'public');
+const srcPath = path.join(pubDir, 'app.js');
+const outMinPath = path.join(pubDir, 'app.min.js');
+const outTvPath = path.join(pubDir, 'app.tv.js');
+const cssSrcPath = path.join(pubDir, 'styles.css');
+const cssMinPath = path.join(pubDir, 'styles.min.css');
 const regPath = require.resolve('regenerator-runtime/runtime.js');
 
 const polyfills = `/* Smart TV / Media Station X / Older WebView Polyfills (Chrome 49+ / WebOS / Tizen / VIDAA) */
@@ -155,6 +160,16 @@ const polyfills = `/* Smart TV / Media Station X / Older WebView Polyfills (Chro
 const source = fs.readFileSync(srcPath, 'utf8');
 const regSource = fs.readFileSync(regPath, 'utf8');
 
+// 1. Modern minified app.min.js (Desktop, Mobile, Modern Smart TVs)
+const modernMin = esbuild.transformSync(source, {
+  loader: 'js',
+  minify: true,
+  target: 'es2020'
+});
+fs.writeFileSync(outMinPath, modernMin.code, 'utf8');
+console.log('Built', outMinPath, '(' + Math.round(modernMin.code.length / 1024) + ' KB)');
+
+// 2. Legacy Smart TV / MSX ES5 bundle (Chrome 49+ / Tizen / WebOS), Babel + esbuild minified
 const result = babel.transformSync(source, {
   filename: 'app.js',
   presets: [
@@ -171,6 +186,33 @@ if (!result || !result.code) {
   throw new Error('Babel transform returned empty output');
 }
 
-const bundle = polyfills + '\n' + regSource + '\n' + result.code + '\n';
-fs.writeFileSync(outPath, bundle, 'utf8');
-console.log('Built', outPath, '(' + Math.round(bundle.length / 1024) + ' KB)');
+const rawTvBundle = polyfills + '\n' + regSource + '\n' + result.code + '\n';
+const tvMin = esbuild.transformSync(rawTvBundle, {
+  loader: 'js',
+  minifyWhitespace: true,
+  minifyIdentifiers: true,
+  minifySyntax: true,
+  target: 'es2015'
+});
+fs.writeFileSync(outTvPath, tvMin.code, 'utf8');
+console.log('Built', outTvPath, '(' + Math.round(tvMin.code.length / 1024) + ' KB)');
+
+// 3. Minified styles.min.css (preserves all CSS rules, animations, and legacy vendor properties)
+const cssSrc = fs.readFileSync(cssSrcPath, 'utf8');
+const cssMin = esbuild.transformSync(cssSrc, {
+  loader: 'css',
+  minify: true
+});
+fs.writeFileSync(cssMinPath, cssMin.code, 'utf8');
+console.log('Built', cssMinPath, '(' + Math.round(cssMin.code.length / 1024) + ' KB)');
+
+// 4. Minified language packs (tr.min.js, de.min.js, en.min.js)
+for (const langCode of ['tr', 'de', 'en']) {
+  const inFile = path.join(pubDir, `${langCode}.js`);
+  const outFile = path.join(pubDir, `${langCode}.min.js`);
+  if (!fs.existsSync(inFile)) continue;
+  const code = fs.readFileSync(inFile, 'utf8');
+  const min = esbuild.transformSync(code, { loader: 'js', minify: true, target: 'es5' });
+  fs.writeFileSync(outFile, min.code, 'utf8');
+  console.log('Built', outFile, '(' + Math.round(min.code.length / 1024) + ' KB)');
+}

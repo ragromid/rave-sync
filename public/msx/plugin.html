@@ -4,12 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>oulo — Media Station X</title>
+  <link rel="preconnect" href="https://msx.benzac.de" />
   <script>
     (function () {
       var origin = (window.location && window.location.origin && window.location.origin !== 'null')
         ? window.location.origin
         : 'https://oulo.duckdns.org';
-      var appUrl = origin + '/?msx=1&tv=1&_t=' + Date.now();
+      var appUrl = origin + '/?msx=1&tv=1';
       var launched = false;
 
       function launchDirect() {
@@ -18,8 +19,8 @@
         window.location.replace(appUrl);
       }
 
-      // Failsafe: if msx.benzac.de is blocked or slow on this ISP/TV, launch oulo directly after 2.4s
-      var fallbackTimer = setTimeout(launchDirect, 2400);
+      // Failsafe: if msx.benzac.de is blocked or slow on this ISP/TV, launch oulo directly after 1.2s
+      var fallbackTimer = setTimeout(launchDirect, 1200);
 
       function OuloMsxHandler() {}
 

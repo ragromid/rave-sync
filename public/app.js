@@ -80,6 +80,7 @@
 
   const socket = (typeof window.io === 'function')
     ? window.io({
+        transports: ['websocket', 'polling'],
         reconnection: true,
         reconnectionAttempts: Infinity,
         reconnectionDelay: 1000,
@@ -2368,6 +2369,19 @@
   let catalogReqSeq = 0;
   let sentinelIntersecting = false;
   const seenCatalogIds = new Set();
+  const catalogTabCache = new Map();
+  const CATALOG_TAB_CACHE_TTL = 4 * 60 * 1000;
+  const movieByKeyMap = new Map();
+
+  function indexMoviesForFastLookup(list) {
+    if (!Array.isArray(list)) return;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (!m || !m.id) continue;
+      movieByKeyMap.set(movieKey(m), m);
+      movieByKeyMap.set(String(m.id), m);
+    }
+  }
 
   async function loadCatalog(reset = true) {
     if (!reset && (catalogLoading || !catalogHasMore)) return;
@@ -2376,22 +2390,50 @@
     catalogLoading = true;
 
     const loaderEl = $('catalogInfiniteLoader');
+    const tabCacheKey = !state.searchQuery ? `${OULO_LANG}:${state.category}` : '';
+    let instantData = null;
+
     if (reset) {
       state.page = 1;
       catalogHasMore = true;
       seenCatalogIds.clear();
-      $('catalogGrid').innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--text-muted);">Загрузка каталога...</div>';
+
+      // 1. Zero-RTT server-bootstrapped initial feed (0ms render on first page load!)
+      if (!state.searchQuery && window.__OULO_INIT_FEED__) {
+        const bootFeed = window.__OULO_INIT_FEED__;
+        if (bootFeed.category === state.category && bootFeed.lang === OULO_LANG && Array.isArray(bootFeed.results) && bootFeed.results.length > 0) {
+          instantData = bootFeed;
+          catalogTabCache.set(tabCacheKey, { time: Date.now(), data: bootFeed });
+          window.__OULO_INIT_FEED__ = null;
+        }
+      }
+      // 2. Client-side RAM cache for instant category tab switching
+      if (!instantData && tabCacheKey) {
+        const cachedTab = catalogTabCache.get(tabCacheKey);
+        if (cachedTab && (Date.now() - cachedTab.time) < CATALOG_TAB_CACHE_TTL) {
+          instantData = cachedTab.data;
+        }
+      }
+
+      if (!instantData) {
+        $('catalogGrid').innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--text-muted);">Загрузка каталога...</div>';
+      }
       if (loaderEl) loaderEl.classList.add('hidden');
     } else if (loaderEl) {
       loaderEl.classList.remove('hidden');
     }
 
     try {
-      let data;
-      if (state.searchQuery) {
-        data = await api(`/api/catalog/search?q=${encodeURIComponent(state.searchQuery)}&page=${state.page}&lang=${OULO_LANG}`);
-      } else {
-        data = await api(`/api/catalog/feed?category=${encodeURIComponent(state.category)}&page=${state.page}&lang=${OULO_LANG}`);
+      let data = instantData;
+      if (!data) {
+        if (state.searchQuery) {
+          data = await api(`/api/catalog/search?q=${encodeURIComponent(state.searchQuery)}&page=${state.page}&lang=${OULO_LANG}`);
+        } else {
+          data = await api(`/api/catalog/feed?category=${encodeURIComponent(state.category)}&page=${state.page}&lang=${OULO_LANG}`);
+          if (state.page === 1 && tabCacheKey && Array.isArray(data?.results) && data.results.length > 0) {
+            catalogTabCache.set(tabCacheKey, { time: Date.now(), data });
+          }
+        }
       }
       if (reqId !== catalogReqSeq) return;
 
@@ -2431,8 +2473,9 @@
           if (spotlight.length > 0) setHeroSlides(spotlight);
         }
       }
-      renderPosterCards(items, $('catalogGrid'), false);
+      renderPosterCards(items, $('catalogGrid'), false, reset);
       state.catalogItems = reset ? items : [...(state.catalogItems || []), ...items];
+      indexMoviesForFastLookup(items);
       if (reset && items.length > 0 && state.tvMode) {
         setTimeout(() => {
           const firstCard = $('catalogGrid').querySelector('.poster-card');
@@ -2568,6 +2611,7 @@
   }
 
   function updateHeroPeekCards() {
+    if (state.tvMode) return;
     const slides = state.heroSlides || [];
     const total = slides.length;
     const prevBtn = $('heroPeekPrev');
@@ -2924,10 +2968,14 @@
       if (!cardEl) return null;
       const mKey = cardEl.dataset.movieKey || '';
       const movieId = cardEl.dataset.movieId || '';
+      if (mKey && movieByKeyMap.has(mKey)) return movieByKeyMap.get(mKey);
+      if (movieId && movieByKeyMap.has(movieId)) return movieByKeyMap.get(movieId);
       const matchItem = (x) => x && (mKey ? movieKey(x) === mKey : String(x.id) === String(movieId));
-      return (state.catalogItems || []).find(matchItem) ||
+      const found = (state.catalogItems || []).find(matchItem) ||
              (state.bookmarks || []).find(matchItem) ||
              (state.history || []).map(h => h.movie).find(matchItem) || null;
+      if (found) indexMoviesForFastLookup([found]);
+      return found;
     };
     const activateCard = (cardEl) => {
       const item = resolveCardItem(cardEl);
@@ -2980,7 +3028,7 @@
     });
   }
 
-  function renderPosterCards(items, container, clear = true) {
+  function renderPosterCards(items, container, clear = true, eagerFirstRow = false) {
     if (clear) container.innerHTML = '';
     if (!items.length && clear) {
       container.innerHTML = '<div class="state-card"><h3>Пока пусто</h3></div>';
@@ -2990,9 +3038,11 @@
 
     // Ensure delegated clicks & keydowns are active on container
     setupGridDelegation(container);
+    indexMoviesForFastLookup(items);
 
     const frag = document.createDocumentFragment();
-    for (const item of items) {
+    for (let idx = 0; idx < items.length; idx++) {
+      const item = items[idx];
       // Use <div role="button"> instead of <button>: old Chromium/Tizen LayoutButton shrinks block children to text width!
       const card = document.createElement('div');
       card.setAttribute('role', 'button');
@@ -3002,8 +3052,10 @@
       card.dataset.movieId = String(item.id);
       card.dataset.movieKey = movieKey(item);
       const posterUrl = sizeTmdbImg(item.poster || item.backdrop || '', 'w342');
+      const loadAttr = (eagerFirstRow && idx < 8) ? 'eager' : 'lazy';
+      const prioAttr = (eagerFirstRow && idx < 4) ? ' fetchpriority="high"' : '';
       const artHtml = posterUrl
-        ? `<img src="${esc(posterUrl)}" width="200" height="300" loading="lazy" decoding="async" alt="${esc(item.title)}" />`
+        ? `<img src="${esc(posterUrl)}" width="200" height="300" loading="${loadAttr}"${prioAttr} decoding="async" alt="${esc(item.title)}" />`
         : `<span class="poster-fallback-txt">${esc(item.title || 'Без постера')}</span>`;
       const unavailable = isMovieUnavailable(item);
       const ratingBadgeHtml = unavailable
@@ -7753,16 +7805,14 @@
 
   // 2D Spatial D-Pad Navigation & Visual Focus Manager for Smart TV / MSX Remotes
   function isElemVisible(el) {
-    if (!el || el.disabled) return false;
-    if (el.nodeType !== 1) return false;
+    if (!el || el.disabled || el.nodeType !== 1) return false;
+    if (el.offsetWidth <= 4 || el.offsetHeight <= 4) return false;
     if (el.classList && el.classList.contains('hidden')) return false;
-    if (el.closest && el.closest('.hidden')) return false;
     if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') return false;
     let style;
     try { style = window.getComputedStyle(el); } catch { return false; }
     if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
-    const r = el.getBoundingClientRect();
-    return r.width > 4 && r.height > 4;
+    return true;
   }
 
   const tvFocusState = {
@@ -8136,16 +8186,31 @@
       return Array.from(topModal.querySelectorAll('button, [href], input:not([type="hidden"]):not([type="checkbox"]), select, textarea, label.switch-ui, .modal-sim-card, .cinema-preset-pill, [tabindex]:not([tabindex="-1"])')).filter(isElemVisible);
     }
     const selector = '.poster-card, .cw-card, .room-card, .cat-pill, .ep-btn, .z01-seg, .z01-seg-btn, .z01-opt, .tv-ctrl-btn, .tv-timeline-bar, .nav-item, .bnav-item, .side-tab, .cinema-preset-pill, .user-row, label.switch-ui, button, input:not([type="hidden"]):not([type="checkbox"])';
-    return Array.from(document.querySelectorAll(selector)).filter(el => {
-      if (!isElemVisible(el)) return false;
-      if (state.tvMode && (el.classList.contains('hero-peek') || el.classList.contains('hero-dot') || el.classList.contains('hero-arrow-btn'))) return false;
-      const viewPage = el.closest('.view-page');
-      if (viewPage && !viewPage.classList.contains('active')) return false;
-      // Skip hidden OSD controls when video OSD is faded
-      const osd = el.closest('#tvPlayerOsd');
-      if (osd && osd.classList.contains('osd-faded')) return false;
-      return true;
-    });
+    // Scope strictly to active/visible UI containers (avoids scanning hidden views & closed modals on every D-pad click!)
+    const roots = [
+      $('mainTopbar'),
+      document.querySelector('.nav-rail'),
+      document.querySelector('.bottom-nav'),
+      document.querySelector('.view-page.active')
+    ];
+    const out = [];
+    const seen = new Set();
+    for (let ri = 0; ri < roots.length; ri++) {
+      const root = roots[ri];
+      if (!root) continue;
+      const list = root.querySelectorAll(selector);
+      for (let i = 0; i < list.length; i++) {
+        const el = list[i];
+        if (seen.has(el)) continue;
+        seen.add(el);
+        if (!isElemVisible(el)) continue;
+        if (state.tvMode && (el.classList.contains('hero-peek') || el.classList.contains('hero-dot') || el.classList.contains('hero-arrow-btn'))) continue;
+        const osd = el.closest('#tvPlayerOsd');
+        if (osd && osd.classList.contains('osd-faded')) continue;
+        out.push(el);
+      }
+    }
+    return out;
   }
 
   function moveSpatialDpadFocus(dir) {
@@ -14424,12 +14489,12 @@
     await initAuth();
     updateNotificationBellUi();
 
-    // Media Station X / Smart TV: enable big-button TV mode and focus first card for remote D-Pad
+    // Media Station X / Smart TV: enable big-button TV mode and focus first card immediately for remote D-Pad
     if (state.tvMode) {
       setSmartTvMode(true);
       setTimeout(() => {
         if (typeof ensureTvFocus === 'function') ensureTvFocus();
-      }, 900);
+      }, 180);
     }
 
     // Parse SPA pathname & URL query deep-links (?dm=, ?view=, ?room=, ?tab=chat, /room/:code, /tr/room/:code)
