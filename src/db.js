@@ -96,6 +96,12 @@ function mergeUserRecord(a, b) {
     }
   }
 
+  const sessTimeA = Number(a.sessionsUpdatedAt) || 0;
+  const sessTimeB = Number(b.sessionsUpdatedAt) || 0;
+  const latestSessions = sessTimeB >= sessTimeA
+    ? (Array.isArray(b.sessions) ? b.sessions : (Array.isArray(a.sessions) ? a.sessions : []))
+    : (Array.isArray(a.sessions) ? a.sessions : (Array.isArray(b.sessions) ? b.sessions : []));
+
   return {
     ...older,
     ...newer,
@@ -105,6 +111,9 @@ function mergeUserRecord(a, b) {
     isAdmin: newer.isAdmin !== undefined ? newer.isAdmin : !!older.isAdmin,
     plan: newer.plan !== undefined ? newer.plan : (older.plan || 'free'),
     premiumUntil: newer.premiumUntil !== undefined ? newer.premiumUntil : (older.premiumUntil || null),
+    sessions: latestSessions.slice(-15),
+    sessionsUpdatedAt: Math.max(sessTimeA, sessTimeB),
+    sessionsRevokedBefore: Math.max(Number(a.sessionsRevokedBefore) || 0, Number(b.sessionsRevokedBefore) || 0),
     pushSubscriptions: Array.from(subMap.values()).slice(-6),
     stats: mergedStats,
     lastSeenAt: Math.max(a.lastSeenAt || 0, b.lastSeenAt || 0),
@@ -567,7 +576,65 @@ function verifyPassword(password, stored) {
   }
 }
 
-function signToken(user) {
+function parseDeviceInfo(meta = {}) {
+  const ua = String(meta.userAgent || '').trim();
+  const isTvFlag = !!meta.isTv;
+
+  let deviceType = 'desktop';
+  let os = 'Устройство';
+  if (isTvFlag || /Smart-?TV|Tizen|Web0S|WebOS|BRAVIA|AppleTV|Android\s?TV|AFT[A-Z0-9]+|MSX|Media Station X|VIDAA|NetCast/i.test(ua)) {
+    deviceType = 'tv';
+    if (/Tizen/i.test(ua)) os = 'Samsung Smart TV';
+    else if (/Web0S|WebOS/i.test(ua)) os = 'LG Smart TV';
+    else if (/Android/i.test(ua)) os = 'Android TV';
+    else if (/MSX|Media Station X/i.test(ua)) os = 'Media Station X';
+    else os = 'Smart TV';
+  } else if (/iPad|Tablet|PlayBook|Silk/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua))) {
+    deviceType = 'tablet';
+    os = /iPad/i.test(ua) ? 'iPad' : 'Планшет Android';
+  } else if (/iPhone|iPod/i.test(ua)) {
+    deviceType = 'mobile';
+    os = 'iPhone';
+  } else if (/Android/i.test(ua)) {
+    deviceType = 'mobile';
+    os = 'Android';
+  } else if (/Windows NT/i.test(ua)) {
+    deviceType = 'desktop';
+    os = 'Windows';
+  } else if (/Macintosh|Mac OS X/i.test(ua)) {
+    deviceType = 'desktop';
+    os = 'macOS';
+  } else if (/CrOS/i.test(ua)) {
+    deviceType = 'desktop';
+    os = 'ChromeOS';
+  } else if (/Linux/i.test(ua)) {
+    deviceType = 'desktop';
+    os = 'Linux';
+  }
+
+  let browser = '';
+  if (/YaBrowser/i.test(ua)) browser = 'Яндекс Браузер';
+  else if (/Edg(?:A|iOS)?\//i.test(ua)) browser = 'Edge';
+  else if (/OPR\/|Opera/i.test(ua)) browser = 'Opera';
+  else if (/Firefox|FxiOS/i.test(ua)) browser = 'Firefox';
+  else if (/SamsungBrowser/i.test(ua)) browser = 'Samsung Internet';
+  else if (/CriOS|Chrome/i.test(ua) && !/Edg|OPR|YaBrowser/i.test(ua)) browser = 'Chrome';
+  else if (/Safari/i.test(ua) && !/Chrome|CriOS/i.test(ua)) browser = 'Safari';
+  else if (/Telegram/i.test(ua)) browser = 'Telegram';
+
+  const deviceName = browser ? `${os} · ${browser}` : os;
+  const rawIp = String(meta.ip || '').replace(/^::ffff:/i, '').trim().slice(0, 64);
+
+  return {
+    deviceName,
+    deviceType,
+    os,
+    browser,
+    ip: rawIp
+  };
+}
+
+function signToken(user, sessionId = null) {
   const payload = {
     id: user.id,
     username: user.username,
@@ -576,6 +643,7 @@ function signToken(user) {
     color: user.color,
     iat: Date.now()
   };
+  if (sessionId) payload.sid = String(sessionId);
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = crypto.createHmac('sha256', JWT_SECRET).update(`${header}.${body}`).digest('base64url');
@@ -592,10 +660,108 @@ function verifyToken(token) {
   try {
     const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
     if (!payload || !payload.id || db.deletedUsers?.[payload.id]) return null;
+    const u = db.users.find(x => x.id === payload.id);
+    if (!u) return null;
+    if (payload.sid) {
+      const list = Array.isArray(u.sessions) ? u.sessions : [];
+      if (!list.some(s => s && s.id === payload.sid)) {
+        return null; // Session was revoked!
+      }
+    } else if (u.sessionsRevokedBefore && Number(payload.iat || 0) < Number(u.sessionsRevokedBefore)) {
+      return null; // Legacy token invalidated via "log out all other devices"
+    }
     return payload;
   } catch {
     return null;
   }
+}
+
+function createUserSession(userId, meta = {}) {
+  const u = db.users.find(x => x.id === userId);
+  if (!u) return null;
+  if (!Array.isArray(u.sessions)) u.sessions = [];
+  const info = parseDeviceInfo(meta);
+  const now = Date.now();
+  const sess = {
+    id: 's_' + crypto.randomBytes(8).toString('hex'),
+    deviceName: info.deviceName,
+    deviceType: info.deviceType,
+    os: info.os,
+    browser: info.browser,
+    ip: info.ip,
+    createdAt: now,
+    lastActiveAt: now
+  };
+  u.sessions.push(sess);
+  if (u.sessions.length > 15) {
+    u.sessions = u.sessions.slice(-15);
+  }
+  u.sessionsUpdatedAt = now;
+  u.updatedAt = now;
+  saveDb(true);
+  return { session: sess, token: signToken(u, sess.id) };
+}
+
+function touchUserSession(userId, sid, meta = {}) {
+  if (!userId || !sid) return;
+  const u = db.users.find(x => x.id === userId);
+  if (!u || !Array.isArray(u.sessions)) return;
+  const sess = u.sessions.find(s => s && s.id === sid);
+  if (!sess) return;
+  const now = Date.now();
+  const prev = Number(sess.lastActiveAt) || 0;
+  sess.lastActiveAt = now;
+  if (meta.ip) {
+    const cleanIp = String(meta.ip).replace(/^::ffff:/i, '').trim().slice(0, 64);
+    if (cleanIp) sess.ip = cleanIp;
+  }
+  if (meta.isTv && sess.deviceType !== 'tv') {
+    const info = parseDeviceInfo({ ...meta, isTv: true });
+    sess.deviceType = info.deviceType;
+    sess.deviceName = info.deviceName;
+  }
+  if (now - prev >= 5 * 60 * 1000) {
+    u.sessionsUpdatedAt = now;
+    saveDb(false);
+  }
+}
+
+function listUserSessions(userId) {
+  const u = db.users.find(x => x.id === userId);
+  if (!u || !Array.isArray(u.sessions)) return [];
+  return [...u.sessions]
+    .filter(Boolean)
+    .sort((a, b) => (Number(b.lastActiveAt) || 0) - (Number(a.lastActiveAt) || 0));
+}
+
+function revokeUserSession(userId, sid) {
+  if (!userId || !sid) return false;
+  const u = db.users.find(x => x.id === userId);
+  if (!u || !Array.isArray(u.sessions)) return false;
+  const before = u.sessions.length;
+  u.sessions = u.sessions.filter(s => s && s.id !== sid);
+  if (u.sessions.length !== before) {
+    const now = Date.now();
+    u.sessionsUpdatedAt = now;
+    u.updatedAt = now;
+    saveDb(true);
+    return true;
+  }
+  return false;
+}
+
+function revokeOtherUserSessions(userId, keepSid) {
+  const u = db.users.find(x => x.id === userId);
+  if (!u) return [];
+  const prev = Array.isArray(u.sessions) ? u.sessions : [];
+  const revokedIds = prev.filter(s => s && s.id !== keepSid).map(s => s.id);
+  u.sessions = keepSid ? prev.filter(s => s && s.id === keepSid) : [];
+  const now = Date.now();
+  u.sessionsRevokedBefore = now;
+  u.sessionsUpdatedAt = now;
+  u.updatedAt = now;
+  saveDb(true);
+  return revokedIds;
 }
 
 function isUserPremium(u) {
@@ -644,7 +810,7 @@ function publicUser(u) {
 const AVATARS = ['🦊', '🐱', '🐼', '🐯', '🦁', '🐸', '🐵', '🦄', '🐲', '👾', '🤖', '🎃', '👻', '⚡', '🔥', '🎬'];
 const COLORS = ['#7c5cff', '#ff4d79', '#00d2ff', '#00e676', '#ffab00', '#ff6d00', '#e040fb', '#1de9b6'];
 
-function registerUser({ username, password, displayName, avatar, color }) {
+function registerUser({ username, password, displayName, avatar, color }, deviceMeta = null) {
   const cleanUser = String(username || '').trim().toLowerCase();
   if (!/^[a-z0-9_.-]{3,24}$/.test(cleanUser)) {
     throw new Error('Логин должен быть от 3 до 24 символов (латиница, цифры, _ . -)');
@@ -685,10 +851,14 @@ function registerUser({ username, password, displayName, avatar, color }) {
   }
 
   saveDb(true);
+  if (deviceMeta) {
+    const created = createUserSession(user.id, deviceMeta);
+    if (created) return { user: publicUser(user), token: created.token, sessionId: created.session.id };
+  }
   return { user: publicUser(user), token: signToken(user) };
 }
 
-function loginUser({ username, password }) {
+function loginUser({ username, password }, deviceMeta = null) {
   const cleanUser = String(username || '').trim().toLowerCase();
   const user = db.users.find(u => u.username === cleanUser);
   if (!user || !user.passwordHash) {
@@ -702,6 +872,10 @@ function loginUser({ username, password }) {
     user.passwordHash = hashPassword(String(password));
     user.updatedAt = Date.now();
     saveDb(false);
+  }
+  if (deviceMeta) {
+    const created = createUserSession(user.id, deviceMeta);
+    if (created) return { user: publicUser(user), token: created.token, sessionId: created.session.id };
   }
   return { user: publicUser(user), token: signToken(user) };
 }
@@ -723,7 +897,7 @@ function sanitizeUserSettings(raw, prev = {}) {
   return out;
 }
 
-function updateUserProfile(userId, { displayName, avatar, avatarUrl, color, bio, settings }) {
+function updateUserProfile(userId, { displayName, avatar, avatarUrl, color, bio, settings }, currentSid = null) {
   const u = db.users.find(x => x.id === userId);
   if (!u) throw new Error('Пользователь не найден');
   if (displayName !== undefined) u.displayName = String(displayName).trim().slice(0, 30) || u.username;
@@ -745,7 +919,7 @@ function updateUserProfile(userId, { displayName, avatar, avatarUrl, color, bio,
   }
   u.updatedAt = Date.now();
   saveDb(true);
-  return { user: publicUser(u), token: signToken(u) };
+  return { user: publicUser(u), token: signToken(u, currentSid) };
 }
 
 function incrementUserStat(userId, field, amount = 1) {
@@ -1565,6 +1739,11 @@ module.exports = {
   registerUser,
   loginUser,
   verifyToken,
+  createUserSession,
+  touchUserSession,
+  listUserSessions,
+  revokeUserSession,
+  revokeOtherUserSessions,
   getUserById,
   updateUserProfile,
   incrementUserStat,

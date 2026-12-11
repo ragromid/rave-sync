@@ -560,6 +560,45 @@ function clearAuthCookie(res, req) {
   );
 }
 
+function getClientDeviceMeta(req, extra = {}) {
+  const xff = String(req?.headers?.['x-forwarded-for'] || '').split(',')[0].trim();
+  const ip = xff || req?.ip || req?.socket?.remoteAddress || '';
+  const userAgent = String(req?.headers?.['user-agent'] || '');
+  return { userAgent, ip, ...extra };
+}
+
+function kickRevokedSockets(userId, predicateFn) {
+  const sockIds = userSockets.get(userId);
+  if (!sockIds || sockIds.size === 0) return 0;
+  let kicked = 0;
+  for (const sockId of Array.from(sockIds)) {
+    const meta = socketMeta.get(sockId);
+    if (!meta || meta.userId !== userId) continue;
+    if (predicateFn(meta)) {
+      const sock = io.sockets.sockets.get(sockId);
+      if (sock) {
+        sock.emit('session:revoked', { reason: 'remote_logout' });
+        if (meta.roomCode) {
+          const room = rooms.get(meta.roomCode);
+          if (room) {
+            room.participants.delete(sockId);
+            sock.to(meta.roomCode).emit('voice:peer_left', { socketId: sockId });
+            io.to(meta.roomCode).emit('room:participants', getUniqueParticipants(room));
+          }
+          sock.leave(meta.roomCode);
+          meta.roomCode = null;
+        }
+        sockIds.delete(sockId);
+        socketMeta.delete(sockId);
+        kicked++;
+      }
+    }
+  }
+  if (sockIds.size === 0) userSockets.delete(userId);
+  if (kicked > 0) notifyFriendsPresence(userId);
+  return kicked;
+}
+
 function getAuthUserFromReq(req) {
   try {
     const cookies = parseCookies(req.headers.cookie);
@@ -586,6 +625,10 @@ function authMiddleware(req, res, next) {
     : (cookies.ravelampa_token || '');
   const payload = db.verifyToken(token);
   if (!payload || !payload.id) {
+    if (token) {
+      clearAuthCookie(res, req);
+      return res.status(401).json({ code: 'SESSION_REVOKED', error: 'Сеанс завершён. Войдите снова.' });
+    }
     return res.status(401).json({ error: 'Требуется авторизация' });
   }
   const user = db.getUserById(payload.id);
@@ -594,8 +637,12 @@ function authMiddleware(req, res, next) {
     return res.status(401).json({ error: 'Требуется авторизация' });
   }
   db.touchUserOnline(user.id);
+  if (payload.sid) {
+    db.touchUserSession(user.id, payload.sid, getClientDeviceMeta(req));
+  }
   req.user = user;
   req.token = token;
+  req.sessionId = payload.sid || null;
   next();
 }
 
@@ -603,7 +650,7 @@ function authMiddleware(req, res, next) {
 
 app.post('/api/auth/register', authLimiter, (req, res) => {
   try {
-    const result = db.registerUser(req.body || {});
+    const result = db.registerUser(req.body || {}, getClientDeviceMeta(req, { isTv: !!req.body?.isTv }));
     setAuthCookie(res, result.token, req);
     res.json({
       ...result,
@@ -619,7 +666,7 @@ app.post('/api/auth/register', authLimiter, (req, res) => {
 
 app.post('/api/auth/login', authLimiter, (req, res) => {
   try {
-    const result = db.loginUser(req.body || {});
+    const result = db.loginUser(req.body || {}, getClientDeviceMeta(req, { isTv: !!req.body?.isTv }));
     setAuthCookie(res, result.token, req);
     res.json({
       ...result,
@@ -639,6 +686,17 @@ app.post('/api/auth/guest', (req, res) => {
 });
 
 app.post('/api/auth/logout', (req, res) => {
+  try {
+    const cookies = parseCookies(req.headers.cookie);
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7)
+      : (cookies.ravelampa_token || '');
+    const payload = db.verifyToken(token);
+    if (payload?.id && payload?.sid) {
+      db.revokeUserSession(payload.id, payload.sid);
+    }
+  } catch {}
   clearAuthCookie(res, req);
   res.json({ ok: true });
 });
@@ -646,11 +704,12 @@ app.post('/api/auth/logout', (req, res) => {
 app.get('/api/auth/me', (req, res) => {
   const cookies = parseCookies(req.headers.cookie);
   const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ')
+  const rawToken = authHeader.startsWith('Bearer ')
     ? authHeader.slice(7)
     : (cookies.ravelampa_token || '');
-  const payload = db.verifyToken(token);
+  const payload = db.verifyToken(rawToken);
   if (!payload || !payload.id) {
+    if (rawToken) clearAuthCookie(res, req);
     return res.json({ authenticated: false, user: null });
   }
   const user = db.getUserById(payload.id);
@@ -659,10 +718,26 @@ app.get('/api/auth/me', (req, res) => {
     return res.json({ authenticated: false, user: null });
   }
   db.touchUserOnline(user.id);
+
+  let activeToken = rawToken;
+  let sessionId = payload.sid || null;
+  // Transparently upgrade pre-update legacy cookies into tracked device sessions without forcing logout
+  if (!sessionId) {
+    const created = db.createUserSession(user.id, getClientDeviceMeta(req));
+    if (created) {
+      activeToken = created.token;
+      sessionId = created.session.id;
+      setAuthCookie(res, activeToken, req);
+    }
+  } else {
+    db.touchUserSession(user.id, sessionId, getClientDeviceMeta(req));
+  }
+
   res.json({
     authenticated: true,
     user,
-    token,
+    token: activeToken,
+    sessionId,
     bookmarks: db.getBookmarks(user.id),
     history: db.getWatchHistory(user.id),
     progress: db.getUserProgress(user.id),
@@ -670,9 +745,66 @@ app.get('/api/auth/me', (req, res) => {
   });
 });
 
+app.get('/api/auth/sessions', authMiddleware, (req, res) => {
+  let currentSid = req.sessionId;
+  let upgradedToken = null;
+  if (!currentSid) {
+    const created = db.createUserSession(req.user.id, getClientDeviceMeta(req));
+    if (created) {
+      currentSid = created.session.id;
+      upgradedToken = created.token;
+      setAuthCookie(res, upgradedToken, req);
+    }
+  }
+  const onlineSids = new Set();
+  const sockIds = userSockets.get(req.user.id);
+  if (sockIds) {
+    for (const sockId of sockIds) {
+      const meta = socketMeta.get(sockId);
+      if (meta && meta.sessionId) onlineSids.add(meta.sessionId);
+    }
+  }
+  const sessions = db.listUserSessions(req.user.id).map(s => ({
+    id: s.id,
+    deviceName: s.deviceName || 'Устройство',
+    deviceType: s.deviceType || 'desktop',
+    os: s.os || '',
+    browser: s.browser || '',
+    ip: s.ip || '',
+    createdAt: s.createdAt || 0,
+    lastActiveAt: s.lastActiveAt || s.createdAt || 0,
+    isCurrent: !!(currentSid && s.id === currentSid),
+    online: !!(onlineSids.has(s.id) || (currentSid && s.id === currentSid))
+  }));
+  res.json({ currentSessionId: currentSid, sessions, ...(upgradedToken ? { token: upgradedToken } : {}) });
+});
+
+app.delete('/api/auth/sessions/:sid', authMiddleware, (req, res) => {
+  const sid = String(req.params.sid || '').trim();
+  if (!sid) return res.status(400).json({ error: 'Не указан ID устройства' });
+  const removed = db.revokeUserSession(req.user.id, sid);
+  if (!removed) {
+    return res.status(404).json({ error: 'Устройство не найдено' });
+  }
+  const isCurrent = !!(req.sessionId && sid === req.sessionId);
+  if (isCurrent) {
+    clearAuthCookie(res, req);
+  } else {
+    kickRevokedSockets(req.user.id, (meta) => meta.sessionId === sid);
+  }
+  res.json({ ok: true, revokedId: sid, isCurrent });
+});
+
+app.post('/api/auth/sessions/revoke-others', authMiddleware, (req, res) => {
+  const keepSid = req.sessionId || null;
+  const revokedIds = db.revokeOtherUserSessions(req.user.id, keepSid);
+  kickRevokedSockets(req.user.id, (meta) => !keepSid || meta.sessionId !== keepSid);
+  res.json({ ok: true, revokedCount: revokedIds.length });
+});
+
 app.put('/api/auth/profile', authMiddleware, (req, res) => {
   try {
-    const { user: updated, token } = db.updateUserProfile(req.user.id, req.body || {});
+    const { user: updated, token } = db.updateUserProfile(req.user.id, req.body || {}, req.sessionId);
     setAuthCookie(res, token, req);
     // Also update user info in any active room
     for (const r of rooms.values()) {
@@ -3288,17 +3420,27 @@ io.on('connection', (socket) => {
 
   socket.on('auth:identify', ({ token, visible, isTv }) => {
     const payload = db.verifyToken(token);
-    if (!payload || !payload.id) return;
+    if (!payload || !payload.id) {
+      if (token) socket.emit('session:revoked', { reason: 'invalid_token' });
+      return;
+    }
     const user = db.getUserById(payload.id);
     if (!user || (user.username && user.username.startsWith('guest_'))) return;
     currentUser = user;
     const prevMeta = socketMeta.get(socket.id);
+    const nextIsTv = typeof isTv === 'boolean' ? isTv : !!prevMeta?.isTv;
     socketMeta.set(socket.id, {
       userId: user.id,
+      sessionId: payload.sid || null,
       roomCode: prevMeta?.roomCode || null,
       visible: typeof visible === 'boolean' ? visible : true,
-      isTv: typeof isTv === 'boolean' ? isTv : !!prevMeta?.isTv
+      isTv: nextIsTv
     });
+    if (payload.sid) {
+      const sockUa = String(socket.handshake?.headers?.['user-agent'] || '');
+      const sockIp = String(socket.handshake?.headers?.['x-forwarded-for'] || socket.handshake?.address || '').split(',')[0].trim();
+      db.touchUserSession(user.id, payload.sid, { userAgent: sockUa, ip: sockIp, isTv: nextIsTv });
+    }
 
     if (!userSockets.has(user.id)) userSockets.set(user.id, new Set());
     userSockets.get(user.id).add(socket.id);

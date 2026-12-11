@@ -14,7 +14,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://imagetmdb.com" crossorigin />
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_117" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_118" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -1135,6 +1135,20 @@
               <button type="button" id="copyMsxUrlBtn" class="pill-btn tiny accent">Копировать</button>
             </div>
           </div>
+
+          <!-- Active Logged-in Devices & Remote Logout -->
+          <div class="settings-group" style="margin-top:14px;" id="activeDevicesGroup">
+            <div class="devices-group-head">
+              <div class="settings-group-label" style="margin-bottom:0;">Активные устройства <span id="activeDevicesCount" class="devices-count-badge">0</span></div>
+              <button type="button" id="refreshDevicesBtn" class="pill-btn tiny" title="Обновить список устройств">Обновить</button>
+            </div>
+            <div id="activeDevicesList" class="devices-list">
+              <div class="devices-empty-hint">Загрузка устройств...</div>
+            </div>
+            <button type="button" id="revokeOtherDevicesBtn" class="btn glass danger full-w hidden" style="margin-top:8px;height:36px;font-size:0.8rem;">
+              Выйти со всех остальных устройств
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -1915,11 +1929,11 @@
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_117';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_118';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_117';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_118';
       document.body.appendChild(s);
     })();
   </script>

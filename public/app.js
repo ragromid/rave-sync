@@ -569,7 +569,12 @@
         signal: controller ? controller.signal : externalSignal
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) {
+        if (res.status === 401 && data.code === 'SESSION_REVOKED' && state.user) {
+          handleLocalForcedLogout('Сеанс на этом устройстве завершён');
+        }
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
       return data;
     } catch (err) {
       if (err && err.name === 'AbortError') {
@@ -708,6 +713,12 @@
     }
     if (activeCode && state.token && (state.room || state.currentView === 'room')) {
       socket.emit('room:join', { code: activeCode, token: state.token });
+    }
+  });
+
+  socket.on('session:revoked', () => {
+    if (state.user || state.token) {
+      handleLocalForcedLogout('Сеанс на этом устройстве завершён удалённо');
     }
   });
 
@@ -1744,6 +1755,7 @@
     if (mapped === 'settings') {
       updateProfileNotifUI();
       updateProfilePlaybackUI();
+      loadActiveDevices();
     } else if (mapped === 'cinema') {
       if (typeof loadCinemaProfile === 'function') loadCinemaProfile();
     }
@@ -2131,10 +2143,9 @@
     } catch {}
   }
 
-  $('logoutBtn').addEventListener('click', async () => {
+  function handleLocalForcedLogout(toastMsg = 'Вы вышли из аккаунта') {
     if (state.room) leaveRoom();
     clearSavedWatchState();
-    try { await api('/api/auth/logout', { method: 'POST' }); } catch {}
     state.token = '';
     state.user = null;
     state.bookmarks = [];
@@ -2154,7 +2165,121 @@
     updateDmBadges();
     updateHeaderUser();
     closeModal('authModal');
-    showToast('Вы вышли из аккаунта');
+    if (toastMsg) showToast(toastMsg);
+  }
+
+  // --- ACTIVE LOGGED-IN DEVICES MANAGEMENT ---
+  function getDeviceIconSvg(type) {
+    if (type === 'mobile') {
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>';
+    }
+    if (type === 'tablet') {
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>';
+    }
+    if (type === 'tv') {
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg>';
+    }
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>';
+  }
+
+  function formatDeviceActivity(ts, isOnline) {
+    const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
+    if (isOnline) return tr('Онлайн');
+    const diffSec = Math.max(0, Math.floor((Date.now() - Number(ts || 0)) / 1000));
+    if (diffSec < 90) return tr('Только что');
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)} ${tr('мин назад')}`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} ${tr('ч назад')}`;
+    try {
+      const d = new Date(Number(ts || 0));
+      return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ', ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return '';
+    }
+  }
+
+  async function loadActiveDevices() {
+    const listEl = $('activeDevicesList');
+    const countEl = $('activeDevicesCount');
+    const revokeAllBtn = $('revokeOtherDevicesBtn');
+    const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
+    if (!listEl || !state.user) return;
+    listEl.innerHTML = `<div class="devices-empty-hint">${esc(tr('Загрузка устройств...'))}</div>`;
+    try {
+      const data = await api('/api/auth/sessions');
+      if (data.token && data.token !== state.token) {
+        state.token = data.token;
+        socket.emit('auth:identify', { token: state.token, visible: !document.hidden, isTv: !!state.tvMode });
+      }
+      const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+      if (countEl) countEl.textContent = String(sessions.length);
+      if (revokeAllBtn) revokeAllBtn.classList.toggle('hidden', sessions.length <= 1);
+      if (!sessions.length) {
+        listEl.innerHTML = `<div class="devices-empty-hint">${esc(tr('Нет активных устройств'))}</div>`;
+        return;
+      }
+      listEl.innerHTML = '';
+      sessions.forEach((s) => {
+        const row = document.createElement('div');
+        row.className = `device-row${s.isCurrent ? ' is-current' : ''}`;
+        const metaParts = [];
+        if (s.ip) metaParts.push(s.ip);
+        metaParts.push(formatDeviceActivity(s.lastActiveAt, s.online));
+        row.innerHTML = `
+          <div class="device-row-left">
+            <span class="device-icon" aria-hidden="true">${getDeviceIconSvg(s.deviceType)}</span>
+            <div class="device-info">
+              <div class="device-title-line">
+                ${s.online ? '<span class="device-online-dot" aria-hidden="true"></span>' : ''}
+                <span class="device-name">${esc(s.deviceName || 'Устройство')}</span>
+                ${s.isCurrent ? `<span class="device-badge-current">${esc(tr('Это устройство'))}</span>` : ''}
+              </div>
+              <div class="device-meta">${esc(metaParts.join(' · '))}</div>
+            </div>
+          </div>
+          <button type="button" class="pill-btn tiny device-logout-btn" data-revoke-sid="${esc(s.id)}">${esc(tr('Выйти'))}</button>
+        `;
+        const btn = row.querySelector('[data-revoke-sid]');
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          try {
+            const res = await api(`/api/auth/sessions/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
+            if (res.isCurrent) {
+              handleLocalForcedLogout(tr('Вы вышли с этого устройства'));
+              return;
+            }
+            showToast(`${tr('Устройство отключено')}: ${s.deviceName || ''}`);
+            loadActiveDevices();
+          } catch (err) {
+            btn.disabled = false;
+            showToast(err.message || tr('Не удалось выйти с устройства'));
+          }
+        });
+        listEl.appendChild(row);
+      });
+    } catch (err) {
+      listEl.innerHTML = `<div class="devices-empty-hint">${esc(err.message || tr('Не удалось загрузить устройства'))}</div>`;
+    }
+  }
+
+  $('refreshDevicesBtn')?.addEventListener('click', () => loadActiveDevices());
+  $('revokeOtherDevicesBtn')?.addEventListener('click', async () => {
+    const btn = $('revokeOtherDevicesBtn');
+    const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api('/api/auth/sessions/revoke-others', { method: 'POST' });
+      showToast(res.revokedCount > 0 ? `${tr('Завершено сеансов')}: ${res.revokedCount}` : tr('Других активных устройств нет'));
+      loadActiveDevices();
+    } catch (err) {
+      showToast(err.message || tr('Ошибка завершения сеансов'));
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  $('logoutBtn').addEventListener('click', async () => {
+    try { await api('/api/auth/logout', { method: 'POST' }); } catch {}
+    handleLocalForcedLogout('Вы вышли из аккаунта');
   });
 
   async function ensureAuthenticated() {
