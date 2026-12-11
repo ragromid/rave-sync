@@ -2445,6 +2445,7 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
     }
     const rawKey = String(req.body?.key || '').trim();
     const rawStream = String(req.body?.streamUrl || '').trim();
+    const rawFallbackStream = String(req.body?.fallbackStreamUrl || '').trim();
     const rawReferer = String(req.body?.referer || '').trim();
     const rawOrigin = String(req.body?.origin || '').trim();
     const durationHint = Number(req.body?.duration) || 0;
@@ -2485,6 +2486,7 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
     }
 
     let targetInput = '';
+    let fallbackInput = '';
     let referer = '';
     let origin = '';
     let userAgent = '';
@@ -2503,6 +2505,17 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
       referer = unwrapped.referer;
       origin = unwrapped.origin;
       userAgent = unwrapped.userAgent;
+      if (rawFallbackStream && rawFallbackStream !== rawStream) {
+        try {
+          const fbUnwrapped = unwrapStreamUrlForAnalyzer(rawFallbackStream, referer, origin);
+          if (fbUnwrapped.url && fbUnwrapped.url !== targetInput) {
+            await assertSafePublicUrl(fbUnwrapped.url, { allowHttp: true });
+            fallbackInput = fbUnwrapped.url;
+            if (!referer && fbUnwrapped.referer) referer = fbUnwrapped.referer;
+            if (!origin && fbUnwrapped.origin) origin = fbUnwrapped.origin;
+          }
+        } catch {}
+      }
     }
 
     const scriptPath = path.join(__dirname, 'scripts', 'analyze_fx.py');
@@ -2524,7 +2537,8 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
       totalSec: durationHint > 0 ? durationHint : 0,
       stage: 'scanning'
     });
-    const pyArgs = [scriptPath, '--url', targetInput, '--out', filePath, '--workers', '2'];
+    const pyArgs = [scriptPath, '--url', targetInput, '--out', filePath, '--workers', '1'];
+    if (fallbackInput) pyArgs.push('--fallback-url', fallbackInput);
     if (referer) pyArgs.push('--referer', referer);
     if (origin) pyArgs.push('--origin', origin);
     if (userAgent) pyArgs.push('--ua', userAgent);
@@ -2571,7 +2585,7 @@ app.post('/api/fx/analyze', fxAnalyzeLimiter, async (req, res) => {
 
     const hardKill = setTimeout(() => {
       try { child.kill('SIGKILL'); } catch {}
-    }, 340000);
+    }, 420000);
 
     child.on('error', (err) => {
       clearTimeout(hardKill);

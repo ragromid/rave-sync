@@ -12798,6 +12798,7 @@
           body: JSON.stringify({
             key,
             streamUrl,
+            fallbackStreamUrl: media ? (pickStreamUrl(media) || '') : '',
             referer: media.referer || media.headers?.Referer || media.headers?.referer || '',
             origin: media.headers?.Origin || media.headers?.origin || '',
             title: media.title || '',

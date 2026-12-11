@@ -1025,40 +1025,294 @@ def run_chunk_worker(
     }
 
 
-def extract_single_pass_fallback(url: str, referer: str, ua: str, max_duration: int, total_sec: float, tmp_dir: str, out_path: str, ai_models: AIModels, clip_fps: float, origin: str = ""):
-    progress_map = {0: 0.0}
-    last_emit = [0.0]
+def _copy_file_slice(src_path: str, dst_path: str, byte_start: int, byte_end: int) -> int:
+    if not os.path.exists(src_path) or byte_end <= byte_start:
+        return 0
+    total_sz = os.path.getsize(src_path)
+    s = max(0, min(byte_start, total_sz))
+    e = max(s, min(byte_end, total_sz))
+    n = e - s
+    if n <= 0:
+        return 0
+    with open(src_path, "rb") as fin, open(dst_path, "wb") as fout:
+        fin.seek(s)
+        rem = n
+        while rem > 0:
+            buf = fin.read(min(1048576, rem))
+            if not buf:
+                break
+            fout.write(buf)
+            rem -= len(buf)
+    return n - rem
 
-    def on_prog():
-        now = time.monotonic()
-        if now - last_emit[0] < 0.75:
-            return
-        last_emit[0] = now
-        cur = progress_map[0]
-        if total_sec > 1.0:
-            pct = int(min(92, max(3, round((cur / total_sec) * 92.0))))
-        else:
-            pct = int(min(84, max(5, round(5 + 79 * (1 - math.exp(-cur / 1800.0))))))
-        emit_progress(pct, cur, max(total_sec, cur), "scanning", 0, False)
 
-    res = run_chunk_worker(0, 0.0, float(max_duration), url, referer, ua, tmp_dir, progress_map, on_prog, ai_models, clip_fps, timeout_sec=280, origin=origin)
-    if not res["ok"]:
-        raise RuntimeError(res.get("err") or "ffmpeg_failed_to_read_stream")
-    duration = max(res["dur"], total_sec if res["dur"] > 0 else 0.0)
-    count = write_webvtt(res["cues"], out_path, duration, is_final=True, model_names=ai_models.active_names())
-    return count, res["audioCues"], res["videoCues"], res["aiCues"], duration
+def run_single_connection_stream(
+    url: str,
+    referer: str,
+    ua: str,
+    origin: str,
+    max_duration: int,
+    total_sec: float,
+    tmp_dir: str,
+    out_path: str,
+    ai_models: AIModels,
+    clip_fps: float,
+    t_start: float,
+):
+    """
+    Stream the entire movie through ONE single FFmpeg TCP/HTTP connection (immune to CDN
+    anti-leech multi-connection bans like voidboost.one) while incrementally analyzing
+    7-minute slices as data arrives so live progressive .vtt effects appear within seconds.
+    """
+    is_http = url.startswith("http://") or url.startswith("https://")
+    video_fps = 2.0
+    pcm_bps = 16000 * 2 * 2  # s16le stereo 16kHz = 64000 B/s
+    rgb_bpf = 32 * 18 * 3     # 1728 B/frame
+    clip_bpf = 224 * 224 * 3  # 150528 B/frame
+    slice_sec = 420.0         # incremental 7-minute analysis window
+    model_names = ai_models.active_names()
+
+    all_cues = []
+    total_audio_cues = 0
+    total_video_cues = 0
+    total_ai_cues = 0
+    covered_sec = 0.0
+    last_err = ""
+    seg_idx = 0
+
+    def analyze_segment_window(pcm_p, rgb_p, clip_p, seg_offset: float, win_start: float, win_end: float, is_tail: bool):
+        nonlocal total_audio_cues, total_video_cues, total_ai_cues
+        if win_end - win_start < 0.5:
+            return False
+        s_pcm = os.path.join(tmp_dir, "sl.pcm")
+        s_rgb = os.path.join(tmp_dir, "sl.rgb")
+        s_clip = os.path.join(tmp_dir, "sl.clip")
+
+        pcm_s = int(round(win_start * pcm_bps))
+        pcm_e = os.path.getsize(pcm_p) if (is_tail and os.path.exists(pcm_p)) else int(round(win_end * pcm_bps))
+        pcm_s = (pcm_s // 4) * 4
+        pcm_e = (pcm_e // 4) * 4
+        _copy_file_slice(pcm_p, s_pcm, pcm_s, pcm_e)
+
+        rgb_f0 = int(round(win_start * video_fps))
+        rgb_f1 = (os.path.getsize(rgb_p) // rgb_bpf) if (is_tail and os.path.exists(rgb_p)) else int(round(win_end * video_fps))
+        _copy_file_slice(rgb_p, s_rgb, rgb_f0 * rgb_bpf, rgb_f1 * rgb_bpf)
+
+        if ai_models and ai_models.clip_ready and os.path.exists(clip_p):
+            cf0 = int(round(win_start * clip_fps))
+            cf1 = (os.path.getsize(clip_p) // clip_bpf) if is_tail else int(round(win_end * clip_fps))
+            _copy_file_slice(clip_p, s_clip, cf0 * clip_bpf, cf1 * clip_bpf)
+        elif os.path.exists(s_clip):
+            try:
+                os.unlink(s_clip)
+            except Exception:
+                pass
+
+        abs_offset = seg_offset + win_start
+        audio_cues, audio_dur, yamnet_timeline = detect_audio_and_ai_cues(s_pcm, time_offset=abs_offset, ai_models=ai_models)
+        video_cues, palette = detect_video_cues(s_rgb, time_offset=abs_offset, video_fps=video_fps)
+        clip_timeline = ai_models.run_clip_on_rgb224(s_clip, abs_offset, clip_fps) if (ai_models and ai_models.clip_ready and os.path.exists(s_clip)) else []
+        atmo_cues = fuse_atmosphere_cues(clip_timeline, yamnet_timeline, abs_offset, max(audio_dur, win_end - win_start))
+        enrich_cues_with_palette(audio_cues, palette)
+
+        for p in (s_pcm, s_rgb, s_clip):
+            try:
+                if os.path.exists(p):
+                    os.unlink(p)
+            except Exception:
+                pass
+
+        new_cues = audio_cues + video_cues + atmo_cues
+        all_cues.extend(new_cues)
+        total_audio_cues += len(audio_cues)
+        total_video_cues += len(video_cues)
+        total_ai_cues += len(atmo_cues)
+        return True
+
+    def stream_from_offset(start_sec: float, force_hls: bool = False):
+        nonlocal seg_idx, covered_sec, last_err
+        seg_idx += 1
+        pcm_p = os.path.join(tmp_dir, f"seg{seg_idx}.pcm")
+        rgb_p = os.path.join(tmp_dir, f"seg{seg_idx}.rgb")
+        clip_p = os.path.join(tmp_dir, f"seg{seg_idx}.clip")
+        rem_dur = max(10.0, (total_sec - start_sec + 15.0) if total_sec > 10.0 else float(max_duration))
+
+        cmd = ["ffmpeg", "-y", "-nostdin", "-loglevel", "error"]
+        if is_http:
+            cmd += [
+                "-reconnect", "1",
+                "-reconnect_streamed", "1",
+                "-reconnect_on_network_error", "1",
+                "-reconnect_on_http_error", "4xx,5xx",
+                "-reconnect_delay_max", "3",
+                "-multiple_requests", "1",
+                "-rw_timeout", "20000000",
+            ]
+            cmd += build_http_header_args(url, referer, ua, origin)
+            if force_hls:
+                cmd += ["-f", "hls", "-allowed_extensions", "ALL"]
+            elif is_hls_url(url):
+                cmd += ["-allowed_extensions", "ALL"]
+
+        if start_sec > 0.5:
+            cmd += ["-ss", f"{start_sec:.2f}"]
+        cmd += [
+            "-skip_frame", "nokey",
+            "-i", url,
+            "-progress", "pipe:1",
+            "-map", "0:a:0?", "-t", f"{rem_dur:.2f}", "-ac", "2", "-ar", "16000", "-f", "s16le", pcm_p,
+            "-map", "0:v:0?", "-t", f"{rem_dur:.2f}", "-threads", "1", "-vf", f"fps={video_fps:.1f},scale=32:18:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", rgb_p,
+        ]
+        if ai_models and ai_models.clip_ready:
+            cmd += [
+                "-map", "0:v:0?", "-t", f"{rem_dur:.2f}", "-threads", "1", "-vf", f"fps={clip_fps:.4f},scale=224:224:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", clip_p,
+            ]
+
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+        stderr_chunks = []
+
+        def _drain_stderr():
+            try:
+                for sline in proc.stderr:
+                    if len(stderr_chunks) < 20:
+                        stderr_chunks.append(sline.strip())
+            except Exception:
+                pass
+
+        err_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        err_thread.start()
+
+        analyzed_local = 0.0
+        local_sec = 0.0
+        last_ping = 0.0
+
+        try:
+            for line in proc.stdout:
+                if time.monotonic() - t_start > 360.0:
+                    proc.kill()
+                    break
+                line = line.strip()
+                if line.startswith("out_time_us="):
+                    try:
+                        us = int(line.split("=", 1)[1])
+                        if us > 0:
+                            local_sec = us / 1_000_000.0
+                    except ValueError:
+                        pass
+                elif line.startswith("progress="):
+                    now = time.monotonic()
+                    if now - last_ping >= 0.8 or line == "progress=end":
+                        last_ping = now
+                        # Check if a fresh 7-minute slice is completely buffered on disk
+                        pcm_avail = (os.path.getsize(pcm_p) / float(pcm_bps)) if os.path.exists(pcm_p) else 0.0
+                        rgb_avail = (os.path.getsize(rgb_p) / float(rgb_bpf * video_fps)) if os.path.exists(rgb_p) else 0.0
+                        safe_avail = min(pcm_avail, rgb_avail) if (pcm_avail > 0 and rgb_avail > 0) else max(pcm_avail, rgb_avail)
+                        while safe_avail - analyzed_local >= slice_sec + 4.0:
+                            win_end = analyzed_local + slice_sec
+                            analyze_segment_window(pcm_p, rgb_p, clip_p, start_sec, analyzed_local, win_end, is_tail=False)
+                            analyzed_local = win_end
+                            if all_cues:
+                                est_dur = max(total_sec, start_sec + safe_avail)
+                                cur_c = write_webvtt(all_cues, out_path, est_dur, is_final=False, model_names=model_names)
+                                pct_p = int(min(95, max(5, round(((start_sec + analyzed_local) / max(1.0, est_dur)) * 95.0))))
+                                emit_progress(pct_p, start_sec + analyzed_local, est_dur, "scanning", cur_c, True)
+
+                        cur_abs = start_sec + max(local_sec, safe_avail)
+                        est_dur = max(total_sec, cur_abs)
+                        if total_sec > 1.0:
+                            pct = int(min(96, max(3, round((cur_abs / total_sec) * 96.0))))
+                        else:
+                            pct = int(min(88, max(5, round(5 + 83 * (1 - math.exp(-cur_abs / 1800.0))))))
+                        emit_progress(pct, min(cur_abs, est_dur), est_dur, "scanning", len(all_cues), len(all_cues) > 0)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        finally:
+            if proc.stdout:
+                proc.stdout.close()
+            err_thread.join(timeout=1.5)
+            if proc.stderr:
+                proc.stderr.close()
+
+        err_str = " | ".join(x for x in stderr_chunks if x)[:360]
+        if err_str:
+            last_err = err_str
+
+        pcm_avail = (os.path.getsize(pcm_p) / float(pcm_bps)) if os.path.exists(pcm_p) else 0.0
+        rgb_avail = (os.path.getsize(rgb_p) / float(rgb_bpf * video_fps)) if os.path.exists(rgb_p) else 0.0
+        seg_dur = max(pcm_avail, rgb_avail, local_sec)
+
+        # Analyze remaining buffered slices + final tail of this segment
+        while seg_dur - analyzed_local > slice_sec + 60.0:
+            win_end = analyzed_local + slice_sec
+            analyze_segment_window(pcm_p, rgb_p, clip_p, start_sec, analyzed_local, win_end, is_tail=False)
+            analyzed_local = win_end
+        if seg_dur - analyzed_local >= 1.0:
+            analyze_segment_window(pcm_p, rgb_p, clip_p, start_sec, analyzed_local, seg_dur, is_tail=True)
+
+        for p in (pcm_p, rgb_p, clip_p):
+            try:
+                if os.path.exists(p):
+                    os.unlink(p)
+            except Exception:
+                pass
+
+        if seg_dur > 1.0:
+            covered_sec = max(covered_sec, start_sec + seg_dur)
+            if all_cues:
+                est_dur = max(total_sec, covered_sec)
+                cur_c = write_webvtt(all_cues, out_path, est_dur, is_final=False, model_names=model_names)
+                pct_p = int(min(97, max(5, round((covered_sec / max(1.0, est_dur)) * 97.0))))
+                emit_progress(pct_p, covered_sec, est_dur, "scanning", cur_c, True)
+        return seg_dur, err_str
+
+    # First pass from 00:00 over ONE single connection
+    seg_dur, err_str = stream_from_offset(0.0, force_hls=False)
+    if seg_dur < 1.0 and is_http and ("allowed_extensions" in err_str or "m3u8" in err_str.lower()):
+        seg_dur, err_str = stream_from_offset(0.0, force_hls=True)
+
+    # If the CDN dropped the long connection partway through, seamlessly resume up to 2 times
+    resumes = 0
+    while (
+        total_sec > 120.0
+        and covered_sec > 5.0
+        and covered_sec < total_sec - 75.0
+        and resumes < 2
+        and (time.monotonic() - t_start) < 310.0
+    ):
+        resumes += 1
+        time.sleep(2.0)
+        got, _ = stream_from_offset(covered_sec, force_hls=False)
+        if got < 5.0:
+            break
+
+    final_dur = max(total_sec, covered_sec)
+    cov_ratio = (covered_sec / total_sec) if total_sec > 30.0 else (1.0 if covered_sec > 1.0 else 0.0)
+    return {
+        "ok": covered_sec > 1.0 and cov_ratio >= 0.55,
+        "coveredSec": round(covered_sec, 1),
+        "duration": round(final_dur, 1),
+        "covRatio": round(cov_ratio, 3),
+        "cues": all_cues,
+        "audioCues": total_audio_cues,
+        "videoCues": total_video_cues,
+        "aiCues": total_ai_cues,
+        "err": last_err,
+    }
 
 
 def main():
-    parser = argparse.ArgumentParser(description="oulo 4D FX AI Analyzer v4 (YAMNet + CLIP Vision) -> WebVTT")
+    parser = argparse.ArgumentParser(description="oulo 4D FX AI Analyzer v4.2 (YAMNet + CLIP Vision) -> WebVTT")
     parser.add_argument("--url", required=True, help="Media URL or local path")
+    parser.add_argument("--fallback-url", default="", help="Optional fallback stream URL (e.g. currently playing quality)")
     parser.add_argument("--out", required=True, help="Output .vtt file path")
     parser.add_argument("--referer", default="", help="Optional HTTP Referer")
     parser.add_argument("--origin", default="", help="Optional HTTP Origin")
     parser.add_argument("--ua", default="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
     parser.add_argument("--duration", type=float, default=0.0, help="Known media duration hint in seconds")
     parser.add_argument("--max-duration", type=int, default=14400)
-    parser.add_argument("--workers", type=int, default=3, help="Parallel FFmpeg + AI workers")
+    parser.add_argument("--workers", type=int, default=1, help="Worker count (single-stream mode uses 1)")
     parser.add_argument("--models-dir", default="", help="Path to models/ directory")
     args = parser.parse_args()
 
@@ -1103,150 +1357,48 @@ def main():
     emit_progress(2, 0.0, total_sec, "scanning", 0, False)
 
     try:
-        if total_sec >= 180.0:
-            num_chunks = min(12, max(6, int(math.ceil(total_sec / 480.0))))
-            chunk_len = total_sec / float(num_chunks)
-            chunks = [(i, i * chunk_len, min(chunk_len + 0.5, total_sec - i * chunk_len)) for i in range(num_chunks)]
-
-            progress_map = {i: 0.0 for i in range(num_chunks)}
-            all_cues = []
-            total_audio_cues = 0
-            total_video_cues = 0
-            total_ai_cues = 0
-            completed_chunks = 0
-            ok_chunks = 0
-            failed_chunks = []
-            first_err = ""
-            vtt_lock = threading.Lock()
-            last_prog_emit = [0.0]
-
-            def emit_live_scan_progress():
-                now = time.monotonic()
-                if now - last_prog_emit[0] < 0.7:
-                    return
-                last_prog_emit[0] = now
-                done_sec = sum(progress_map.values())
-                pct = int(min(94, max(3, round((done_sec / max(1.0, total_sec)) * 94.0))))
-                emit_progress(pct, min(done_sec, total_sec), total_sec, "scanning", len(all_cues), len(all_cues) > 0)
-
-            workers = max(1, min(int(args.workers or 2), num_chunks))
-
-            def _run_staggered(idx, st, clen):
-                if idx < workers:
-                    time.sleep(idx * 0.45)
-                return run_chunk_worker(
-                    idx, st, clen,
-                    args.url, args.referer, args.ua, tmp_dir,
-                    progress_map, emit_live_scan_progress,
-                    ai_models, clip_fps, 150, args.origin,
-                )
-
-            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-                fut_map = {
-                    ex.submit(_run_staggered, idx, st, clen): (idx, st, clen)
-                    for (idx, st, clen) in chunks
-                }
-                for fut in concurrent.futures.as_completed(fut_map):
-                    chunk_tuple = fut_map[fut]
-                    res = fut.result()
-                    completed_chunks += 1
-                    with vtt_lock:
-                        if res.get("ok"):
-                            ok_chunks += 1
-                            all_cues.extend(res["cues"])
-                            total_audio_cues += res["audioCues"]
-                            total_video_cues += res["videoCues"]
-                            total_ai_cues += res["aiCues"]
-                        else:
-                            failed_chunks.append(chunk_tuple)
-                            if res.get("err") and not first_err:
-                                first_err = res["err"]
-                            progress_map[chunk_tuple[0]] = 0.0
-                        if all_cues:
-                            cur_count = write_webvtt(all_cues, args.out, total_sec, is_final=False, model_names=model_names, coverage=f"{ok_chunks}/{num_chunks}")
-                        else:
-                            cur_count = 0
-                        done_sec = min(total_sec, sum(progress_map.values()))
-                        pct = int(min(95, max(5, round((done_sec / max(1.0, total_sec)) * 95.0))))
-                        emit_progress(pct, done_sec, total_sec, "scanning", cur_count, cur_count > 0)
-
-            # Retry failed chunks sequentially with gentle pacing (avoids CDN parallel-connection rate limits!)
-            if failed_chunks and (time.monotonic() - t_start) < 250.0:
-                failed_chunks.sort(key=lambda x: x[0])
-                consecutive_fails = 0
-                for (idx, st, clen) in failed_chunks:
-                    if (time.monotonic() - t_start) > 275.0 or consecutive_fails >= 4:
-                        break
-                    time.sleep(1.2)
-                    res = run_chunk_worker(
-                        idx, st, clen,
-                        args.url, args.referer, args.ua, tmp_dir,
-                        progress_map, emit_live_scan_progress,
-                        ai_models, clip_fps, 120, args.origin,
-                    )
-                    if res.get("ok"):
-                        consecutive_fails = 0
-                        ok_chunks += 1
-                        all_cues.extend(res["cues"])
-                        total_audio_cues += res["audioCues"]
-                        total_video_cues += res["videoCues"]
-                        total_ai_cues += res["aiCues"]
-                        cur_count = write_webvtt(all_cues, args.out, total_sec, is_final=False, model_names=model_names, coverage=f"{ok_chunks}/{num_chunks}")
-                        done_sec = min(total_sec, sum(progress_map.values()))
-                        pct = int(min(98, max(5, round((done_sec / max(1.0, total_sec)) * 98.0))))
-                        emit_progress(pct, done_sec, total_sec, "scanning", cur_count, cur_count > 0)
-                    else:
-                        consecutive_fails += 1
-                        if res.get("err") and not first_err:
-                            first_err = res["err"]
-
-            min_required_chunks = max(1, int(math.ceil(num_chunks * 0.55)))
-            if ok_chunks < min_required_chunks:
-                try:
-                    if os.path.exists(args.out):
-                        os.unlink(args.out)
-                except Exception:
-                    pass
-                print(json.dumps({
-                    "ok": False,
-                    "error": f"incomplete_stream_read ({ok_chunks}/{num_chunks} chunks): {first_err or 'cdn_rate_limited'}"
-                }), flush=True)
-                sys.exit(1)
-
-            count = write_webvtt(all_cues, args.out, total_sec, is_final=True, model_names=model_names, coverage=f"{ok_chunks}/{num_chunks}")
-            emit_progress(100, total_sec, total_sec, "done", count, count > 0)
-            elapsed = round(time.monotonic() - t_start, 2)
-            print(json.dumps({
-                "ok": True,
-                "models": model_names,
-                "cueCount": count,
-                "audioCues": total_audio_cues,
-                "videoCues": total_video_cues,
-                "aiCues": total_ai_cues,
-                "duration": round(total_sec, 1),
-                "chunks": num_chunks,
-                "okChunks": ok_chunks,
-                "workers": workers,
-                "elapsedSec": elapsed,
-            }), flush=True)
-        else:
-            count, a_cnt, v_cnt, ai_cnt, dur = extract_single_pass_fallback(
-                args.url, args.referer, args.ua, args.max_duration, total_sec, tmp_dir, args.out, ai_models, clip_fps, args.origin
+        res = run_single_connection_stream(
+            args.url, args.referer, args.ua, args.origin,
+            args.max_duration, total_sec, tmp_dir, args.out,
+            ai_models, clip_fps, t_start,
+        )
+        if not res["ok"] and args.fallback_url and args.fallback_url != args.url and (time.monotonic() - t_start) < 200.0:
+            fb_res = run_single_connection_stream(
+                args.fallback_url, args.referer, args.ua, args.origin,
+                args.max_duration, total_sec, tmp_dir, args.out,
+                ai_models, clip_fps, t_start,
             )
-            emit_progress(100, dur, max(total_sec, dur), "done", count, count > 0)
-            elapsed = round(time.monotonic() - t_start, 2)
+            if fb_res["coveredSec"] > res["coveredSec"]:
+                res = fb_res
+
+        if not res["ok"]:
+            try:
+                if os.path.exists(args.out):
+                    os.unlink(args.out)
+            except Exception:
+                pass
             print(json.dumps({
-                "ok": True,
-                "models": model_names,
-                "cueCount": count,
-                "audioCues": a_cnt,
-                "videoCues": v_cnt,
-                "aiCues": ai_cnt,
-                "duration": round(dur, 1),
-                "chunks": 1,
-                "workers": 1,
-                "elapsedSec": elapsed,
+                "ok": False,
+                "error": f"incomplete_stream ({res['coveredSec']}s/{res['duration']}s): {res['err'] or 'stream_unreadable'}"
             }), flush=True)
+            sys.exit(1)
+
+        cov_pct = int(round(min(1.0, res["covRatio"]) * 100))
+        count = write_webvtt(res["cues"], args.out, res["duration"], is_final=True, model_names=model_names, coverage=f"{cov_pct}/100")
+        emit_progress(100, res["duration"], res["duration"], "done", count, count > 0)
+        elapsed = round(time.monotonic() - t_start, 2)
+        print(json.dumps({
+            "ok": True,
+            "models": model_names,
+            "cueCount": count,
+            "audioCues": res["audioCues"],
+            "videoCues": res["videoCues"],
+            "aiCues": res["aiCues"],
+            "duration": res["duration"],
+            "coveredSec": res["coveredSec"],
+            "mode": "single_stream",
+            "elapsedSec": elapsed,
+        }), flush=True)
     finally:
         try:
             shutil.rmtree(tmp_dir, ignore_errors=True)
