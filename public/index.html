@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_135" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_oulo_136" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -1985,7 +1985,17 @@
 
   <script>
     (function () {
-      var isTv = /[?&](msx|tv)=1/i.test(window.location.search || '');
+      var ua = (navigator && navigator.userAgent) || '';
+      var isTvParam = /[?&](msx|tv)=1/i.test(window.location.search || '');
+      if (isTvParam) {
+        try { sessionStorage.setItem('oulo_msx_session', '1'); } catch (e) {}
+      }
+      var isTv = isTvParam ||
+        (function () { try { return sessionStorage.getItem('oulo_msx_session') === '1'; } catch (e) { return false; } })() ||
+        /SmartTV|Tizen|Web0S|WebOS|NetCast|BRAVIA|AFT|Android TV|GoogleTV|Viera|Hisense|VIDAA|PhilipsTV|Opera TV|HbbTV|MSX/i.test(ua);
+      if (isTv && document.body) {
+        document.body.className = (document.body.className ? document.body.className + ' ' : '') + 'tv-mode';
+      }
       if (isTv) {
         window.addEventListener('error', function (ev) {
           var box = document.getElementById('tvBootErr');
@@ -2001,16 +2011,20 @@
       var modern = false;
       try {
         new Function('var a={b:1}; return a?.b ?? 0;')();
-        modern = typeof Object.entries === 'function' && typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
+        modern = typeof Object.entries === 'function' &&
+          typeof Object.fromEntries === 'function' &&
+          typeof URLSearchParams === 'function' &&
+          typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.closest === 'function' &&
+          typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
       var langMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
       if (langMatch) {
         var langScript = document.createElement('script');
-        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_135';
+        langScript.src = '/' + langMatch[1].toLowerCase() + '.js?v=20261210_oulo_136';
         document.body.appendChild(langScript);
       }
       var s = document.createElement('script');
-      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_135';
+      s.src = (modern ? '/app.js' : '/app.tv.js') + '?v=20261210_oulo_136';
       document.body.appendChild(s);
     })();
   </script>

@@ -58,6 +58,7 @@
     clientId: 'dev_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now().toString(36),
     lastAppliedActionId: '',
     tvMode: /[?&](msx|tv)=1/i.test(window.location.search || '') ||
+      (() => { try { return sessionStorage.getItem('oulo_msx_session') === '1'; } catch { return false; } })() ||
       localStorage.getItem('oulo_tv_mode') === 'true' ||
       /SmartTV|Tizen|Web0S|WebOS|NetCast|BRAVIA|AFT|Android TV|GoogleTV|Viera|Hisense|VIDAA|PhilipsTV|Opera TV|HbbTV|MSX|Xbox|PlayStation/i.test(navigator.userAgent || ''),
     tvCinemaMode: false,
@@ -1146,21 +1147,24 @@
   })();
 
   function buildUrlForView(viewName) {
-    const url = new URL(window.location.href);
-    url.searchParams.delete('view');
-    url.searchParams.delete('tab');
+    let pathname = LANG_PREFIX ? `${LANG_PREFIX}/` : '/';
     if (viewName === 'room' && state.room?.code) {
-      url.pathname = `${LANG_PREFIX}/room/${encodeURIComponent(state.room.code)}`;
-      url.searchParams.delete('room');
-    } else {
-      url.searchParams.delete('room');
-      if (viewName === 'explore') url.pathname = LANG_PREFIX ? `${LANG_PREFIX}/` : '/';
-      else if (viewName === 'rooms') url.pathname = `${LANG_PREFIX}/rooms`;
-      else if (viewName === 'friends') url.pathname = `${LANG_PREFIX}/friends`;
-      else if (viewName === 'saved') url.pathname = `${LANG_PREFIX}/saved`;
-      else url.pathname = LANG_PREFIX ? `${LANG_PREFIX}/` : '/';
+      pathname = `${LANG_PREFIX}/room/${encodeURIComponent(state.room.code)}`;
+    } else if (viewName === 'rooms' || viewName === 'friends' || viewName === 'saved') {
+      pathname = `${LANG_PREFIX}/${viewName}`;
     }
-    return url.pathname + url.search + url.hash;
+    try {
+      const url = new URL(window.location.href);
+      if (url && url.searchParams) {
+        url.searchParams.delete('view');
+        url.searchParams.delete('tab');
+        url.searchParams.delete('room');
+        url.pathname = pathname;
+        return url.pathname + url.search + url.hash;
+      }
+    } catch {}
+    const qs = (state.tvMode && /[?&]msx=1/i.test(window.location.search || '')) ? '?msx=1&tv=1' : '';
+    return pathname + qs;
   }
 
   const WORKSPACE_VIEWS = ['explore', 'rooms', 'friends', 'saved'];
@@ -6593,11 +6597,12 @@
       }
     }
     tvOsdHideTimer = setTimeout(() => {
-      // Keep visible only if paused or actively using TV remote focus inside OSD
       if (mainVideo.paused) return;
-      if (osd.contains(document.activeElement) && state.tvMode) return;
+      if (state.tvMode && osd.contains(document.activeElement)) {
+        try { document.activeElement.blur(); } catch {}
+      }
       hideTvOsdNow();
-    }, 2400);
+    }, state.tvMode ? 4800 : 2400);
   }
 
   function toggleTvPlayPause() {
@@ -7227,6 +7232,10 @@
   document.addEventListener('webkitfullscreenchange', syncFullscreenButtonUi);
 
   function toggleTvFullscreen() {
+    if (state.tvMode) {
+      toggleTvCinemaMode();
+      return;
+    }
     const root = document.documentElement;
     if (document.fullscreenElement || document.webkitFullscreenElement) {
       unlockEscapeFromFullscreen();
@@ -7258,8 +7267,13 @@
     document.body.classList.toggle('tv-cinema-mode', state.tvCinemaMode);
     if (!state.tvCinemaMode) {
       document.body.classList.remove('cinema-reveal-top', 'cinema-reveal-right', 'cinema-reveal-left');
+    } else if (state.tvMode) {
+      wakeTvOsd(false);
     }
-    showTvCenterFeedback('📺', state.tvCinemaMode ? 'Широкий экран (подведите курсор к краю для панелей)' : 'Обычный режим');
+    const msg = state.tvMode
+      ? (state.tvCinemaMode ? 'Полноэкранный TV-режим (Назад — выход)' : 'Обычный режим')
+      : (state.tvCinemaMode ? 'Широкий экран (подведите курсор к краю для панелей)' : 'Обычный режим');
+    showTvCenterFeedback('📺', msg);
   }
 
   // Edge-hover reveal for top bar, right chat sidebar, and left nav in Wide Screen (tv-cinema-mode)
@@ -7355,6 +7369,11 @@
   function setSmartTvMode(enabled) {
     state.tvMode = !!enabled;
     document.body.classList.toggle('tv-mode', state.tvMode);
+    if (state.tvMode) {
+      document.querySelectorAll('label.switch-ui').forEach(lbl => {
+        if (!lbl.hasAttribute('tabindex')) lbl.setAttribute('tabindex', '0');
+      });
+    }
     if ($('tvModeToggleBtn')) {
       $('tvModeToggleBtn').textContent = state.tvMode
         ? '✅ Режим Smart TV включён (крупные кнопки + пульт)'
@@ -7667,12 +7686,26 @@
     return r.width > 4 && r.height > 4;
   }
 
+  function scrollIntoViewSafe(el) {
+    if (!el || typeof el.scrollIntoView !== 'function') return;
+    try {
+      el.scrollIntoView({ behavior: state.tvMode ? 'auto' : 'smooth', block: 'nearest', inline: 'nearest' });
+    } catch {
+      try { el.scrollIntoView(false); } catch {}
+    }
+  }
+
   function getFocusableElements() {
     const openModal = document.querySelector('.modal-backdrop:not(.hidden)');
     if (openModal) {
-      return Array.from(openModal.querySelectorAll('button, [href], input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])')).filter(isElemVisible);
+      if (state.tvMode) {
+        openModal.querySelectorAll('label.switch-ui').forEach(lbl => {
+          if (!lbl.hasAttribute('tabindex')) lbl.setAttribute('tabindex', '0');
+        });
+      }
+      return Array.from(openModal.querySelectorAll('button, [href], input:not([type="hidden"]):not([type="checkbox"]), select, textarea, label.switch-ui, .modal-sim-card, .cinema-preset-pill, [tabindex]:not([tabindex="-1"])')).filter(isElemVisible);
     }
-    const selector = '.poster-card, .room-card, .cat-pill, .ep-btn, .z01-seg-btn, .z01-opt, .tv-ctrl-btn, .tv-timeline-bar, .nav-item, .bnav-item, button, input:not([type="hidden"])';
+    const selector = '.poster-card, .cw-card, .room-card, .cat-pill, .ep-btn, .z01-seg, .z01-seg-btn, .z01-opt, .tv-ctrl-btn, .tv-timeline-bar, .nav-item, .bnav-item, .side-tab, .cinema-preset-pill, .user-row, label.switch-ui, button, input:not([type="hidden"]):not([type="checkbox"])';
     return Array.from(document.querySelectorAll(selector)).filter(el => {
       if (!isElemVisible(el)) return false;
       const viewPage = el.closest('.view-page');
@@ -7688,9 +7721,9 @@
 
     const cur = document.activeElement;
     if (!cur || cur === document.body || !items.includes(cur)) {
-      const firstPoster = items.find(el => el.classList.contains('poster-card') || el.classList.contains('room-card')) || items[0];
+      const firstPoster = items.find(el => el.classList.contains('poster-card') || el.classList.contains('cw-card') || el.classList.contains('room-card')) || items[0];
       firstPoster.focus();
-      firstPoster.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      scrollIntoViewSafe(firstPoster);
       return true;
     }
 
@@ -7727,11 +7760,13 @@
 
     if (bestEl) {
       bestEl.focus();
-      bestEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      scrollIntoViewSafe(bestEl);
       return true;
     }
     return false;
   }
+
+  let lastTvExitBackAt = 0;
 
   // Global Smart TV Remote (D-Pad / Media Keys / WebOS / Tizen / Android TV) Key Handler
   window.addEventListener('keydown', (e) => {
@@ -7784,13 +7819,18 @@
       return;
     }
 
-    // Back button on Tizen (10009) / webOS (461) / Escape (27) — NEVER kick desktop users out of room on Backspace!
-    const isTvBackKey = key === 'GoBack' || key === 'BrowserBack' || kc === 10009 || kc === 461;
+    // Back button on MSX / Android TV (Backspace=8, Escape=27, 4) / Tizen (10009) / webOS (461)
+    // NEVER kick desktop users out of room on Backspace!
+    const isTvBackKey = key === 'GoBack' || key === 'BrowserBack' || kc === 10009 || kc === 461 || kc === 4 ||
+      (state.tvMode && (key === 'Backspace' || kc === 8 || key === 'Escape' || kc === 27));
     if (key === 'Escape' || kc === 27 || isTvBackKey) {
       const openModals = document.querySelectorAll('.modal-backdrop:not(.hidden)');
       if (openModals.length > 0) {
         e.preventDefault();
         openModals.forEach(m => closeModal(m.id));
+        if (state.tvMode) {
+          setTimeout(() => moveSpatialDpadFocus('down'), 60);
+        }
         return;
       }
       if (state.tvCinemaMode && !e.repeat) {
@@ -7806,7 +7846,20 @@
       if (isTvBackKey && state.currentView !== 'explore') {
         e.preventDefault();
         switchView('explore');
+        setTimeout(() => {
+          const first = document.querySelector('#catalogGrid .poster-card, .cw-card');
+          if (first) first.focus();
+        }, 80);
         return;
+      }
+      if (state.tvMode && isTvBackKey && state.currentView === 'explore') {
+        const nowTs = Date.now();
+        if (nowTs - lastTvExitBackAt > 2500) {
+          e.preventDefault();
+          lastTvExitBackAt = nowTs;
+          showToast('Нажмите «Назад» ещё раз для выхода');
+          return;
+        }
       }
     }
 
@@ -7874,10 +7927,14 @@
       if (isTvSelectKey(e)) {
         let active = document.activeElement;
         if (!active || active === document.body) {
-          active = document.querySelector('.modal-backdrop:not(.hidden) button, #catalogGrid .poster-card, #heroWatchPartyBtn');
+          active = document.querySelector('.modal-backdrop:not(.hidden) button, #catalogGrid .poster-card, .cw-card, #heroWatchPartyBtn');
         }
         if (active && active !== document.body) {
           e.preventDefault();
+          if (active.matches && active.matches('label.switch-ui')) {
+            const cb = active.querySelector('input[type="checkbox"]');
+            if (cb) { cb.click(); return; }
+          }
           active.click();
           return;
         }
@@ -7922,7 +7979,7 @@
         }
         if (state.tvMode && activeInControls && !isTimelineFocused) {
           e.preventDefault();
-          const btns = Array.from(controlsRow.querySelectorAll('.tv-ctrl-btn'));
+          const btns = Array.from(controlsRow.querySelectorAll('.tv-ctrl-btn')).filter(isElemVisible);
           const idx = btns.indexOf(document.activeElement);
           if (idx > 0) btns[idx - 1].focus();
           wakeTvOsd();
@@ -7941,7 +7998,7 @@
         }
         if (state.tvMode && activeInControls && !isTimelineFocused) {
           e.preventDefault();
-          const btns = Array.from(controlsRow.querySelectorAll('.tv-ctrl-btn'));
+          const btns = Array.from(controlsRow.querySelectorAll('.tv-ctrl-btn')).filter(isElemVisible);
           const idx = btns.indexOf(document.activeElement);
           if (idx >= 0 && idx < btns.length - 1) btns[idx + 1].focus();
           wakeTvOsd();
@@ -7956,7 +8013,7 @@
       // - In Smart TV mode, navigates D-pad focus; on desktop, always decreases volume smoothly
       if (dpadDir === 'down') {
         if (state.tvMode) {
-          if (osd && osd.classList.contains('hidden')) {
+          if (osd && (osd.classList.contains('hidden') || osd.classList.contains('osd-faded'))) {
             e.preventDefault();
             wakeTvOsd(true);
             return;
@@ -7967,12 +8024,12 @@
             wakeTvOsd();
             return;
           }
-          if (activeInControls) {
-            const z01First = document.querySelector('#z01Panel:not(.hidden) button');
-            if (z01First) {
+          if (activeInControls && !state.tvCinemaMode) {
+            const z01First = document.querySelector('#z01Panel:not(.hidden) button, #z01Panel:not(.hidden) .z01-seg');
+            if (z01First && isElemVisible(z01First)) {
               e.preventDefault();
               z01First.focus();
-              z01First.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              scrollIntoViewSafe(z01First);
               return;
             }
           }
@@ -7984,13 +8041,18 @@
 
       if (dpadDir === 'up') {
         if (state.tvMode) {
+          if (osd && (osd.classList.contains('hidden') || osd.classList.contains('osd-faded'))) {
+            e.preventDefault();
+            wakeTvOsd(true);
+            return;
+          }
           if (activeInControls) {
             e.preventDefault();
             $('tvTimelineBar')?.focus();
             wakeTvOsd();
             return;
           }
-          if (isTimelineFocused) {
+          if (isTimelineFocused && !state.tvCinemaMode) {
             e.preventDefault();
             $('leaveRoomBtn')?.focus();
             return;
@@ -13143,7 +13205,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261210_oulo_135')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261210_oulo_136')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
@@ -13352,6 +13414,7 @@
 
   // ================= CUSTOM MORPHING CINEMA CURSOR (0MS DIRECT GPU COMPOSITOR, ZERO REFLOWS) =================
   (function initCustomCinemaCursor() {
+    if (state.tvMode) return;
     const cursorEl = $('ouloCursor');
     const moverEl = $('ouloCursorMover');
     if (!cursorEl || !moverEl) return;

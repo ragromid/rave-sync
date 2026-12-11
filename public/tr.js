@@ -519,7 +519,9 @@
     '4D Ветер по картинке': '4D Görüntü Tabanlı Rüzgar',
     'Потоки воздуха и пыли вокруг экрана по движению и цвету кадра': 'Kare hareketine ve rengine göre ekran etrafında hava akımları ve toz',
     '4D Ветер по картинке включён': '4D Görüntü Tabanlı Rüzgar açıldı',
-    '4D Ветер по картинке выключен': '4D Görüntü Tabanlı Rüzgar kapatıldı'
+    '4D Ветер по картинке выключен': '4D Görüntü Tabanlı Rüzgar kapatıldı',
+    'Нажмите «Назад» ещё раз для выхода': 'Çıkmak için Geri tuşuna tekrar basın',
+    'Полноэкранный TV-режим (Назад — выход)': 'Tam ekran TV modu (Çıkmak için Geri)'
   };
 
   var TR_PATTERNS = [

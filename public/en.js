@@ -517,7 +517,9 @@
     '4D Ветер по картинке': '4D Visual Wind',
     'Потоки воздуха и пыли вокруг экрана по движению и цвету кадра': 'Airflow ribbons & dust around the screen driven by live frame motion and palette',
     '4D Ветер по картинке включён': '4D Visual Wind enabled',
-    '4D Ветер по картинке выключен': '4D Visual Wind disabled'
+    '4D Ветер по картинке выключен': '4D Visual Wind disabled',
+    'Нажмите «Назад» ещё раз для выхода': 'Press Back again to exit',
+    'Полноэкранный TV-режим (Назад — выход)': 'Fullscreen TV mode (Back to exit)'
   };
 
   var EN_PATTERNS = [

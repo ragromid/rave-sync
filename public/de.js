@@ -517,7 +517,9 @@
     '4D Ветер по картинке': '4D-Bildwind',
     'Потоки воздуха и пыли вокруг экрана по движению и цвету кадра': 'Luftströme und Staub ums Bild, gesteuert von Bewegung und Farbe der Szene',
     '4D Ветер по картинке включён': '4D-Bildwind aktiviert',
-    '4D Ветер по картинке выключен': '4D-Bildwind deaktiviert'
+    '4D Ветер по картинке выключен': '4D-Bildwind deaktiviert',
+    'Нажмите «Назад» ещё раз для выхода': 'Zurück erneut drücken zum Beenden',
+    'Полноэкранный TV-режим (Назад — выход)': 'TV-Vollbildmodus (Zurück zum Beenden)'
   };
 
   var DE_PATTERNS = [

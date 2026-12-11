@@ -2,44 +2,63 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <title>oulo — Media Station X Interaction Plugin</title>
-  <script src="https://msx.benzac.de/js/tvx-plugin.min.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>oulo — Media Station X</title>
   <script>
     (function () {
-      var origin = window.location.origin || 'https://oulo.duckdns.org';
+      var origin = (window.location && window.location.origin && window.location.origin !== 'null')
+        ? window.location.origin
+        : 'https://oulo.duckdns.org';
       var appUrl = origin + '/?msx=1&tv=1';
+      var launched = false;
+
+      function launchDirect() {
+        if (launched) return;
+        launched = true;
+        window.location.replace(appUrl);
+      }
+
+      // Failsafe: if msx.benzac.de is blocked or slow on this ISP/TV, launch oulo directly after 2.4s
+      var fallbackTimer = setTimeout(launchDirect, 2400);
 
       function OuloMsxHandler() {}
 
-      OuloMsxHandler.prototype.init = function () {
-        // Ready
-      };
+      OuloMsxHandler.prototype.init = function () {};
 
       OuloMsxHandler.prototype.ready = function () {
-        // Immediately launch oulo full-screen TV interface (like lampa.mx)
+        clearTimeout(fallbackTimer);
+        if (launched) return;
+        launched = true;
         if (window.TVXInteractionPlugin) {
           TVXInteractionPlugin.executeAction('link:' + appUrl);
+        } else {
+          window.location.replace(appUrl);
         }
       };
 
       OuloMsxHandler.prototype.handleEvent = function (data) {
-        if (data && data.event === 'back') {
+        if (data && data.event === 'back' && window.TVXInteractionPlugin) {
           TVXInteractionPlugin.executeAction('back');
         }
       };
 
       OuloMsxHandler.prototype.handleData = function (data) {
-        if (data && data.data && data.data.action) {
+        if (data && data.data && data.data.action && window.TVXInteractionPlugin) {
           TVXInteractionPlugin.executeAction(data.data.action);
         }
       };
 
       OuloMsxHandler.prototype.handleRequest = function (dataId, data, callback) {
+        clearTimeout(fallbackTimer);
         if (dataId === 'init') {
           callback({
             name: 'oulo',
             version: '1.0.0',
             headline: 'oulo — совместный просмотр',
+            welcome: 'none',
+            reuse: false,
+            background: '#06070A',
+            logo: origin + '/icon-192.png',
             menu: [
               {
                 icon: 'play-circle-filled',
@@ -68,18 +87,20 @@
         }
       };
 
-      window.onload = function () {
+      window.__ouloInitMsx = function () {
         if (window.TVXPluginTools && window.TVXInteractionPlugin) {
+          clearTimeout(fallbackTimer);
           TVXPluginTools.onReady(function () {
             TVXInteractionPlugin.setupHandler(new OuloMsxHandler());
             TVXInteractionPlugin.init();
           });
         } else {
-          window.location.replace(appUrl);
+          launchDirect();
         }
       };
     })();
   </script>
+  <script src="https://msx.benzac.de/js/tvx-plugin.min.js" onload="window.__ouloInitMsx && window.__ouloInitMsx()" onerror="window.__ouloInitMsx && window.__ouloInitMsx()"></script>
 </head>
-<body style="background:#000000;color:#ffffff;margin:0;padding:0;overflow:hidden;"></body>
+<body style="background:#06070A;color:#ffffff;margin:0;padding:0;overflow:hidden;"></body>
 </html>

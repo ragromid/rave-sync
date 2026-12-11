@@ -7,8 +7,11 @@ const srcPath = path.join(rootDir, 'public', 'app.js');
 const outPath = path.join(rootDir, 'public', 'app.tv.js');
 const regPath = require.resolve('regenerator-runtime/runtime.js');
 
-const polyfills = `/* Smart TV / Older WebView Polyfills (Chrome 49+ / WebOS / Tizen) */
+const polyfills = `/* Smart TV / Media Station X / Older WebView Polyfills (Chrome 49+ / WebOS / Tizen / VIDAA) */
 (function () {
+  if (typeof window !== 'undefined' && typeof window.globalThis === 'undefined') {
+    window.globalThis = window;
+  }
   if (typeof Object.entries !== 'function') {
     Object.entries = function (obj) {
       var keys = Object.keys(obj);
@@ -23,6 +26,83 @@ const polyfills = `/* Smart TV / Older WebView Polyfills (Chrome 49+ / WebOS / T
       var res = new Array(keys.length);
       for (var i = 0; i < keys.length; i++) res[i] = obj[keys[i]];
       return res;
+    };
+  }
+  if (typeof Object.fromEntries !== 'function') {
+    Object.fromEntries = function (entries) {
+      var obj = {};
+      if (!entries) return obj;
+      for (var i = 0; i < entries.length; i++) {
+        if (entries[i] && entries[i].length >= 2) obj[entries[i][0]] = entries[i][1];
+      }
+      return obj;
+    };
+  }
+  if (!Array.prototype.includes) {
+    Array.prototype.includes = function (search, start) {
+      var len = this.length >>> 0;
+      var i = Math.max(start >= 0 ? start : len + (start || 0), 0);
+      for (; i < len; i++) {
+        if (this[i] === search || (search !== search && this[i] !== this[i])) return true;
+      }
+      return false;
+    };
+  }
+  if (typeof Element !== 'undefined' && Element.prototype) {
+    if (!Element.prototype.matches) {
+      Element.prototype.matches = Element.prototype.webkitMatchesSelector || Element.prototype.msMatchesSelector || function (s) {
+        var m = (this.document || this.ownerDocument).querySelectorAll(s);
+        var i = m.length;
+        while (--i >= 0 && m.item(i) !== this) {}
+        return i > -1;
+      };
+    }
+    if (!Element.prototype.closest) {
+      Element.prototype.closest = function (s) {
+        var el = this;
+        while (el && el.nodeType === 1) {
+          if (el.matches(s)) return el;
+          el = el.parentElement || el.parentNode;
+        }
+        return null;
+      };
+    }
+  }
+  if (typeof window.URLSearchParams !== 'function') {
+    window.URLSearchParams = function (init) {
+      this._map = {};
+      var str = String(init || '').replace(/^\\?/, '');
+      if (str) {
+        var parts = str.split('&');
+        for (var i = 0; i < parts.length; i++) {
+          if (!parts[i]) continue;
+          var eq = parts[i].indexOf('=');
+          var k = decodeURIComponent((eq >= 0 ? parts[i].slice(0, eq) : parts[i]).replace(/\\+/g, ' '));
+          var v = eq >= 0 ? decodeURIComponent(parts[i].slice(eq + 1).replace(/\\+/g, ' ')) : '';
+          this._map[k] = v;
+        }
+      }
+    };
+    window.URLSearchParams.prototype.get = function (k) {
+      return Object.prototype.hasOwnProperty.call(this._map, k) ? this._map[k] : null;
+    };
+    window.URLSearchParams.prototype.set = function (k, v) {
+      this._map[String(k)] = String(v);
+    };
+    window.URLSearchParams.prototype.delete = function (k) {
+      delete this._map[String(k)];
+    };
+    window.URLSearchParams.prototype.has = function (k) {
+      return Object.prototype.hasOwnProperty.call(this._map, k);
+    };
+    window.URLSearchParams.prototype.toString = function () {
+      var out = [];
+      for (var k in this._map) {
+        if (Object.prototype.hasOwnProperty.call(this._map, k)) {
+          out.push(encodeURIComponent(k) + '=' + encodeURIComponent(this._map[k]));
+        }
+      }
+      return out.join('&');
     };
   }
   if (typeof Promise !== 'undefined' && !Promise.prototype.finally) {
