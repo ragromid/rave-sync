@@ -512,14 +512,10 @@
     'Все 4D-эффекты кинозала доступны в подписке oulo PRO.': 'Tüm 4D sinema efektleri oulo PRO aboneliği ile kullanılabilir.',
     'Скоро на сайте': 'Yakında Sitede',
     'Доступ только по прямой ссылке': 'Yalnızca davet bağlantısıyla erişim',
-    '3D Выход из кадра': '3D Çerçeveden Taşma',
-    'IMAX Split-Depth: персонажи прорывают кинорамку без двоения (GPU · ПК)': 'IMAX Split-Depth: karakterler sinema şeritlerinin önüne net biçimde çıkar (GPU · PC)',
-    'Загружаем 3D AI-модель...': '3D AI modeli yükleniyor...',
-    '3D Выход из кадра включён': '3D Çerçeveden Taşma açıldı',
-    '3D Выход из кадра выключен': '3D Çerçeveden Taşma kapatıldı',
-    '3D Выход из кадра доступен на ПК и ноутбуках': '3D Çerçeveden Taşma PC ve dizüstü bilgisayarlarda kullanılabilir',
-    '3D Выход из кадра недоступен для этого источника (CORS)': 'Bu video kaynağı için 3D Çerçeveden Taşma kullanılamıyor (CORS)',
-    'Не удалось загрузить 3D AI-модель (проверьте WebGL / сеть)': '3D AI modeli yüklenemedi (WebGL / bağlantıyı kontrol edin)'
+    'IMAX Динамика и блики': 'IMAX Zoom ve Anamorfik Parlamalar',
+    'Плавный IMAX-зум на экшене и оптические анаморфные блики': 'Aksiyon sahnelerinde yumuşak IMAX zoom ve optik anamorfik lens parlamaları',
+    'IMAX Динамика и блики включены': 'IMAX Zoom ve Anamorfik Parlamalar açıldı',
+    'IMAX Динамика и блики выключены': 'IMAX Zoom ve Anamorfik Parlamalar kapatıldı'
   };
 
   var TR_PATTERNS = [

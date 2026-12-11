@@ -510,14 +510,10 @@
     'Отлично': 'Super',
     'Автоматические 4D-эффекты для фильма доступны в подписке oulo PRO.': 'Automatische 4D-Kinoeffekte sind mit oulo PRO verfügbar.',
     'Все 4D-эффекты кинозала доступны в подписке oulo PRO.': 'Alle 4D-Kinoeffekte sind mit oulo PRO verfügbar.',
-    '3D Выход из кадра': '3D-Bildausbruch',
-    'IMAX Split-Depth: персонажи прорывают кинорамку без двоения (GPU · ПК)': 'IMAX Split-Depth: Figuren treten sauber über die Kinobalken hervor (GPU · Desktop)',
-    'Загружаем 3D AI-модель...': '3D-KI-Modell wird geladen...',
-    '3D Выход из кадра включён': '3D-Bildausbruch aktiviert',
-    '3D Выход из кадра выключен': '3D-Bildausbruch deaktiviert',
-    '3D Выход из кадра доступен на ПК и ноутбуках': '3D-Bildausbruch ist auf PCs und Laptops verfügbar',
-    '3D Выход из кадра недоступен для этого источника (CORS)': '3D-Bildausbruch für diese Videoquelle nicht verfügbar (CORS)',
-    'Не удалось загрузить 3D AI-модель (проверьте WebGL / сеть)': '3D-KI-Modell konnte nicht geladen werden (WebGL / Netzwerk prüfen)'
+    'IMAX Динамика и блики': 'IMAX-Zoom & Anamorphe Flares',
+    'Плавный IMAX-зум на экшене и оптические анаморфные блики': 'Sanfter IMAX-Action-Zoom und optische anamorphe Lens Flares',
+    'IMAX Динамика и блики включены': 'IMAX-Zoom & Anamorphe Flares aktiviert',
+    'IMAX Динамика и блики выключены': 'IMAX-Zoom & Anamorphe Flares deaktiviert'
   };
 
   var DE_PATTERNS = [

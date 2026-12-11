@@ -10105,44 +10105,8 @@ body.tv-mode .fx-viewport-layers {
   color: #ffffff !important;
 }
 
-/* ================= 3D CHARACTER POP-OUT (TRUE 1:1 IMAX SPLIT-DEPTH FRAME BREAK) ================= */
-.fx-popout-frame {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 2;
-  opacity: 0;
-  transition: opacity 0.35s ease;
-}
-.fx-popout-frame::before,
-.fx-popout-frame::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  background: #040508;
-  pointer-events: none;
-  transition: height 0.35s ease;
-}
-.fx-popout-frame::before {
-  top: 0;
-  height: var(--imax-top-bar, 11.5%);
-  border-bottom: 1.5px solid rgba(255, 255, 255, 0.15);
-  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.55);
-}
-.fx-popout-frame::after {
-  bottom: 0;
-  height: var(--imax-bot-bar, 10%);
-  border-top: 1.5px solid rgba(255, 255, 255, 0.15);
-  box-shadow: 0 -2px 14px rgba(0, 0, 0, 0.55);
-}
-body.fx-popout-on.in-room-view .fx-popout-frame {
-  opacity: 1;
-}
-
-.fx-popout-canvas {
+/* ================= IMAX ACTION ZOOM & ANAMORPHIC LENS FLARES ================= */
+.fx-anamorphic-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -10150,22 +10114,18 @@ body.fx-popout-on.in-room-view .fx-popout-frame {
   border-radius: inherit;
   pointer-events: none;
   z-index: 3;
+  mix-blend-mode: screen;
   opacity: 0;
-  transition: opacity 0.22s ease;
+  transition: opacity 0.25s ease;
 }
-body.fx-popout-on.in-room-view .fx-popout-canvas {
+body.fx-imax-on.in-room-view .fx-anamorphic-canvas {
   opacity: 1;
 }
-
-@media (max-width: 900px) {
-  .fx-popout-frame,
-  .fx-popout-canvas,
-  #roomFxPopoutRow {
-    display: none !important;
-  }
+body.fx-imax-on.in-room-view #mainVideo {
+  will-change: transform;
+  transform-origin: center center;
 }
-body.tv-mode .fx-popout-frame,
-body.tv-mode .fx-popout-canvas,
-body.tv-mode #roomFxPopoutRow {
+body.tv-mode .fx-anamorphic-canvas,
+body.tv-mode #roomImaxOpticsRow {
   display: none !important;
 }

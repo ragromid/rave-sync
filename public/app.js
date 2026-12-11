@@ -11846,9 +11846,8 @@
     const particlesToggle = $('roomParticlesToggle');
     const projectorBeamToggle = $('roomProjectorBeamToggle');
     const jumpscareToggle = $('roomJumpscareToggle');
-    const popoutToggle = $('roomFxPopoutToggle');
-    const popoutCanvas = $('fxPopoutCanvas');
-    const popoutFrameEl = $('fxPopoutFrame');
+    const imaxOpticsToggle = $('roomImaxOpticsToggle');
+    const anamorphicCanvas = $('fxAnamorphicCanvas');
 
     const hapticToggle = $('roomHapticToggle');
     const hapticSub = $('roomHapticSub');
@@ -11872,9 +11871,9 @@
     let particlesEnabled = localStorage.getItem('oulo_fx_particles') !== '0';
     let projectorBeamEnabled = localStorage.getItem('oulo_fx_beam') !== '0';
     let jumpscareEnabled = localStorage.getItem('oulo_fx_jumpscare') !== '0';
-    let popoutEnabled = localStorage.getItem('oulo_fx_popout') === '1';
-    let popoutEngine = null;
-    let popoutLoadingPromise = null;
+    let imaxOpticsEnabled = localStorage.getItem('oulo_fx_imax_optics') !== '0';
+    let imaxEngine = null;
+    let imaxLoadingPromise = null;
 
     let hapticEnabled = localStorage.getItem('oulo_fx_haptic') !== '0';
     let hapticLevel = localStorage.getItem('oulo_fx_haptic_level') || 'medium';
@@ -12594,6 +12593,9 @@
         } else if (type === 'scene') {
           syncProjectorBeamState();
         }
+        if (imaxOpticsEnabled && imaxEngine) {
+          imaxEngine.onCue(cue);
+        }
       }
 
       // 3) Smartphone Web Vibration API / iOS kinetic fallback
@@ -12878,8 +12880,8 @@
       if (particlesToggle) particlesToggle.checked = pro && particlesEnabled;
       if (projectorBeamToggle) projectorBeamToggle.checked = pro && projectorBeamEnabled;
       if (jumpscareToggle) jumpscareToggle.checked = pro && jumpscareEnabled;
-      if (popoutToggle) popoutToggle.checked = pro && popoutEnabled && !state.tvMode && window.innerWidth > 900;
-      syncPopoutEngineState(false);
+      if (imaxOpticsToggle) imaxOpticsToggle.checked = pro && imaxOpticsEnabled && !state.tvMode;
+      syncImaxEngineState();
 
       if (hapticToggle) hapticToggle.checked = hapticEnabled;
       if (hapticSub) {
@@ -12923,6 +12925,7 @@
       try { localStorage.setItem('oulo_fx_cinema', cinemaFxEnabled ? '1' : '0'); } catch {}
       if (!cinemaFxEnabled) stopParticlesLoop();
       syncProjectorBeamState();
+      syncImaxEngineState();
       showToast(cinemaFxEnabled ? '4D Кино-эффекты включены' : '4D Кино-эффекты выключены');
     }));
 
@@ -12946,80 +12949,52 @@
       showToast(jumpscareEnabled ? 'Скример-эффект включён' : 'Скример-эффект выключен');
     }));
 
-    function loadPopoutEngine() {
-      if (popoutEngine) return Promise.resolve(popoutEngine);
-      if (popoutLoadingPromise) return popoutLoadingPromise;
+    function loadImaxEngine() {
+      if (imaxEngine) return Promise.resolve(imaxEngine);
+      if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        popoutLoadingPromise = dynamicImport('/fx-popout.js?v=20261210_oulo_130')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261210_oulo_131')
           .then((mod) => {
-            popoutEngine = mod.default || window.__ouloPopoutEngine || null;
-            if (popoutEngine && typeof popoutEngine.attach === 'function') {
-              popoutEngine.attach({
+            imaxEngine = mod.default || window.__ouloImaxEngine || null;
+            if (imaxEngine && typeof imaxEngine.attach === 'function') {
+              imaxEngine.attach({
                 video: mainVideo,
                 wrapper: playerWrapEl,
-                canvas: popoutCanvas,
-                frameEl: popoutFrameEl,
-                showToast
+                canvas: anamorphicCanvas
               });
             }
-            return popoutEngine;
+            return imaxEngine;
           })
           .catch((err) => {
-            console.warn('[3D PopOut] Module load failed:', err);
-            popoutLoadingPromise = null;
+            console.warn('[IMAX Optics] Module load failed:', err);
+            imaxLoadingPromise = null;
             return null;
           });
-        return popoutLoadingPromise;
+        return imaxLoadingPromise;
       } catch {
         return Promise.resolve(null);
       }
     }
 
-    function syncPopoutEngineState(userTriggered = false) {
-      const supported = !state.tvMode && window.innerWidth > 900 && !prefersReducedMotion();
-      const shouldRun = isUserPremium() && popoutEnabled && supported;
+    function syncImaxEngineState() {
+      const shouldRun = isUserPremium() && cinemaFxEnabled && imaxOpticsEnabled && !state.tvMode && !prefersReducedMotion();
       if (!shouldRun) {
-        if (popoutEngine) popoutEngine.setEnabled(false);
-        else document.body.classList.remove('fx-popout-on');
+        if (imaxEngine) imaxEngine.setEnabled(false);
+        else document.body.classList.remove('fx-imax-on');
         return;
       }
-      if (!popoutEngine && userTriggered) {
-        showToast('Загружаем 3D AI-модель...');
-      }
-      loadPopoutEngine().then(async (eng) => {
-        if (!eng) {
-          popoutEnabled = false;
-          try { localStorage.setItem('oulo_fx_popout', '0'); } catch {}
-          if (popoutToggle) popoutToggle.checked = false;
-          if (userTriggered) showToast('Не удалось загрузить 3D AI-модель (проверьте WebGL / сеть)');
-          return;
-        }
-        const ok = await eng.setEnabled(isUserPremium() && popoutEnabled && !state.tvMode && window.innerWidth > 900);
-        if (!ok) {
-          popoutEnabled = false;
-          try { localStorage.setItem('oulo_fx_popout', '0'); } catch {}
-          if (popoutToggle) popoutToggle.checked = false;
-        } else if (userTriggered) {
-          showToast('3D Выход из кадра включён');
-        }
+      loadImaxEngine().then((eng) => {
+        if (!eng) return;
+        eng.setEnabled(isUserPremium() && cinemaFxEnabled && imaxOpticsEnabled && !state.tvMode && !prefersReducedMotion());
       });
     }
 
-    popoutToggle?.addEventListener('change', () => guardProToggle(popoutToggle, () => {
-      if (state.tvMode || window.innerWidth <= 900) {
-        popoutToggle.checked = false;
-        showToast('3D Выход из кадра доступен на ПК и ноутбуках');
-        return;
-      }
-      popoutEnabled = !!popoutToggle.checked;
-      try { localStorage.setItem('oulo_fx_popout', popoutEnabled ? '1' : '0'); } catch {}
-      if (!popoutEnabled) {
-        syncPopoutEngineState(false);
-        showToast('3D Выход из кадра выключен');
-      } else {
-        syncPopoutEngineState(true);
-      }
+    imaxOpticsToggle?.addEventListener('change', () => guardProToggle(imaxOpticsToggle, () => {
+      imaxOpticsEnabled = !!imaxOpticsToggle.checked;
+      try { localStorage.setItem('oulo_fx_imax_optics', imaxOpticsEnabled ? '1' : '0'); } catch {}
+      syncImaxEngineState();
+      showToast(imaxOpticsEnabled ? 'IMAX Динамика и блики включены' : 'IMAX Динамика и блики выключены');
     }));
 
     analyzeBtn?.addEventListener('click', triggerServerFxAnalyze);
@@ -13080,6 +13055,7 @@
       triggerShockwave(testCue.rgb, 0.96, true);
       triggerFlashBloom(testCue.rgb, 0.9, true);
       triggerStereoSweep(-0.85, [96, 200, 255], 0.9, true);
+      if (imaxEngine) imaxEngine.runDemo();
       setTimeout(() => triggerStereoSweep(0.85, [255, 138, 60], 0.9, true), 420);
       setTimeout(() => triggerLightning(0.95, true), 780);
       triggerSmartphoneHaptic(testCue, true);
@@ -13154,7 +13130,7 @@
       syncSceneColor,
       onMediaChanged: (media) => {
         clearTrack();
-        popoutEngine?.resetForNewMedia?.();
+        imaxEngine?.resetForNewMedia?.();
         checkServerAiModels();
         activeMediaRef = media || null;
         activeFxKey = computeFxKey(media);
