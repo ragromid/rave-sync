@@ -511,7 +511,7 @@
     'Автоматические 4D-эффекты для фильма доступны в подписке oulo PRO.': 'Automatic 4D cinema effects are available with oulo PRO.',
     'Все 4D-эффекты кинозала доступны в подписке oulo PRO.': 'All 4D cinema effects are available with oulo PRO.',
     '3D Выход из кадра': '3D Frame Pop-Out',
-    'Персонажи выходят за края экрана поверх Ambilight (GPU · ПК)': 'Characters break out past the frame edges over Ambilight (GPU · Desktop)',
+    'IMAX Split-Depth: персонажи прорывают кинорамку без двоения (GPU · ПК)': 'IMAX Split-Depth: characters break cleanly over the cinema matte bars (GPU · Desktop)',
     'Загружаем 3D AI-модель...': 'Loading 3D AI model...',
     '3D Выход из кадра включён': '3D Frame Pop-Out enabled',
     '3D Выход из кадра выключен': '3D Frame Pop-Out disabled',

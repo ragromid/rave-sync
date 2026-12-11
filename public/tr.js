@@ -513,7 +513,7 @@
     'Скоро на сайте': 'Yakında Sitede',
     'Доступ только по прямой ссылке': 'Yalnızca davet bağlantısıyla erişim',
     '3D Выход из кадра': '3D Çerçeveden Taşma',
-    'Персонажи выходят за края экрана поверх Ambilight (GPU · ПК)': 'Karakterler Ambilight üzerinde ekran kenarlarından dışarı çıkar (GPU · PC)',
+    'IMAX Split-Depth: персонажи прорывают кинорамку без двоения (GPU · ПК)': 'IMAX Split-Depth: karakterler sinema şeritlerinin önüne net biçimde çıkar (GPU · PC)',
     'Загружаем 3D AI-модель...': '3D AI modeli yükleniyor...',
     '3D Выход из кадра включён': '3D Çerçeveden Taşma açıldı',
     '3D Выход из кадра выключен': '3D Çerçeveden Taşma kapatıldı',

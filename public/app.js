@@ -12951,7 +12951,7 @@
       if (popoutLoadingPromise) return popoutLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        popoutLoadingPromise = dynamicImport('/fx-popout.js?v=20261210_oulo_129')
+        popoutLoadingPromise = dynamicImport('/fx-popout.js?v=20261210_oulo_130')
           .then((mod) => {
             popoutEngine = mod.default || window.__ouloPopoutEngine || null;
             if (popoutEngine && typeof popoutEngine.attach === 'function') {

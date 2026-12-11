@@ -511,7 +511,7 @@
     'Автоматические 4D-эффекты для фильма доступны в подписке oulo PRO.': 'Automatische 4D-Kinoeffekte sind mit oulo PRO verfügbar.',
     'Все 4D-эффекты кинозала доступны в подписке oulo PRO.': 'Alle 4D-Kinoeffekte sind mit oulo PRO verfügbar.',
     '3D Выход из кадра': '3D-Bildausbruch',
-    'Персонажи выходят за края экрана поверх Ambilight (GPU · ПК)': 'Figuren treten über die Bildränder ins Ambilight hinaus (GPU · Desktop)',
+    'IMAX Split-Depth: персонажи прорывают кинорамку без двоения (GPU · ПК)': 'IMAX Split-Depth: Figuren treten sauber über die Kinobalken hervor (GPU · Desktop)',
     'Загружаем 3D AI-модель...': '3D-KI-Modell wird geladen...',
     '3D Выход из кадра включён': '3D-Bildausbruch aktiviert',
     '3D Выход из кадра выключен': '3D-Bildausbruch deaktiviert',

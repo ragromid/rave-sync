@@ -10105,7 +10105,7 @@ body.tv-mode .fx-viewport-layers {
   color: #ffffff !important;
 }
 
-/* ================= 3D CHARACTER POP-OUT (IMAX SPLIT-DEPTH FRAME BREAK) ================= */
+/* ================= 3D CHARACTER POP-OUT (TRUE 1:1 IMAX SPLIT-DEPTH FRAME BREAK) ================= */
 .fx-popout-frame {
   position: absolute;
   inset: 0;
@@ -10114,8 +10114,7 @@ body.tv-mode .fx-viewport-layers {
   pointer-events: none;
   z-index: 2;
   opacity: 0;
-  transition: opacity 0.45s ease;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  transition: opacity 0.35s ease;
 }
 .fx-popout-frame::before,
 .fx-popout-frame::after {
@@ -10123,46 +10122,39 @@ body.tv-mode .fx-viewport-layers {
   position: absolute;
   left: 0;
   right: 0;
-  height: 6.5%;
+  background: #040508;
   pointer-events: none;
+  transition: height 0.35s ease;
 }
 .fx-popout-frame::before {
   top: 0;
-  background: linear-gradient(180deg, rgba(4, 5, 8, 0.72) 0%, rgba(4, 5, 8, 0.22) 68%, rgba(4, 5, 8, 0) 100%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  height: var(--imax-top-bar, 11.5%);
+  border-bottom: 1.5px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.55);
 }
 .fx-popout-frame::after {
   bottom: 0;
-  background: linear-gradient(0deg, rgba(4, 5, 8, 0.56) 0%, rgba(4, 5, 8, 0) 100%);
+  height: var(--imax-bot-bar, 10%);
+  border-top: 1.5px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 -2px 14px rgba(0, 0, 0, 0.55);
 }
-body.fx-popout-on.in-room-view .fx-popout-frame.has-subject {
+body.fx-popout-on.in-room-view .fx-popout-frame {
   opacity: 1;
 }
 
 .fx-popout-canvas {
   position: absolute;
-  top: -8%;
-  left: -4%;
-  width: 108%;
-  height: 112%;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
   pointer-events: none;
   z-index: 3;
   opacity: 0;
-  transition: opacity 0.28s ease;
-  will-change: opacity;
+  transition: opacity 0.22s ease;
 }
 body.fx-popout-on.in-room-view .fx-popout-canvas {
   opacity: 1;
-}
-
-@media (min-width: 901px) {
-  body.fx-popout-on.in-room-view .room-stage .player-wrapper {
-    overflow: visible !important;
-  }
-  body.fx-popout-on.in-room-view .room-stage .player-wrapper .player-overlay,
-  body.fx-popout-on.in-room-view .room-stage .player-wrapper .tv-player-osd {
-    border-radius: inherit;
-  }
 }
 
 @media (max-width: 900px) {
