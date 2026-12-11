@@ -10294,16 +10294,33 @@ body.tv-mode .nav-item svg {
   height: 28px !important;
   margin-bottom: 5px !important;
 }
-body.tv-mode .topbar-right > *,
-body.tv-mode .lang-switcher .lang-btn {
-  margin-left: 8px !important;
+body.tv-mode .topbar-actions > *,
+body.tv-mode .lang-switch .lang-btn {
+  margin-left: 6px !important;
+}
+body.tv-mode .lang-switch .lang-btn:first-child {
+  margin-left: 0 !important;
+}
+body.tv-mode .lang-switch {
+  padding: 4px !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 999px !important;
 }
 body.tv-mode .lang-btn,
 body.tv-mode .pro-nav-pill,
 body.tv-mode .user-chip {
-  font-size: 14px !important;
+  font-size: 15px !important;
   min-height: 40px !important;
-  padding: 6px 12px !important;
+  padding: 6px 13px !important;
+}
+body.tv-mode .lang-btn {
+  color: rgba(255, 255, 255, 0.8) !important;
+  font-weight: 700 !important;
+}
+body.tv-mode .lang-btn.active {
+  background: rgba(60, 232, 208, 0.22) !important;
+  color: #3ce8d0 !important;
 }
 body.tv-mode .hero-peek,
 body.tv-mode .hero-dots,

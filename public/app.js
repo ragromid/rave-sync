@@ -3083,7 +3083,7 @@
 
   searchInput.addEventListener('focus', () => {
     mainTopbar.classList.add('search-focused');
-    clearSearchBtn.classList.remove('hidden');
+    clearSearchBtn.classList.toggle('hidden', !searchInput.value.trim());
   });
 
   searchInput.addEventListener('blur', () => {
@@ -8275,9 +8275,9 @@
       }
     }
 
-    // Smart Zone Jump 3 (LAST RESORT ONLY!): Pressing UP when ZERO content elements remain above inside .view-page -> enter .topbar (Search / Header)!
-    if (curInView && dir === 'up') {
-      const activeView = cur.closest('.view-page');
+    // Smart Zone Jump 3 (LAST RESORT ONLY!): Pressing UP when ZERO content elements remain above inside .view-page or top of .nav-rail -> enter .topbar (Search / Language / Profile)!
+    if ((curInView || curInNav) && dir === 'up') {
+      const activeView = curInView ? cur.closest('.view-page') : null;
       if (activeView && activeView.scrollTop > 8) {
         activeView.scrollTop = 0;
         syncTvFocusBox(cur);
@@ -8285,11 +8285,18 @@
       }
       const topbarItems = items.filter(el => el.closest('.topbar'));
       if (topbarItems.length > 0) {
-        const searchInput = $('globalSearchInput');
-        if (searchInput && topbarItems.includes(searchInput)) {
-          return setTvFocusedElement(searchInput, { scroll: false });
+        let targetTop = topbarItems[0];
+        let bestDx = Infinity;
+        for (const el of topbarItems) {
+          const r = el.getBoundingClientRect();
+          const ex = r.left + r.width / 2;
+          const d = Math.abs(ex - cx);
+          if (d < bestDx) {
+            bestDx = d;
+            targetTop = el;
+          }
         }
-        return setTvFocusedElement(topbarItems[0], { scroll: false });
+        return setTvFocusedElement(targetTop, { scroll: false });
       }
     }
 
@@ -8330,10 +8337,19 @@
           moveSpatialDpadFocus('up');
           return;
         }
-        if ((key === 'ArrowLeft' || key === 'Left' || kc === 37) && typeof e.target.selectionStart === 'number' && e.target.selectionStart === 0 && e.target.selectionEnd === 0) {
+        const valLen = String(e.target.value || '').length;
+        const isAtStart = !valLen || typeof e.target.selectionStart !== 'number' || (e.target.selectionStart === 0 && e.target.selectionEnd === 0);
+        const isAtEnd = !valLen || typeof e.target.selectionEnd !== 'number' || (e.target.selectionStart === valLen && e.target.selectionEnd === valLen);
+        if ((key === 'ArrowLeft' || key === 'Left' || kc === 37) && isAtStart) {
           e.preventDefault();
           e.target.blur();
           moveSpatialDpadFocus('left');
+          return;
+        }
+        if ((key === 'ArrowRight' || key === 'Right' || kc === 39) && isAtEnd) {
+          e.preventDefault();
+          e.target.blur();
+          moveSpatialDpadFocus('right');
           return;
         }
       }
