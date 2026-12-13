@@ -254,13 +254,33 @@ function verifyStreamProxySignature(rawUrl, headersJson = '', sig = '') {
   return timingSafeStringEqual(sig, expected);
 }
 
-function fetchWithPinnedIp(urlObj, ipRec, fetchOptions = {}) {
+// Persistent HTTP/HTTPS Keep-Alive agents to reuse TCP+TLS connections across HLS segments
+const keepAliveHttpAgent = new http.Agent({
+  keepAlive: true,
+  keepAliveMsecs: 30000,
+  maxSockets: 256,
+  maxFreeSockets: 64,
+  timeout: 60000,
+  scheduling: 'lifo'
+});
+
+const keepAliveHttpsAgent = new https.Agent({
+  keepAlive: true,
+  keepAliveMsecs: 30000,
+  maxSockets: 256,
+  maxFreeSockets: 64,
+  timeout: 60000,
+  scheduling: 'lifo'
+});
+
+function openPinnedStreamRequest(urlObj, ipRec, fetchOptions = {}) {
   return new Promise((resolve, reject) => {
     const isHttps = urlObj.protocol === 'https:';
     const mod = isHttps ? https : http;
     const method = (fetchOptions.method || 'GET').toUpperCase();
     const headers = { ...(fetchOptions.headers || {}) };
     if (!headers.Host && !headers.host) headers.Host = urlObj.host;
+    if (!headers.Connection && !headers.connection) headers.Connection = 'keep-alive';
 
     const reqOpts = {
       protocol: urlObj.protocol,
@@ -269,15 +289,24 @@ function fetchWithPinnedIp(urlObj, ipRec, fetchOptions = {}) {
       path: `${urlObj.pathname}${urlObj.search}`,
       method,
       headers,
-      lookup: (_host, opts, cb) => {
-        if (typeof opts === 'function') return opts(null, ipRec.address, ipRec.family);
-        if (opts && opts.all) return cb(null, [{ address: ipRec.address, family: ipRec.family }]);
-        return cb(null, ipRec.address, ipRec.family);
-      }
+      agent: isHttps ? keepAliveHttpsAgent : keepAliveHttpAgent
     };
+    if (ipRec && ipRec.address) {
+      reqOpts.lookup = (_host, opts, cb) => {
+        if (typeof opts === 'function') return opts(null, ipRec.address, ipRec.family || (net.isIP(ipRec.address) || 4));
+        if (opts && opts.all) return cb(null, [{ address: ipRec.address, family: ipRec.family || (net.isIP(ipRec.address) || 4) }]);
+        return cb(null, ipRec.address, ipRec.family || (net.isIP(ipRec.address) || 4));
+      };
+    }
     if (isHttps) reqOpts.servername = urlObj.hostname;
 
+    let settled = false;
     const req = mod.request(reqOpts, (incoming) => {
+      if (settled) {
+        incoming.resume();
+        return;
+      }
+      settled = true;
       const hdrs = new Headers();
       for (const [k, v] of Object.entries(incoming.headers || {})) {
         if (Array.isArray(v)) {
@@ -287,50 +316,110 @@ function fetchWithPinnedIp(urlObj, ipRec, fetchOptions = {}) {
         }
       }
       const status = incoming.statusCode || 502;
-      let webBody = null;
-      const getWebBody = () => {
-        if (!webBody) webBody = Readable.toWeb(incoming);
-        return webBody;
-      };
-      const collectBuf = () => new Promise((resB, rejB) => {
-        const chunks = [];
-        incoming.on('data', c => chunks.push(c));
-        incoming.on('end', () => resB(Buffer.concat(chunks)));
-        incoming.on('error', rejB);
-      });
       resolve({
         status,
         ok: status >= 200 && status < 300,
         headers: hdrs,
-        get body() { return getWebBody(); },
-        async arrayBuffer() {
-          const b = await collectBuf();
-          return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
-        },
-        async text() {
-          return (await collectBuf()).toString('utf8');
-        },
-        async json() {
-          return JSON.parse((await collectBuf()).toString('utf8'));
+        stream: incoming,
+        destroy: () => {
+          try { incoming.destroy(); } catch {}
+          try { req.destroy(); } catch {}
         }
       });
     });
 
-    req.on('error', reject);
+    req.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+
     if (fetchOptions.signal) {
       if (fetchOptions.signal.aborted) {
+        settled = true;
         req.destroy(new Error('Aborted'));
+        reject(new Error('Aborted'));
         return;
       }
-      const onAbort = () => req.destroy(new Error('Aborted'));
+      const onAbort = () => {
+        req.destroy(new Error('Aborted'));
+        if (!settled) {
+          settled = true;
+          reject(new Error('Aborted'));
+        }
+      };
       fetchOptions.signal.addEventListener('abort', onAbort, { once: true });
       req.on('close', () => fetchOptions.signal.removeEventListener('abort', onAbort));
     }
+
     if (fetchOptions.body) {
       req.write(fetchOptions.body);
     }
     req.end();
   });
+}
+
+function fetchWithPinnedIp(urlObj, ipRec, fetchOptions = {}) {
+  return openPinnedStreamRequest(urlObj, ipRec, fetchOptions).then((resObj) => {
+    const incoming = resObj.stream;
+    let webBody = null;
+    const getWebBody = () => {
+      if (!webBody) webBody = Readable.toWeb(incoming);
+      return webBody;
+    };
+    const collectBuf = () => new Promise((resB, rejB) => {
+      const chunks = [];
+      incoming.on('data', c => chunks.push(c));
+      incoming.on('end', () => resB(Buffer.concat(chunks)));
+      incoming.on('error', rejB);
+    });
+    return {
+      status: resObj.status,
+      ok: resObj.ok,
+      headers: resObj.headers,
+      get body() { return getWebBody(); },
+      async arrayBuffer() {
+        const b = await collectBuf();
+        return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+      },
+      async text() {
+        return (await collectBuf()).toString('utf8');
+      },
+      async json() {
+        return JSON.parse((await collectBuf()).toString('utf8'));
+      }
+    };
+  });
+}
+
+/**
+ * High-throughput Keep-Alive streaming HTTP(S) client with SSRF validation on every redirect hop.
+ * Returns a native Node IncomingMessage stream (no WebStream conversion, no memory buffering).
+ */
+async function safeStreamPublic(rawUrl, fetchOptions = {}, { allowHttp = true, allowedHosts = null, maxRedirects = 5 } = {}) {
+  let currentUrl = String(rawUrl || '');
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const parsedUrl = await assertSafePublicUrl(currentUrl, { allowHttp, allowedHosts: hop === 0 ? allowedHosts : null });
+    const host = parsedUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    const cached = dnsSafetyCache.get(host);
+    const ipRec = net.isIP(host)
+      ? { address: host, family: net.isIP(host) }
+      : (cached && cached.ips && cached.ips[0] ? cached.ips[0] : null);
+
+    const res = await openPinnedStreamRequest(parsedUrl, ipRec, fetchOptions);
+
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) return { ...res, finalUrl: currentUrl };
+      // Drain small redirect body so Keep-Alive socket is cleanly returned to pool
+      if (res.stream) res.stream.resume();
+      currentUrl = new URL(loc, currentUrl).toString();
+      continue;
+    }
+    return { ...res, finalUrl: currentUrl };
+  }
+  throw new Error('Слишком много перенаправлений');
 }
 
 /**
@@ -424,6 +513,9 @@ module.exports = {
   isSafeImageUrl,
   assertSafePublicUrl,
   safeFetchPublic,
+  safeStreamPublic,
+  keepAliveHttpAgent,
+  keepAliveHttpsAgent,
   signStreamProxy,
   verifyStreamProxySignature,
   createRateLimiter

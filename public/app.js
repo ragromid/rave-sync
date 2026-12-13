@@ -6088,6 +6088,11 @@
         state.hls = hls;
         let fatalRecoveries = 0;
         let triedProxyFallback = false;
+        let triedFullProxyFallback = false;
+        const appendForceProxySeg = (u) => {
+          if (!u || !u.includes('/api/stream-proxy') || /[?&]seg=proxy\b/i.test(u)) return '';
+          return `${u}${u.includes('?') ? '&' : '?'}seg=proxy`;
+        };
         hls.loadSource(streamUrl);
         hls.attachMedia(video);
         state.streamStartWatchdog = setTimeout(() => {
@@ -6157,6 +6162,26 @@
             media.streamUrl = media.proxyUrl;
             hls.loadSource(media.proxyUrl);
             return;
+          }
+          // If a direct-segment proxied playlist fails on a fragment (ISP block or CDN CORS change), force full segment proxying
+          if (!triedFullProxyFallback &&
+              (data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR || data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT)) {
+            const fullProxyUrl = appendForceProxySeg(media.proxyUrl || media.streamUrl || streamUrl);
+            if (fullProxyUrl) {
+              triedFullProxyFallback = true;
+              fatalRecoveries = 0;
+              const resumeAt = Number.isFinite(video.currentTime) && video.currentTime > 1 ? video.currentTime : 0;
+              media.proxyUrl = fullProxyUrl;
+              media.recommendedUrl = fullProxyUrl;
+              media.streamUrl = fullProxyUrl;
+              hls.loadSource(fullProxyUrl);
+              if (resumeAt > 0) {
+                hls.once(Hls.Events.MANIFEST_PARSED, () => {
+                  try { video.currentTime = resumeAt; } catch {}
+                });
+              }
+              return;
+            }
           }
           fatalRecoveries++;
           if (fatalRecoveries <= 2 && data.type === Hls.ErrorTypes.NETWORK_ERROR) {

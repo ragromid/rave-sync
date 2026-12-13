@@ -17,12 +17,15 @@ const vidsrc = require('./src/vidsrc');
 const origsubs = require('./src/origsubs');
 const availability = require('./src/availability');
 const webPush = require('./src/push');
+const streamProxyHelper = require('./src/streamProxyHelper');
 const {
+  APP_SECRET,
   getOrCreateLocalSecret,
   timingSafeStringEqual,
   isSafeImageUrl,
   assertSafePublicUrl,
   safeFetchPublic,
+  safeStreamPublic,
   signStreamProxy,
   verifyStreamProxySignature,
   createRateLimiter
@@ -1995,13 +1998,65 @@ app.post('/api/rezka/stream', async (req, res) => {
   }
 });
 
-// Smart HLS (.m3u8) & MP4 Range Stream Proxy with HMAC signature, SSRF validation & backpressure
+// Smart HLS (.m3u8) & MP4 Range Stream Proxy with HMAC signature, SSRF validation,
+// Keep-Alive connection pooling, direct CDN segment offloading, multi-worker pool & Watch Party micro-cache
 const PROXY_ALLOWED_REQ_HEADERS = new Set(['user-agent', 'referer', 'origin', 'accept', 'accept-language']);
+const STREAM_PROXY_DIRECT_SEGMENTS = !/^(0|false|off|no)$/i.test(String(process.env.STREAM_PROXY_DIRECT_SEGMENTS || '1').trim());
+const STREAM_PROXY_WORKERS = streamProxyHelper.parseStreamProxyWorkers(process.env.STREAM_PROXY_WORKERS || '');
+const STREAM_PROXY_WORKER_SECRET = String(process.env.STREAM_PROXY_WORKER_SECRET || '').trim() || APP_SECRET;
+const STREAM_PROXY_CACHE_MB = Math.max(0, Math.min(256, parseInt(process.env.STREAM_PROXY_CACHE_MB ?? '48', 10) || 0));
+
+const directCorsProber = streamProxyHelper.createDirectCorsProber({
+  ttlMs: 15 * 60 * 1000,
+  timeoutMs: 1500,
+  maxOrigins: 500
+});
+
+const segmentMicroCache = new streamProxyHelper.SegmentMicroCache({
+  maxBytes: STREAM_PROXY_CACHE_MB * 1024 * 1024,
+  maxItemBytes: 6 * 1024 * 1024,
+  ttlMs: 30000
+});
+
+function collectNodeStream(stream, maxBytes = 25 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    stream.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        stream.destroy(new Error('Upstream text response too large'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    stream.on('end', () => resolve(Buffer.concat(chunks, total)));
+    stream.on('error', reject);
+  });
+}
+
 app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
+  const upstreamController = new AbortController();
+  let connectTimer = null;
+  let upstreamDestroy = null;
+  const onClientAbort = () => {
+    if (res.writableEnded) return;
+    if (connectTimer) clearTimeout(connectTimer);
+    try { upstreamController.abort(); } catch {}
+    if (upstreamDestroy) {
+      try { upstreamDestroy(); } catch {}
+    }
+  };
+  const cleanupAbort = () => {
+    if (connectTimer) clearTimeout(connectTimer);
+    res.off('close', onClientAbort);
+  };
+
   try {
     const targetUrl = String(req.query.url || '');
     const rawHeadersParam = typeof req.query.headers === 'string' ? req.query.headers : '';
     const sig = String(req.query.sig || '');
+    const forceProxySegments = String(req.query.seg || '').toLowerCase() === 'proxy';
 
     if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
       return res.status(400).send('Invalid stream URL');
@@ -2030,6 +2085,45 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       ? customHeaders['X-Oulo-Quality'].trim()
       : '';
 
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Expose-Headers', 'X-Oulo-Seg-Mode, X-Oulo-Proxy-Cache');
+
+    // Fast path: Watch Party RAM micro-cache & single-flight coalescing for identical HLS segments
+    const looksLikePlaylistOrSub =
+      customHeaders['X-Oulo-Sub'] === '1' ||
+      /\.(?:m3u8?|vtt|srt)(\?|$)|\/manifests\/|manifest\.php|\/__stream\/hls/i.test(targetUrl);
+    const canUseSegCache =
+      segmentMicroCache.enabled &&
+      !req.headers.range &&
+      !looksLikePlaylistOrSub &&
+      !/\.mp4(\?|$)/i.test(targetUrl);
+    const segCacheKey = canUseSegCache ? `${targetUrl}|${rawHeadersParam}` : '';
+
+    if (canUseSegCache) {
+      const hit = segmentMicroCache.get(segCacheKey);
+      if (hit) {
+        res.status(hit.status);
+        res.setHeader('Content-Type', hit.contentType);
+        res.setHeader('Content-Length', String(hit.body.length));
+        res.setHeader('Cache-Control', 'public, max-age=180');
+        res.setHeader('X-Oulo-Proxy-Cache', 'HIT');
+        return res.end(hit.body);
+      }
+      const pending = segmentMicroCache.getInflight(segCacheKey);
+      if (pending) {
+        const coalesced = await pending.catch(() => null);
+        if (coalesced && coalesced.body) {
+          if (res.writableEnded || res.destroyed) return;
+          res.status(coalesced.status);
+          res.setHeader('Content-Type', coalesced.contentType);
+          res.setHeader('Content-Length', String(coalesced.body.length));
+          res.setHeader('Cache-Control', 'public, max-age=180');
+          res.setHeader('X-Oulo-Proxy-Cache', 'COALESCED');
+          return res.end(coalesced.body);
+        }
+      }
+    }
+
     const fetchHeaders = {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       'Accept': '*/*'
@@ -2053,37 +2147,37 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       fetchHeaders['Range'] = req.headers.range;
     }
 
-    // Use a headers-only connect timeout so long-running MP4 video streams are NEVER aborted mid-playback after 25s
-    const upstreamController = new AbortController();
-    const connectTimer = setTimeout(() => upstreamController.abort(new Error('Upstream response timeout')), 20000);
-    const onClientAbort = () => {
-      if (res.writableEnded) return;
-      clearTimeout(connectTimer);
-      try { upstreamController.abort(); } catch {}
-    };
+    // Headers-only connect timeout so long-running MP4 video streams are NEVER aborted mid-playback
+    connectTimer = setTimeout(() => upstreamController.abort(new Error('Upstream response timeout')), 20000);
     res.on('close', onClientAbort);
 
     let upstream;
     let finalTargetUrl;
     try {
-      const fetched = await safeFetchPublic(targetUrl, {
+      upstream = await safeStreamPublic(targetUrl, {
         headers: fetchHeaders,
         signal: upstreamController.signal
       }, { allowHttp: true, maxRedirects: 5 });
-      upstream = fetched.response;
-      finalTargetUrl = fetched.finalUrl;
+      finalTargetUrl = upstream.finalUrl;
+      upstreamDestroy = upstream.destroy;
     } finally {
-      clearTimeout(connectTimer);
+      if (connectTimer) {
+        clearTimeout(connectTimer);
+        connectTimer = null;
+      }
     }
 
     if (rezka.isKnownStubStreamUrl && rezka.isKnownStubStreamUrl(finalTargetUrl)) {
+      if (upstream.stream) upstream.stream.resume();
+      cleanupAbort();
       return res.status(404).json({ error: 'Этого фильма нет на данном источнике' });
     }
     if (kinogo.isAdUrl && kinogo.isAdUrl(finalTargetUrl)) {
+      if (upstream.stream) upstream.stream.resume();
+      cleanupAbort();
       return res.status(403).json({ error: 'Заблокировано блокировщиком рекламы' });
     }
 
-    res.setHeader('Access-Control-Allow-Origin', '*');
     const contentType = upstream.headers.get('content-type') || '';
 
     // Handle VTT / SRT / .gz subtitle proxy (unzips .gz, decodes CP1251/CP1254/UTF-8, strips ads, converts to WebVTT)
@@ -2093,8 +2187,13 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       /subencoding-stremio-utf8|dl\.opensubtitles\.org/i.test(finalTargetUrl);
 
     if (isSubtitle) {
-      if (!upstream.ok) return res.status(upstream.status).send('Subtitle unavailable');
-      const rawBuf = Buffer.from(await upstream.arrayBuffer());
+      if (!upstream.ok) {
+        if (upstream.stream) upstream.stream.resume();
+        cleanupAbort();
+        return res.status(upstream.status).send('Subtitle unavailable');
+      }
+      const rawBuf = await collectNodeStream(upstream.stream, 10 * 1024 * 1024);
+      cleanupAbort();
       const encHint = customHeaders['X-Oulo-Sub-Enc'] || '';
       const langHint = customHeaders['X-Oulo-Sub-Lang'] || '';
       const vttText = origsubs.decodeAndConvertSubtitle
@@ -2111,7 +2210,8 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       /\.m3u8?(\?|$)|\/manifests\/|manifest\.php|\/__stream\/hls/i.test(finalTargetUrl);
 
     if (isM3u8) {
-      const buf = Buffer.from(await upstream.arrayBuffer());
+      const buf = await collectNodeStream(upstream.stream, 25 * 1024 * 1024);
+      cleanupAbort();
       let text = buf.toString('utf8');
       if (text.trim().startsWith('#EXTM3U')) {
         if (rezka.isKnownStubPlaylist && rezka.isKnownStubPlaylist(text)) {
@@ -2129,44 +2229,45 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
         if (requestedQuality && kinogo.filterQualityInMasterM3u8) {
           text = kinogo.filterQualityInMasterM3u8(text, requestedQuality);
         }
-        const baseUrl = new URL(finalTargetUrl);
 
         const keepSignedQuery = !!(customHeaders && customHeaders['X-Oulo-Keep-Query'] === '1');
-        const resolveAndWrap = (uri) => {
-          try {
-            const parsedAbs = new URL(uri.trim(), baseUrl);
-            if (keepSignedQuery && !parsedAbs.search && !uri.includes('?') && baseUrl.search) {
-              parsedAbs.search = baseUrl.search;
-            }
-            const abs = parsedAbs.toString();
-            const q = new URLSearchParams();
-            q.set('url', abs);
-            if (rawHeadersParam) q.set('headers', rawHeadersParam);
-            q.set('sig', signStreamProxy(abs, rawHeadersParam));
-            return `/api/stream-proxy?${q.toString()}`;
-          } catch {
-            return uri;
-          }
-        };
 
-        const rewritten = text
-          .split(/\r?\n/)
-          .map(line => {
-            const trimmed = line.trim();
-            if (!trimmed) return line;
-            if (trimmed.startsWith('#')) {
-              return line.replace(/URI="([^"]+)"/g, (_, u) => `URI="${resolveAndWrap(u)}"`);
-            }
-            return resolveAndWrap(trimmed);
-          })
-          .join('\n');
+        // Path 1: Probe CDN CORS once per origin (cached 15m) to let browsers fetch heavy .ts/.m4s directly
+        let directAllowed = false;
+        if (STREAM_PROXY_DIRECT_SEGMENTS && !forceProxySegments) {
+          const sampleSegUrl = streamProxyHelper.extractFirstEligibleSegmentUrl(
+            text,
+            finalTargetUrl,
+            customHeaders,
+            keepSignedQuery
+          );
+          if (sampleSegUrl) {
+            const probeOrigin = (req.headers.origin && /^https?:\/\//i.test(req.headers.origin))
+              ? req.headers.origin
+              : (process.env.PUBLIC_ORIGIN || 'https://oulo.duckdns.org');
+            directAllowed = await directCorsProber.probe(sampleSegUrl, probeOrigin, safeFetchPublic);
+          }
+        }
+
+        const { rewritten, segMode } = streamProxyHelper.rewriteM3u8Playlist({
+          text,
+          finalTargetUrl,
+          rawHeadersParam,
+          customHeaders,
+          signLocalFn: signStreamProxy,
+          directAllowed,
+          forceProxySegments,
+          workers: STREAM_PROXY_WORKERS,
+          workerSecret: STREAM_PROXY_WORKER_SECRET
+        });
 
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
         res.setHeader('Cache-Control', 'public, max-age=15');
+        res.setHeader('X-Oulo-Seg-Mode', segMode);
         return res.status(200).send(rewritten);
       }
 
-      // Not an #EXTM3U playlist: send the already-buffered bytes instead of re-reading consumed upstream.body!
+      // Not an #EXTM3U playlist: send the already-buffered bytes
       res.status(upstream.status);
       if (contentType) res.setHeader('Content-Type', contentType);
       res.setHeader('Content-Length', String(buf.length));
@@ -2176,7 +2277,7 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       return res.end(buf);
     }
 
-    // Binary stream (MP4, TS segment, AAC, WebVTT, etc.) with proper backpressure via stream.pipeline
+    // Binary stream (MP4, TS segment, AAC, etc.) with Keep-Alive connection reuse & zero-delay streaming
     const contentLenNum = parseInt(upstream.headers.get('content-length') || '0', 10) || 0;
     const isSmallChunk = contentLenNum > 0 && contentLenNum <= 25 * 1024 * 1024;
     const isCacheableSegment =
@@ -2187,7 +2288,7 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
         (isSmallChunk && !/\.mp4(\?|$)/i.test(finalTargetUrl))
       );
 
-    // If client did not send a Range header and upstream returned a complete small HLS segment with 206, normalize to 200 so Nginx caches it across all room viewers
+    // Normalize 206 without client Range to 200 so Nginx/micro-cache shares it cleanly across room viewers
     const outStatus = (isCacheableSegment && upstream.status === 206) ? 200 : upstream.status;
     res.status(outStatus);
     const forwardHeaders = outStatus === 200
@@ -2207,25 +2308,77 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
       res.setHeader('X-Accel-Buffering', 'no');
     }
 
-    if (!upstream.body) {
-      res.off('close', onClientAbort);
+    if (!upstream.stream) {
+      cleanupAbort();
       return res.end();
     }
-    const nodeStream = Readable.fromWeb(upstream.body);
+
+    // Stream straight through via Keep-Alive Node IncomingMessage; optionally tee small HLS segments into RAM micro-cache
+    const shouldTeeToCache =
+      canUseSegCache &&
+      isCacheableSegment &&
+      outStatus === 200 &&
+      contentLenNum > 0 &&
+      contentLenNum <= segmentMicroCache.maxItemBytes &&
+      !segmentMicroCache.getInflight(segCacheKey);
+
+    let teeChunks = null;
+    let teeBytes = 0;
+    let resolveInflight = null;
+    if (shouldTeeToCache) {
+      teeChunks = [];
+      const inflightPromise = new Promise((r) => { resolveInflight = r; });
+      segmentMicroCache.setInflight(segCacheKey, inflightPromise);
+      res.setHeader('X-Oulo-Proxy-Cache', 'MISS');
+      upstream.stream.on('data', (chunk) => {
+        if (!teeChunks) return;
+        teeBytes += chunk.length;
+        if (teeBytes > segmentMicroCache.maxItemBytes) {
+          teeChunks = null;
+          return;
+        }
+        teeChunks.push(chunk);
+      });
+    }
+
+    const finishInflight = (entry) => {
+      if (shouldTeeToCache) {
+        segmentMicroCache.deleteInflight(segCacheKey);
+        if (resolveInflight) {
+          resolveInflight(entry || null);
+          resolveInflight = null;
+        }
+      }
+    };
+
+    const nodeStream = upstream.stream;
     const onStreamClose = () => {
       if (!res.writableEnded) {
         nodeStream.destroy();
       }
     };
     res.on('close', onStreamClose);
-    pipeline(nodeStream, res, () => {
-      res.off('close', onClientAbort);
+    pipeline(nodeStream, res, (pipeErr) => {
+      cleanupAbort();
       res.off('close', onStreamClose);
+      if (!pipeErr && teeChunks && teeBytes > 0 && (!contentLenNum || teeBytes === contentLenNum)) {
+        const bodyBuf = Buffer.concat(teeChunks, teeBytes);
+        const cachedEntry = {
+          status: outStatus,
+          contentType: contentType || 'application/octet-stream',
+          body: bodyBuf
+        };
+        segmentMicroCache.set(segCacheKey, cachedEntry);
+        finishInflight(cachedEntry);
+      } else {
+        finishInflight(null);
+      }
       if (!res.writableEnded) {
         try { res.end(); } catch {}
       }
     });
   } catch (e) {
+    cleanupAbort();
     if (!res.headersSent) {
       const status = /запрещ|подпис|некоррект/i.test(e.message || '') ? 403 : 502;
       res.status(status).send('Stream proxy error: ' + e.message);
