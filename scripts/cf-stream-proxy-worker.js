@@ -114,10 +114,44 @@ function corsHeaders(extra = {}) {
   return {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-    'Access-Control-Allow-Headers': 'Range, Origin, Accept',
-    'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Content-Type, Accept-Ranges',
+    'Access-Control-Allow-Headers': 'Range, If-Range, Origin, Accept',
+    'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Content-Type, Accept-Ranges, ETag, X-Oulo-Worker',
+    'Vary': 'Origin, Range',
     ...extra
   };
+}
+
+function isAllowedTargetUrl(parsed) {
+  return (
+    (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+    !parsed.username &&
+    !parsed.password &&
+    !isBlockedHost(parsed.hostname)
+  );
+}
+
+async function fetchWithSafeRedirects(initialUrl, init, maxRedirects = 5) {
+  let current = initialUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const res = await fetch(current.toString(), { ...init, redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) return res;
+      let nextUrl;
+      try {
+        nextUrl = new URL(loc, current);
+      } catch {
+        return new Response('Invalid redirect URL', { status: 502, headers: corsHeaders() });
+      }
+      if (!isAllowedTargetUrl(nextUrl)) {
+        return new Response('Blocked redirect target', { status: 403, headers: corsHeaders() });
+      }
+      current = nextUrl;
+      continue;
+    }
+    return res;
+  }
+  return new Response('Too many redirects', { status: 502, headers: corsHeaders() });
 }
 
 export default {
@@ -129,12 +163,20 @@ export default {
       return new Response('Method not allowed', { status: 405, headers: corsHeaders() });
     }
 
+    const reqUrl = new URL(request.url);
+    if (reqUrl.pathname === '/health') {
+      const configured = Boolean(String(env?.STREAM_PROXY_SECRET || '').trim());
+      return new Response(
+        JSON.stringify({ ok: configured, service: 'oulo-stream-proxy-worker', version: 'oulo_147' }),
+        { status: configured ? 200 : 500, headers: corsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }) }
+      );
+    }
+
     const secret = String(env?.STREAM_PROXY_SECRET || '').trim();
     if (!secret) {
       return new Response('Worker misconfigured: missing STREAM_PROXY_SECRET', { status: 500, headers: corsHeaders() });
     }
 
-    const reqUrl = new URL(request.url);
     const targetUrl = reqUrl.searchParams.get('url') || '';
     const rawHeadersParam = reqUrl.searchParams.get('headers') || '';
     const sig = reqUrl.searchParams.get('sig') || '';
@@ -146,10 +188,7 @@ export default {
       return new Response('Invalid stream URL', { status: 400, headers: corsHeaders() });
     }
 
-    if ((parsedTarget.protocol !== 'https:' && parsedTarget.protocol !== 'http:') ||
-        parsedTarget.username ||
-        parsedTarget.password ||
-        isBlockedHost(parsedTarget.hostname)) {
+    if (!isAllowedTargetUrl(parsedTarget)) {
       return new Response('Blocked target URL', { status: 403, headers: corsHeaders() });
     }
 
@@ -180,18 +219,19 @@ export default {
 
     const range = request.headers.get('range');
     if (range) outHeaders.set('Range', range);
+    const ifRange = request.headers.get('if-range');
+    if (ifRange) outHeaders.set('If-Range', ifRange);
 
     let upstream;
     try {
-      upstream = await fetch(parsedTarget.toString(), {
+      upstream = await fetchWithSafeRedirects(parsedTarget, {
         method: request.method,
         headers: outHeaders,
-        redirect: 'follow',
         cf: {
           cacheEverything: !range,
           cacheTtlByStatus: { '200-299': 180, '404': 5, '500-599': 0 }
         }
-      });
+      }, 5);
     } catch (err) {
       return new Response(`Upstream error: ${err?.message || 'fetch failed'}`, { status: 502, headers: corsHeaders() });
     }
@@ -201,6 +241,9 @@ export default {
     for (const k of copyKeys) {
       const v = upstream.headers.get(k);
       if (v) respHeaders.set(k, v);
+    }
+    if (!respHeaders.has('accept-ranges') && (range || upstream.status === 206 || /video\/mp4/i.test(respHeaders.get('content-type') || ''))) {
+      respHeaders.set('Accept-Ranges', 'bytes');
     }
     respHeaders.set('Cache-Control', range ? 'no-store' : 'public, max-age=180');
     respHeaders.set('X-Oulo-Worker', '1');

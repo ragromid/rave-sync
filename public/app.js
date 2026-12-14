@@ -5071,6 +5071,7 @@
       if (state.z01.qualities[matchedQ]) {
         resolved.url = state.z01.qualities[matchedQ].raw || resolved.url;
         resolved.proxyUrl = state.z01.qualities[matchedQ].proxy || resolved.proxyUrl;
+        resolved.workerUrl = state.z01.qualities[matchedQ].worker || resolved.workerUrl || '';
         resolved.recommendedUrl = state.proxyMode === 'off'
           ? resolved.url
           : (needsProxy ? (resolved.proxyUrl || resolved.url) : resolved.url);
@@ -5103,6 +5104,7 @@
         needsProxy: isYoutubeResolved ? false : needsProxy,
         rawUrl: resolved.url,
         proxyUrl: isYoutubeResolved ? '' : resolved.proxyUrl,
+        workerUrl: isYoutubeResolved ? '' : (resolved.workerUrl || ''),
         recommendedUrl: resolved.recommendedUrl,
         streamUrl,
         youtubeId: isYoutubeResolved ? resolved.youtubeId : '',
@@ -5433,6 +5435,7 @@
 
               state.room.media.rawUrl = qObj.raw;
               state.room.media.proxyUrl = qObj.proxy;
+              state.room.media.workerUrl = qObj.worker || '';
               state.room.media.recommendedUrl = nextRecommended;
               state.room.media.quality = qk;
               state.room.media.streamType = isHlsUrl ? 'hls' : 'mp4';
@@ -6029,27 +6032,54 @@
     };
 
     const attachNativeStream = () => {
-      video.src = streamUrl;
+      const appendForceProxySeg = (u) => {
+        if (!u || !u.includes('/api/stream-proxy') || /[?&]seg=proxy\b/i.test(u)) return u || '';
+        return `${u}${u.includes('?') ? '&' : '?'}seg=proxy`;
+      };
+      const preferWorker = !isHls && Boolean(media.workerUrl) && state.proxyMode !== 'off';
+      const initialUrl = preferWorker ? media.workerUrl : streamUrl;
+      const fallbackLocalProxyUrl = media.proxyUrl ? appendForceProxySeg(media.proxyUrl) : '';
+      let usedNativeFallback = false;
+
+      const triggerNativeFallback = (timeoutMsg) => {
+        if (!usedNativeFallback && fallbackLocalProxyUrl && video.src !== new URL(fallbackLocalProxyUrl, window.location.origin).href) {
+          usedNativeFallback = true;
+          const resumeAt = Number.isFinite(video.currentTime) && video.currentTime > 1 ? video.currentTime : 0;
+          media.workerUrl = '';
+          media.proxyUrl = fallbackLocalProxyUrl;
+          media.recommendedUrl = fallbackLocalProxyUrl;
+          media.streamUrl = fallbackLocalProxyUrl;
+          video.addEventListener('error', () => {
+            clearTimeout(state.streamStartWatchdog);
+            if (!tryFallbackToNextBalancer()) {
+              setPlayerOverlay(true, false, 'Не удалось воспроизвести поток. Попробуйте другой источник.');
+            }
+          }, { once: true });
+          if (resumeAt > 0) {
+            video.addEventListener('loadedmetadata', () => {
+              try { video.currentTime = resumeAt; } catch {}
+            }, { once: true });
+          }
+          video.src = fallbackLocalProxyUrl;
+          video.load();
+          return;
+        }
+        if (!tryFallbackToNextBalancer()) {
+          setPlayerOverlay(true, false, timeoutMsg || 'Не удалось воспроизвести поток. Попробуйте другой источник.');
+        }
+      };
+
+      video.src = initialUrl;
       video.addEventListener('loadedmetadata', onLoaded, { once: true });
       video.addEventListener('error', () => {
         clearTimeout(state.streamStartWatchdog);
-        if (media.proxyUrl && video.src !== new URL(media.proxyUrl, window.location.origin).href) {
-          media.recommendedUrl = media.proxyUrl;
-          media.streamUrl = media.proxyUrl;
-          video.src = media.proxyUrl;
-          video.load();
-        } else if (!tryFallbackToNextBalancer()) {
-          setPlayerOverlay(true, false, 'Не удалось воспроизвести поток. Попробуйте другой источник.');
-        }
+        triggerNativeFallback('Не удалось воспроизвести поток. Попробуйте другой источник.');
       }, { once: true });
       state.streamStartWatchdog = setTimeout(() => {
         if (streamReady || state.loadedStreamKey !== loadKeyForWatchdog || video.readyState >= 1) return;
-        if (!triedStartupFallback && media.proxyUrl && video.src !== new URL(media.proxyUrl, window.location.origin).href) {
+        if (!triedStartupFallback) {
           triedStartupFallback = true;
-          media.recommendedUrl = media.proxyUrl;
-          media.streamUrl = media.proxyUrl;
-          video.src = media.proxyUrl;
-          video.load();
+          triggerNativeFallback('Источник слишком долго не отвечает. Выберите другой источник.');
         } else if (!tryFallbackToNextBalancer()) {
           setPlayerOverlay(true, false, 'Источник слишком долго не отвечает. Выберите другой источник.');
         }

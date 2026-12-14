@@ -3,9 +3,11 @@
 const crypto = require('crypto');
 
 const PROXY_MANDATORY_URL_RE = /srcIp=|werkecdn|rstprgapipt|okcdn|vkvd|geosaitebi/i;
+const IP_BOUND_URL_RE = /srcIp=/i;
 const PLAYLIST_URI_RE = /\.m3u8?(\?|$)|\/manifests\/|manifest\.php|\/__stream\/hls/i;
 const KEY_OR_SUB_URI_RE = /\.(?:key|vtt|srt)(\?|$)/i;
 const DIRECT_SEGMENT_EXT_RE = /\.(?:ts|m4s|m4a|m4v|aac|mp4|fmp4|cmfv|cmfa|webm|ogg|mp3)(\?|$)/i;
+const WORKER_MEDIA_EXT_RE = /\.(?:mp4|webm|mkv|mov|m4v|m4a|ts|m4s|fmp4|cmfv|cmfa|aac|mp3|ogg)(\?|$)/i;
 
 /**
  * Determines whether a resolved absolute URI inside an HLS playlist is structurally eligible
@@ -33,6 +35,30 @@ function isSegmentEligibleForDirect(absUrl, customHeaders = {}) {
   if (customHeaders && customHeaders['X-Oulo-Sp']) return false;
 
   return true;
+}
+
+/**
+ * Determines whether a media stream URL (MP4/WebM/MKV/TS/M4S) can be offloaded to an external
+ * proxy worker (e.g. Cloudflare Worker or secondary VPS).
+ * Playlists (.m3u8), subtitles (.vtt/.srt), encryption keys, dynamic X-Oulo-Sp headers, and
+ * IP-bound links (srcIp=) must stay on the local VPS proxy.
+ */
+function isMediaEligibleForWorker(rawUrl, customHeaders = {}, { treatAsBinary = false } = {}) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+  if (parsed.username || parsed.password) return false;
+
+  if (PLAYLIST_URI_RE.test(rawUrl) || KEY_OR_SUB_URI_RE.test(rawUrl)) return false;
+  if (IP_BOUND_URL_RE.test(rawUrl)) return false;
+  if (customHeaders && (customHeaders['X-Oulo-Sub'] === '1' || customHeaders['X-Oulo-Sp'])) return false;
+
+  return treatAsBinary || WORKER_MEDIA_EXT_RE.test(rawUrl);
 }
 
 /**
@@ -141,6 +167,26 @@ function buildWorkerProxyUrl(workerBase, rawUrl, rawHeadersParam, secret) {
 }
 
 /**
+ * Selects and signs an external worker proxy URL for an eligible binary media stream (e.g. HDRezka MP4).
+ * Returns '' when offloading is disabled, forced local, or ineligible.
+ */
+function selectWorkerUrlForMedia({
+  rawUrl,
+  rawHeadersParam = '',
+  customHeaders = {},
+  workers = [],
+  workerSecret = '',
+  forceLocal = false,
+  treatAsBinary = false
+} = {}) {
+  if (forceLocal || !Array.isArray(workers) || workers.length === 0 || !workerSecret) return '';
+  if (!isMediaEligibleForWorker(rawUrl, customHeaders, { treatAsBinary })) return '';
+  const workerBase = pickWorkerForUrl(workers, rawUrl);
+  if (!workerBase) return '';
+  return buildWorkerProxyUrl(workerBase, rawUrl, rawHeadersParam, workerSecret);
+}
+
+/**
  * Rewrites an HLS (.m3u8) playlist with 3-tier bandwidth offloading:
  *  1) Direct CDN segments (when directAllowed && eligible && !forceProxySegments)
  *  2) External proxy workers (when workers[] configured and segment requires proxying)
@@ -201,7 +247,14 @@ function rewriteM3u8Playlist({
       }
 
       // Path 3: External worker proxy pool (Cloudflare Workers / secondary Oracle instance)
-      if (Array.isArray(workers) && workers.length > 0 && workerSecret) {
+      // Skip external workers for IP-bound URLs (srcIp=) or dynamic X-Oulo-Sp headers
+      if (
+        Array.isArray(workers) &&
+        workers.length > 0 &&
+        workerSecret &&
+        !IP_BOUND_URL_RE.test(abs) &&
+        !(customHeaders && customHeaders['X-Oulo-Sp'])
+      ) {
         const workerBase = pickWorkerForUrl(workers, abs);
         if (workerBase) {
           workerCount++;
@@ -445,11 +498,13 @@ class SegmentMicroCache {
 
 module.exports = {
   isSegmentEligibleForDirect,
+  isMediaEligibleForWorker,
   extractFirstEligibleSegmentUrl,
   parseStreamProxyWorkers,
   pickWorkerForUrl,
   signProxyUrlWithSecret,
   buildWorkerProxyUrl,
+  selectWorkerUrlForMedia,
   rewriteM3u8Playlist,
   createDirectCorsProber,
   SegmentMicroCache

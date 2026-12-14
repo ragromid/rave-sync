@@ -1675,6 +1675,10 @@ app.post('/api/z01/balancer', async (req, res) => {
   }
 });
 
+const STREAM_PROXY_DIRECT_SEGMENTS = !/^(0|false|off|no)$/i.test(String(process.env.STREAM_PROXY_DIRECT_SEGMENTS || '1').trim());
+const STREAM_PROXY_WORKERS = streamProxyHelper.parseStreamProxyWorkers(process.env.STREAM_PROXY_WORKERS || '');
+const STREAM_PROXY_WORKER_SECRET = String(process.env.STREAM_PROXY_WORKER_SECRET || '').trim() || APP_SECRET;
+
 function buildProxyStreamUrl(rawUrl, headers) {
   if (!rawUrl) return '';
   const q = new URLSearchParams();
@@ -1686,6 +1690,19 @@ function buildProxyStreamUrl(rawUrl, headers) {
   }
   q.set('sig', signStreamProxy(rawUrl, headersJson));
   return `/api/stream-proxy?${q.toString()}`;
+}
+
+function buildWorkerMediaUrl(rawUrl, headers, treatAsBinary = false) {
+  if (!rawUrl || STREAM_PROXY_WORKERS.length === 0 || !STREAM_PROXY_WORKER_SECRET) return '';
+  const rawHeadersParam = headers && Object.keys(headers).length > 0 ? JSON.stringify(headers) : '';
+  return streamProxyHelper.selectWorkerUrlForMedia({
+    rawUrl,
+    rawHeadersParam,
+    customHeaders: headers || {},
+    workers: STREAM_PROXY_WORKERS,
+    workerSecret: STREAM_PROXY_WORKER_SECRET,
+    treatAsBinary
+  });
 }
 
 app.post('/api/z01/resolve', async (req, res) => {
@@ -1760,10 +1777,13 @@ app.post('/api/z01/resolve', async (req, res) => {
     }
 
     if (Object.keys(proxiedQualities).length === 0) {
+      const treatAsBin = resolved.streamType === 'mp4';
       for (const [qk, qv] of Object.entries(resolved.qualities || {})) {
+        const wUrl = buildWorkerMediaUrl(qv, resolved.headers, treatAsBin);
         proxiedQualities[qk] = {
           raw: qv,
-          proxy: buildProxyStreamUrl(qv, resolved.headers)
+          proxy: buildProxyStreamUrl(qv, resolved.headers),
+          ...(wUrl ? { worker: wUrl } : {})
         };
       }
     }
@@ -1823,11 +1843,13 @@ app.post('/api/z01/resolve', async (req, res) => {
         };
       });
 
+    const workerUrl = buildWorkerMediaUrl(resolved.url, resolved.headers, resolved.streamType === 'mp4');
     res.json({
       ...resolved,
       defaultSubtitle: defaultSub,
       subtitles: proxiedSubtitles,
       proxyUrl,
+      ...(workerUrl ? { workerUrl } : {}),
       proxiedQualities,
       recommendedUrl: needsProxy ? proxyUrl : resolved.url
     });
@@ -1946,17 +1968,21 @@ app.get('/api/rezka/stream', async (req, res) => {
     });
 
     const proxyUrl = buildProxyStreamUrl(resolved.primaryUrl, resolved.headers);
+    const workerUrl = buildWorkerMediaUrl(resolved.primaryUrl, resolved.headers, false);
     const proxiedQualities = {};
     for (const [qk, qv] of Object.entries(resolved.qualities || {})) {
+      const wUrl = buildWorkerMediaUrl(qv, resolved.headers, false);
       proxiedQualities[qk] = {
         raw: qv,
-        proxy: buildProxyStreamUrl(qv, resolved.headers)
+        proxy: buildProxyStreamUrl(qv, resolved.headers),
+        ...(wUrl ? { worker: wUrl } : {})
       };
     }
 
     res.json({
       ...resolved,
       proxyUrl,
+      ...(workerUrl ? { workerUrl } : {}),
       proxiedQualities,
       recommendedUrl: proxyUrl
     });
@@ -1979,17 +2005,21 @@ app.post('/api/rezka/stream', async (req, res) => {
     });
 
     const proxyUrl = buildProxyStreamUrl(resolved.primaryUrl, resolved.headers);
+    const workerUrl = buildWorkerMediaUrl(resolved.primaryUrl, resolved.headers, false);
     const proxiedQualities = {};
     for (const [qk, qv] of Object.entries(resolved.qualities || {})) {
+      const wUrl = buildWorkerMediaUrl(qv, resolved.headers, false);
       proxiedQualities[qk] = {
         raw: qv,
-        proxy: buildProxyStreamUrl(qv, resolved.headers)
+        proxy: buildProxyStreamUrl(qv, resolved.headers),
+        ...(wUrl ? { worker: wUrl } : {})
       };
     }
 
     res.json({
       ...resolved,
       proxyUrl,
+      ...(workerUrl ? { workerUrl } : {}),
       proxiedQualities,
       recommendedUrl: proxyUrl
     });
@@ -2001,9 +2031,6 @@ app.post('/api/rezka/stream', async (req, res) => {
 // Smart HLS (.m3u8) & MP4 Range Stream Proxy with HMAC signature, SSRF validation,
 // Keep-Alive connection pooling, direct CDN segment offloading, multi-worker pool & Watch Party micro-cache
 const PROXY_ALLOWED_REQ_HEADERS = new Set(['user-agent', 'referer', 'origin', 'accept', 'accept-language']);
-const STREAM_PROXY_DIRECT_SEGMENTS = !/^(0|false|off|no)$/i.test(String(process.env.STREAM_PROXY_DIRECT_SEGMENTS || '1').trim());
-const STREAM_PROXY_WORKERS = streamProxyHelper.parseStreamProxyWorkers(process.env.STREAM_PROXY_WORKERS || '');
-const STREAM_PROXY_WORKER_SECRET = String(process.env.STREAM_PROXY_WORKER_SECRET || '').trim() || APP_SECRET;
 const STREAM_PROXY_CACHE_MB = Math.max(0, Math.min(256, parseInt(process.env.STREAM_PROXY_CACHE_MB ?? '48', 10) || 0));
 
 const directCorsProber = streamProxyHelper.createDirectCorsProber({
@@ -2087,6 +2114,25 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
 
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Expose-Headers', 'X-Oulo-Seg-Mode, X-Oulo-Proxy-Cache');
+
+    // Path 3 for binary streams (MP4/WebM/MKV/TS/M4S, e.g. HDRezka MP4 Range):
+    // Redirect directly to external proxy worker pool unless caller explicitly forced local (&seg=proxy)
+    if (!forceProxySegments && STREAM_PROXY_WORKERS.length > 0 && STREAM_PROXY_WORKER_SECRET) {
+      const workerRedirectUrl = streamProxyHelper.selectWorkerUrlForMedia({
+        rawUrl: targetUrl,
+        rawHeadersParam,
+        customHeaders,
+        workers: STREAM_PROXY_WORKERS,
+        workerSecret: STREAM_PROXY_WORKER_SECRET,
+        forceLocal: forceProxySegments
+      });
+      if (workerRedirectUrl) {
+        cleanupAbort();
+        res.setHeader('X-Oulo-Seg-Mode', 'workers');
+        res.setHeader('Cache-Control', 'no-store');
+        return res.redirect(302, workerRedirectUrl);
+      }
+    }
 
     // Fast path: Watch Party RAM micro-cache & single-flight coalescing for identical HLS segments
     const looksLikePlaylistOrSub =
