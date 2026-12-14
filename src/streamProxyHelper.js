@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 
 const PROXY_MANDATORY_URL_RE = /srcIp=|werkecdn|rstprgapipt|okcdn|vkvd|geosaitebi/i;
-const IP_BOUND_URL_RE = /srcIp=/i;
+const IP_BOUND_URL_RE = /srcIp=|voidboost\.|okcdn\.|vkvd\d*\./i;
 const PLAYLIST_URI_RE = /\.m3u8?(\?|$)|\/manifests\/|manifest\.php|\/__stream\/hls/i;
 const KEY_OR_SUB_URI_RE = /\.(?:key|vtt|srt)(\?|$)/i;
 const DIRECT_SEGMENT_EXT_RE = /\.(?:ts|m4s|m4a|m4v|aac|mp4|fmp4|cmfv|cmfa|webm|ogg|mp3)(\?|$)/i;
