@@ -9500,6 +9500,10 @@ body.in-room-view .fx-particles-canvas.active {
 body.in-room-view .fx-viewport-layers {
   opacity: 1;
 }
+body.tv-mode .fx-particles-canvas,
+body.tv-mode .fx-viewport-layers {
+  display: none !important;
+}
 
 /* 1. Volumetric Cinema Projector Beam (subtle overhead light cone tinted to live scene color) */
 .fx-projector-beam {
@@ -9553,95 +9557,18 @@ body.in-room-view .fx-viewport-layers {
   transition: opacity 0.09s ease-out;
 }
 
-/* 3. Ultra-Fast GPU Edge-to-Screen Shockwave (ZERO backdrop-filter, ZERO mix-blend-mode, ZERO box-shadow blur — pure scale3d + opacity) */
-@keyframes ouloShockwaveRefract {
+/* 3. Explosion Shockwave Ring (expands cleanly from behind player frame into cinema void) */
+@keyframes ouloShockwaveExpand {
   0% {
-    opacity: 0;
-    transform: scale3d(0.99, 0.99, 1);
+    opacity: 0.78;
+    transform: translate3d(-50%, -50%, 0) scale(0.86);
   }
-  10% {
-    opacity: calc(var(--fx-sw-op, 0.96) * 0.92);
-    transform: scale3d(1.03, 1.04, 1);
-  }
-  58% {
-    opacity: calc(var(--fx-sw-op, 0.96) * 0.46);
-    transform: scale3d(calc(1 + (var(--fx-sw-reach-x, 1.75) - 1) * 0.66), calc(1 + (var(--fx-sw-reach-y, 1.85) - 1) * 0.66), 1);
+  45% {
+    opacity: 0.46;
   }
   100% {
     opacity: 0;
-    transform: scale3d(var(--fx-sw-reach-x, 1.75), var(--fx-sw-reach-y, 1.85), 1);
-  }
-}
-@keyframes ouloShockwaveRipple {
-  0% {
-    opacity: 0;
-    transform: scale3d(0.99, 0.99, 1);
-  }
-  14% {
-    opacity: calc(var(--fx-sw-op, 0.96) * 0.68);
-    transform: scale3d(1.04, 1.05, 1);
-  }
-  64% {
-    opacity: calc(var(--fx-sw-op, 0.96) * 0.3);
-    transform: scale3d(calc(1 + (var(--fx-sw-reach-x, 1.75) - 1) * 0.72), calc(1 + (var(--fx-sw-reach-y, 1.85) - 1) * 0.72), 1);
-  }
-  100% {
-    opacity: 0;
-    transform: scale3d(calc(var(--fx-sw-reach-x, 1.75) * 1.06), calc(var(--fx-sw-reach-y, 1.85) * 1.06), 1);
-  }
-}
-@keyframes ouloShockwaveCore {
-  0% {
-    opacity: 0;
-    transform: scale3d(0.99, 0.99, 1);
-  }
-  10% {
-    opacity: calc(var(--fx-sw-op, 0.96));
-    transform: scale3d(1.03, 1.04, 1);
-  }
-  44% {
-    opacity: calc(var(--fx-sw-op, 0.96) * 0.48);
-    transform: scale3d(calc(1 + (var(--fx-sw-reach-x, 1.75) - 1) * 0.48), calc(1 + (var(--fx-sw-reach-y, 1.85) - 1) * 0.48), 1);
-  }
-  100% {
-    opacity: 0;
-    transform: scale3d(calc(var(--fx-sw-reach-x, 1.75) * 0.98), calc(var(--fx-sw-reach-y, 1.85) * 0.98), 1);
-  }
-}
-@keyframes ouloShockwaveEcho {
-  0% {
-    opacity: 0;
-    transform: scale3d(0.98, 0.98, 1);
-  }
-  16% {
-    opacity: calc(var(--fx-sw-op, 0.96) * 0.62);
-    transform: scale3d(1.05, 1.07, 1);
-  }
-  58% {
-    opacity: calc(var(--fx-sw-op, 0.96) * 0.24);
-    transform: scale3d(calc(1 + (var(--fx-sw-reach-x, 1.75) - 1) * 0.74), calc(1 + (var(--fx-sw-reach-y, 1.85) - 1) * 0.74), 1);
-  }
-  100% {
-    opacity: 0;
-    transform: scale3d(calc(var(--fx-sw-reach-x, 1.75) * 1.08), calc(var(--fx-sw-reach-y, 1.85) * 1.08), 1);
-  }
-}
-@keyframes ouloShockwaveFlare {
-  0% {
-    opacity: 0;
-    transform: scale3d(0.75, 1.25, 1);
-  }
-  12% {
-    opacity: calc(var(--fx-sw-op, 0.96) * 0.85);
-    transform: scale3d(1.06, 1.02, 1);
-  }
-  44% {
-    opacity: calc(var(--fx-sw-op, 0.96) * 0.4);
-    transform: scale3d(1.34, 0.56, 1);
-  }
-  100% {
-    opacity: 0;
-    transform: scale3d(1.62, 0.14, 1);
+    transform: translate3d(-50%, -50%, 0) scale(1.48);
   }
 }
 .fx-shockwave-ring {
@@ -9650,76 +9577,16 @@ body.in-room-view .fx-viewport-layers {
   top: var(--fx-sw-y, 44vh);
   width: var(--fx-sw-w, 72vw);
   height: var(--fx-sw-h, 52vh);
-  transform: translate3d(-50%, -50%, 0);
-  pointer-events: none;
-  overflow: visible;
-  contain: layout style;
-}
-/* Primary & secondary edge-to-screen wave crests (100% GPU compositor: transform + opacity only, zero backdrop-filter!) */
-.fx-sw-refract,
-.fx-sw-ripple {
-  position: absolute;
-  inset: -4px;
-  border-radius: 22px;
+  border-radius: 36px;
+  border: 2px solid rgba(var(--fx-sw-rgb, 255, 138, 60), 0.72);
+  box-shadow:
+    0 0 42px 8px rgba(var(--fx-sw-rgb, 255, 138, 60), 0.36),
+    inset 0 0 32px 2px rgba(var(--fx-sw-rgb, 255, 138, 60), 0.22);
   opacity: 0;
-  pointer-events: none;
-  border: 2px solid rgba(255, 252, 246, 0.68);
-  background: radial-gradient(
-    ellipse 52% 52% at 50% 50%,
-    transparent 64%,
-    rgba(var(--fx-sw-rgb, 255, 128, 46), 0.16) 76%,
-    rgba(255, 252, 246, 0.28) 84%,
-    rgba(var(--fx-sw-fringe, 118, 206, 255), 0.26) 91%,
-    transparent 100%
-  );
+  transform: translate3d(-50%, -50%, 0) scale(0.86);
 }
-.fx-sw-ripple {
-  border-color: rgba(var(--fx-sw-fringe, 118, 206, 255), 0.48);
-  background: radial-gradient(
-    ellipse 52% 52% at 50% 50%,
-    transparent 66%,
-    rgba(var(--fx-sw-fringe, 118, 206, 255), 0.16) 78%,
-    rgba(var(--fx-sw-rgb, 255, 128, 46), 0.22) 86%,
-    transparent 100%
-  );
-}
-.fx-sw-core,
-.fx-sw-echo {
-  display: none;
-}
-.fx-sw-flare {
-  position: absolute;
-  left: -34%;
-  right: -34%;
-  top: 42%;
-  height: 16%;
-  border-radius: 999px;
-  opacity: 0;
-  background:
-    linear-gradient(
-      90deg,
-      transparent 0%,
-      rgba(var(--fx-sw-fringe, 118, 206, 255), 0.2) 16%,
-      rgba(var(--fx-sw-rgb, 255, 128, 46), 0.52) 34%,
-      rgba(255, 252, 246, 0.78) 50%,
-      rgba(var(--fx-sw-rgb, 255, 128, 46), 0.52) 66%,
-      rgba(var(--fx-sw-fringe, 118, 206, 255), 0.2) 84%,
-      transparent 100%
-    );
-}
-.fx-shockwave-ring.firing .fx-sw-refract,
-.fx-shockwave-ring.firing .fx-sw-ripple,
-.fx-shockwave-ring.firing .fx-sw-flare {
-  will-change: transform, opacity;
-}
-.fx-shockwave-ring.firing .fx-sw-refract {
-  animation: ouloShockwaveRefract 0.72s cubic-bezier(0.08, 0.86, 0.2, 1) forwards;
-}
-.fx-shockwave-ring.firing .fx-sw-ripple {
-  animation: ouloShockwaveRipple 0.92s cubic-bezier(0.1, 0.84, 0.22, 1) 0.14s forwards;
-}
-.fx-shockwave-ring.firing .fx-sw-flare {
-  animation: ouloShockwaveFlare 0.56s cubic-bezier(0.08, 0.92, 0.2, 1) forwards;
+.fx-shockwave-ring.firing {
+  animation: ouloShockwaveExpand 0.62s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 @media (prefers-reduced-motion: reduce) {
   .fx-shockwave-ring,
@@ -10339,7 +10206,9 @@ body.tv-mode * {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
-body.tv-mode .oulo-cursor {
+body.tv-mode .oulo-cursor,
+body.tv-mode .fx-particles-canvas,
+body.tv-mode .fx-viewport-layers {
   display: none !important;
 }
 body.tv-mode .modal-backdrop {

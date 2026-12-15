@@ -12126,135 +12126,6 @@
     const bctx = buf.getContext('2d', { alpha: false }) || buf.getContext('2d');
     if (!bctx) return;
 
-    // GPU-resident base buffer (NO willReadFrequently!) used ONLY during the ~850ms shockwave refraction pass
-    const emaBuf = document.createElement('canvas');
-    emaBuf.width = canvas.width;
-    emaBuf.height = canvas.height;
-    const ectx = emaBuf.getContext('2d', { alpha: false }) || emaBuf.getContext('2d');
-    const ambientWaves = [];
-    let waveRaf = 0;
-    let lastWaveTickAt = 0;
-    const isLowPowerAmbient = Boolean(
-      state.tvMode ||
-      (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
-      (navigator.deviceMemory && navigator.deviceMemory <= 4)
-    );
-
-    // 100% GPU-to-GPU optical wave distortion (ZERO getImageData, ZERO putImageData, ZERO backdrop-filter!)
-    function renderAmbientWaveDistortion(ts) {
-      waveRaf = 0;
-      if (!ectx || !hasPaintedFrame || ambientWaves.length === 0 || document.hidden || state.currentView !== 'room') {
-        ambientWaves.length = 0;
-        if (hasPaintedFrame && ectx) ctx.drawImage(emaBuf, 0, 0, canvas.width, canvas.height);
-        return;
-      }
-      if (lastWaveTickAt && (ts - lastWaveTickAt) < 30) {
-        waveRaf = requestAnimationFrame(renderAmbientWaveDistortion);
-        return;
-      }
-      lastWaveTickAt = ts;
-
-      const cw = canvas.width;
-      const ch = canvas.height;
-      const now = Date.now();
-      ctx.drawImage(emaBuf, 0, 0, cw, ch);
-
-      let activeCount = 0;
-      for (let wi = ambientWaves.length - 1; wi >= 0; wi--) {
-        const w = ambientWaves[wi];
-        const age = now - w.bornAt;
-        if (age < 0) {
-          activeCount++;
-          continue;
-        }
-        const t = age / w.duration;
-        if (t >= 1) {
-          ambientWaves.splice(wi, 1);
-          continue;
-        }
-        activeCount++;
-
-        const ease = 1 - Math.pow(1 - t, 2.75);
-        const scale = 0.98 + ease * w.maxExpand;
-        const rx = Math.max(4, w.rx0 * scale);
-        const ry = Math.max(4, w.ry0 * scale);
-        const env = Math.pow(1 - t, 1.3) * Math.min(1, t * 9);
-        const band = w.isEcho ? 0.14 : 0.18;
-        const outerRx = rx * (1 + band);
-        const outerRy = ry * (1 + band);
-        const innerRx = Math.max(2, rx * (1 - band));
-        const innerRy = Math.max(2, ry * (1 - band));
-        const lensZoom = 1 + (w.isEcho ? 0.11 : 0.18) * env * w.intensity;
-
-        // Hardware GPU clipped lens ring: optically warps & magnifies the ambient picture underneath the traveling wave!
-        ctx.save();
-        ctx.beginPath();
-        ctx.ellipse(w.cx, w.cy, outerRx, outerRy, 0, 0, Math.PI * 2);
-        ctx.ellipse(w.cx, w.cy, innerRx, innerRy, 0, 0, Math.PI * 2);
-        ctx.clip('evenodd');
-        ctx.translate(w.cx, w.cy);
-        ctx.scale(lensZoom, lensZoom);
-        ctx.translate(-w.cx, -w.cy);
-        ctx.drawImage(emaBuf, 0, 0, cw, ch);
-        ctx.restore();
-
-        // Crisp luminous wave crest + chromatic leading edge (2 fast GPU strokes)
-        const crestAlpha = Math.max(0, Math.min(0.75, env * (w.isEcho ? 0.34 : 0.62) * w.intensity));
-        if (crestAlpha > 0.02) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.ellipse(w.cx, w.cy, rx * 1.03, ry * 1.03, 0, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(${w.fringe[0]},${w.fringe[1]},${w.fringe[2]},${(crestAlpha * 0.68).toFixed(3)})`;
-          ctx.lineWidth = w.isEcho ? 1.8 : 2.8;
-          ctx.stroke();
-
-          ctx.beginPath();
-          ctx.ellipse(w.cx, w.cy, rx, ry, 0, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(${w.rgb[0]},${w.rgb[1]},${w.rgb[2]},${crestAlpha.toFixed(3)})`;
-          ctx.lineWidth = w.isEcho ? 2.4 : 4.2;
-          ctx.stroke();
-          ctx.restore();
-        }
-      }
-
-      if (activeCount > 0) {
-        waveRaf = requestAnimationFrame(renderAmbientWaveDistortion);
-      } else {
-        ctx.drawImage(emaBuf, 0, 0, cw, ch);
-      }
-    }
-
-    window.__ouloTriggerAmbientWaveDistortion = (rect, rgb = [255, 128, 46], fringe = [118, 206, 255], intensity = 0.9) => {
-      if (!ectx || !hasPaintedFrame || !isAmbientAllowed()) return;
-      const cw = canvas.width;
-      const ch = canvas.height;
-      const winW = Math.max(1, window.innerWidth || 1);
-      const winH = Math.max(1, window.innerHeight || 1);
-      const r = rect || cachedWrapRect || refreshCachedRect();
-      const cx = r ? ((r.left + r.width * 0.5) / winW) * cw : cw * 0.5;
-      const cy = r ? ((r.top + r.height * 0.5) / winH) * ch : ch * 0.45;
-      const rx0 = Math.max(10, r ? ((r.width * 0.52) / winW) * cw : cw * 0.34);
-      const ry0 = Math.max(8, r ? ((r.height * 0.54) / winH) * ch : ch * 0.28);
-      const maxDx = Math.max(cx, cw - cx);
-      const maxDy = Math.max(cy, ch - cy);
-      const maxExpand = Math.max(0.55, Math.min(2.4, Math.hypot(maxDx / rx0, maxDy / ry0) * 0.94 - 0.98));
-      const now = Date.now();
-      const col = Array.isArray(rgb) && rgb.length === 3 ? rgb : [255, 128, 46];
-      const fr = Array.isArray(fringe) && fringe.length === 3 ? fringe : [118, 206, 255];
-
-      // Single 0.01ms GPU-to-GPU snapshot of the current ambient frame before starting waves
-      if (ambientWaves.length === 0) {
-        ectx.drawImage(canvas, 0, 0, cw, ch);
-      }
-      ambientWaves.push({ cx, cy, rx0, ry0, bornAt: now, duration: 740, maxExpand, intensity, rgb: col, fringe: fr, isEcho: false });
-      ambientWaves.push({ cx, cy, rx0, ry0, bornAt: now + 135, duration: 880, maxExpand: maxExpand * 1.08, intensity: intensity * 0.65, rgb: col, fringe: fr, isEcho: true });
-      if (ambientWaves.length > 4) ambientWaves.splice(0, ambientWaves.length - 4);
-      if (!waveRaf) {
-        lastWaveTickAt = 0;
-        waveRaf = requestAnimationFrame(renderAmbientWaveDistortion);
-      }
-    };
-
     // Ultra-tiny 24x14 pre-blur buffer for iOS/mobile (WebKit ignores/breaks ctx.filter on video draws)
     const miniBuf = document.createElement('canvas');
     miniBuf.width = 24;
@@ -12748,18 +12619,11 @@
       }
       bctx.restore();
 
-      // 2. Smooth GPU-only EMA blend (ZERO extra copy when no shockwave distortion is running!)
-      if (ambientWaves.length > 0 && ectx) {
-        ectx.save();
-        ectx.globalAlpha = hasPaintedFrame ? blendAlpha : 1;
-        ectx.drawImage(buf, 0, 0, cw, ch);
-        ectx.restore();
-      } else {
-        ctx.save();
-        ctx.globalAlpha = hasPaintedFrame ? blendAlpha : 1;
-        ctx.drawImage(buf, 0, 0, cw, ch);
-        ctx.restore();
-      }
+      // 2. Smooth exponential moving average (EMA) blend onto visible canvas -> 100% constant luminance, ZERO breathing/pulsing!
+      ctx.save();
+      ctx.globalAlpha = hasPaintedFrame ? blendAlpha : 1;
+      ctx.drawImage(buf, 0, 0, cw, ch);
+      ctx.restore();
 
       hasPaintedFrame = true;
       canvas.classList.add('active');
@@ -12777,11 +12641,6 @@
         cancelAnimationFrame(ambientRaf);
         ambientRaf = 0;
       }
-      if (waveRaf) {
-        cancelAnimationFrame(waveRaf);
-        waveRaf = 0;
-      }
-      ambientWaves.length = 0;
       stopLetterboxScanner();
       stopBassReactiveLoop();
     }
@@ -12793,8 +12652,8 @@
         return;
       }
       ambientRaf = requestAnimationFrame(runAmbientRafTick);
-      // High refresh rate synced to vsync: ~25fps (40ms) on fast desktop, ~15fps (66ms) on mobile/low-power, ~11fps (90ms) on Smart TV
-      const intervalMs = state.tvMode ? 90 : ((shouldUseCssBlurAmbient() || isLowPowerAmbient) ? 66 : 40);
+      // High refresh rate synced to vsync: ~25fps (40ms) on desktop, ~15fps (66ms) on mobile, ~11fps (90ms) on Smart TV
+      const intervalMs = state.tvMode ? 90 : (shouldUseCssBlurAmbient() ? 66 : 40);
       if (now - lastAmbientFrameAt < intervalMs) return;
       lastAmbientFrameAt = now;
       // Snappier EMA alpha at high fps so fast camera movement & Edge-Blend stay tightly locked with zero lag
@@ -13471,17 +13330,8 @@
       if (statusSub) statusSub.textContent = tr(text);
     }
 
-    const isLowPowerFxDevice = Boolean(
-      state.tvMode ||
-      (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
-      (navigator.deviceMemory && navigator.deviceMemory <= 4)
-    );
-    if (isLowPowerFxDevice && document.body) {
-      document.body.classList.add('fx-low-power');
-    }
-
     function canRunProVisualFx(forceDemo = false) {
-      if (prefersReducedMotion()) return false;
+      if (state.tvMode || prefersReducedMotion()) return false;
       if (document.hidden || state.currentView !== 'room') return false;
       if (isPlayerOnlyFullscreen()) return false;
       if (!forceDemo && !isUserPremium()) return false;
@@ -13531,46 +13381,22 @@
     let shockwaveTimer = null;
     function triggerShockwave(rgb = [255, 128, 46], intensity = 0.85, forceDemo = false) {
       if (!shockwaveEl || (!forceDemo && !cinemaFxEnabled) || !canRunProVisualFx(forceDemo)) return;
-      const clamped = Math.max(0.35, Math.min(1.15, Number(intensity) || 0.85));
       const rect = playerWrapEl ? playerWrapEl.getBoundingClientRect() : null;
-      const vw = Math.max(320, window.innerWidth || 1280);
-      const vh = Math.max(240, window.innerHeight || 720);
       if (rect && rect.width > 60 && rect.height > 60) {
-        const cx = rect.left + rect.width * 0.5;
-        const cy = rect.top + rect.height * 0.5;
-        // Reach from video edges all the way to the farthest viewport edges
-        const maxDx = Math.max(cx, vw - cx);
-        const maxDy = Math.max(cy, vh - cy);
-        const reachX = Math.max(1.35, Math.min(3.2, (maxDx * 2.08) / rect.width));
-        const reachY = Math.max(1.35, Math.min(3.2, (maxDy * 2.08) / rect.height));
-        shockwaveEl.style.setProperty('--fx-sw-x', `${Math.round(cx)}px`);
-        shockwaveEl.style.setProperty('--fx-sw-y', `${Math.round(cy)}px`);
+        shockwaveEl.style.setProperty('--fx-sw-x', `${Math.round(rect.left + rect.width * 0.5)}px`);
+        shockwaveEl.style.setProperty('--fx-sw-y', `${Math.round(rect.top + rect.height * 0.5)}px`);
         shockwaveEl.style.setProperty('--fx-sw-w', `${Math.round(rect.width)}px`);
         shockwaveEl.style.setProperty('--fx-sw-h', `${Math.round(rect.height)}px`);
-        shockwaveEl.style.setProperty('--fx-sw-reach-x', reachX.toFixed(3));
-        shockwaveEl.style.setProperty('--fx-sw-reach-y', reachY.toFixed(3));
       }
       const col = Array.isArray(rgb) && rgb.length === 3 ? rgb : [255, 128, 46];
-      const isWarm = col[0] > col[2] + 35;
-      const fringe = isWarm ? [118, 206, 255] : [255, 198, 122];
-      const swScale = (0.9 + clamped * 0.22).toFixed(2);
-      const swOp = Math.min(1, 0.72 + clamped * 0.28).toFixed(2);
       shockwaveEl.style.setProperty('--fx-sw-rgb', `${col[0]}, ${col[1]}, ${col[2]}`);
-      shockwaveEl.style.setProperty('--fx-sw-fringe', `${fringe[0]}, ${fringe[1]}, ${fringe[2]}`);
-      shockwaveEl.style.setProperty('--fx-sw-scale', swScale);
-      shockwaveEl.style.setProperty('--fx-sw-op', swOp);
       shockwaveEl.classList.remove('firing');
       void shockwaveEl.offsetWidth;
       shockwaveEl.classList.add('firing');
       clearTimeout(shockwaveTimer);
-      shockwaveTimer = setTimeout(() => shockwaveEl.classList.remove('firing'), 1120);
-      triggerKineticScreenThump(clamped, 1.15);
-      if (typeof window.__ouloTriggerAmbientWaveDistortion === 'function') {
-        window.__ouloTriggerAmbientWaveDistortion(rect, col, fringe, clamped);
-      }
-      spawnCanvasShockwave(col, fringe, clamped, forceDemo);
-      const sparkCount = isLowPowerFxDevice ? Math.round(12 + clamped * 8) : Math.round(24 + clamped * 16);
-      burstExplosionSparks(sparkCount, col, forceDemo);
+      shockwaveTimer = setTimeout(() => shockwaveEl.classList.remove('firing'), 650);
+      triggerKineticScreenThump(intensity, 1.0);
+      burstExplosionSparks(Math.round(14 + intensity * 12), col, forceDemo);
     }
     window.__ouloPreviewShockwave = (rgb, intensity) => triggerShockwave(rgb || [255, 118, 34], intensity ?? 0.96, true);
 
@@ -13655,7 +13481,7 @@
 
     function resizeParticlesCanvas() {
       if (!particlesCanvas) return;
-      const dpr = isLowPowerFxDevice ? 0.5 : 0.75;
+      const dpr = Math.min(1.25, window.devicePixelRatio || 1);
       const w = Math.max(1, Math.round(window.innerWidth * dpr));
       const h = Math.max(1, Math.round(window.innerHeight * dpr));
       if (particlesCanvas.width !== w || particlesCanvas.height !== h) {
@@ -13858,7 +13684,7 @@
 
       // Wave rings & refractive optical distortion are handled on GPU CSS + 160x90 Ambient Canvas (<0.3ms total!).
       // Keep only lightweight volumetric blast light cones on the particle canvas (eliminates 10x full-screen lineWidth=42 strokes!).
-      const coneCount = isLowPowerFxDevice ? 4 : Math.round(6 + intensity * 3);
+      const coneCount = Math.round(6 + intensity * 3);
       for (let i = 0; i < coneCount; i++) {
         const ang = (Math.PI * 2 * i) / coneCount + (Math.random() - 0.5) * 0.24;
         shockwaveRays.push({
