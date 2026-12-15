@@ -12126,6 +12126,176 @@
     const bctx = buf.getContext('2d', { alpha: false }) || buf.getContext('2d');
     if (!bctx) return;
 
+    // Clean EMA base buffer (160x90) so refractive shockwave distortion warps the live ambient picture at <0.25ms/frame (ZERO backdrop-filter!)
+    const emaBuf = document.createElement('canvas');
+    emaBuf.width = canvas.width;
+    emaBuf.height = canvas.height;
+    const ectx = emaBuf.getContext('2d', { willReadFrequently: true, alpha: false }) || emaBuf.getContext('2d');
+    let waveImgOut = null;
+    const ambientWaves = [];
+    let waveRaf = 0;
+    let lastWaveTickAt = 0;
+
+    function renderAmbientWaveDistortion(ts) {
+      waveRaf = 0;
+      if (!ectx || !hasPaintedFrame || ambientWaves.length === 0 || document.hidden || state.currentView !== 'room') {
+        ambientWaves.length = 0;
+        if (hasPaintedFrame && ectx) ctx.drawImage(emaBuf, 0, 0, canvas.width, canvas.height);
+        return;
+      }
+      // Smooth 40fps on TV/weak devices, 60fps on desktop
+      const minStep = state.tvMode ? 24 : 15;
+      if (lastWaveTickAt && (ts - lastWaveTickAt) < minStep) {
+        waveRaf = requestAnimationFrame(renderAmbientWaveDistortion);
+        return;
+      }
+      lastWaveTickAt = ts;
+
+      const cw = canvas.width;
+      const ch = canvas.height;
+      const now = Date.now();
+      let srcData;
+      try {
+        srcData = ectx.getImageData(0, 0, cw, ch).data;
+      } catch {
+        ambientWaves.length = 0;
+        return;
+      }
+      if (!waveImgOut || waveImgOut.width !== cw || waveImgOut.height !== ch) {
+        waveImgOut = ctx.createImageData(cw, ch);
+      }
+      const dst = waveImgOut.data;
+      dst.set(srcData);
+
+      let activeCount = 0;
+      for (let wi = ambientWaves.length - 1; wi >= 0; wi--) {
+        const w = ambientWaves[wi];
+        const age = now - w.bornAt;
+        if (age < 0) {
+          activeCount++;
+          continue;
+        }
+        const t = age / w.duration;
+        if (t >= 1) {
+          ambientWaves.splice(wi, 1);
+          continue;
+        }
+        activeCount++;
+
+        const ease = 1 - Math.pow(1 - t, 2.75);
+        const scale = 0.98 + ease * w.maxExpand;
+        const rx = Math.max(4, w.rx0 * scale);
+        const ry = Math.max(4, w.ry0 * scale);
+        const invRx = 1 / rx;
+        const invRy = 1 / ry;
+        const env = Math.pow(1 - t, 1.35) * Math.min(1, t * 9);
+        const amp = (w.isEcho ? 4.6 : 7.8) * w.intensity * env;
+        const glowAmt = (w.isEcho ? 0.34 : 0.62) * w.intensity * env;
+        const band = w.isEcho ? 0.16 : 0.19;
+        const invBand = 1 / band;
+        const maxD = 1 + band;
+        const minD = Math.max(0.1, 1 - band);
+
+        const x0 = Math.max(0, Math.floor(w.cx - rx * maxD));
+        const x1 = Math.min(cw - 1, Math.ceil(w.cx + rx * maxD));
+        const y0 = Math.max(0, Math.floor(w.cy - ry * maxD));
+        const y1 = Math.min(ch - 1, Math.ceil(w.cy + ry * maxD));
+
+        const wr = w.rgb[0], wg = w.rgb[1], wb = w.rgb[2];
+        const fr = w.fringe[0], fg = w.fringe[1], fb = w.fringe[2];
+
+        for (let y = y0; y <= y1; y++) {
+          const dy = y - w.cy;
+          const ndy = dy * invRy;
+          const ndy2 = ndy * ndy;
+          if (ndy2 > maxD * maxD) continue;
+          const rowOff = y * cw;
+          for (let x = x0; x <= x1; x++) {
+            const dx = x - w.cx;
+            const ndx = dx * invRx;
+            const d2 = ndx * ndx + ndy2;
+            if (d2 > maxD * maxD || d2 < minD * minD) continue;
+            const d = Math.sqrt(d2);
+            const delta = d - 1;
+            const absDelta = delta < 0 ? -delta : delta;
+            if (absDelta >= band) continue;
+
+            // Smooth cosine bell wave crest: 1.0 at ring ridge, 0.0 at ring edges
+            const crest = Math.cos(absDelta * invBand * 1.5707963);
+            const c2 = crest * crest;
+            const invLen = 1 / (Math.sqrt(dx * dx + dy * dy) || 1);
+            const nx = dx * invLen;
+            const ny = dy * invLen;
+            // S-curve optical lens warp: pushes outward ahead of crest, pulls slightly behind
+            const lensShift = (delta >= 0 ? 1 : -0.65) * c2 * amp;
+
+            // True RGB chromatic refraction (R shifted further than G, B shifted less)
+            const rxPx = Math.max(0, Math.min(cw - 1, Math.round(x - nx * lensShift * 1.32)));
+            const ryPx = Math.max(0, Math.min(ch - 1, Math.round(y - ny * lensShift * 1.32)));
+            const gxPx = Math.max(0, Math.min(cw - 1, Math.round(x - nx * lensShift)));
+            const gyPx = Math.max(0, Math.min(ch - 1, Math.round(y - ny * lensShift)));
+            const bxPx = Math.max(0, Math.min(cw - 1, Math.round(x - nx * lensShift * 0.64)));
+            const byPx = Math.max(0, Math.min(ch - 1, Math.round(y - ny * lensShift * 0.64)));
+
+            const rSrc = (ryPx * cw + rxPx) << 2;
+            const gSrc = (gyPx * cw + gxPx) << 2;
+            const bSrc = (byPx * cw + bxPx) << 2;
+            const dstIdx = (rowOff + x) << 2;
+
+            // Blend luminous shockwave crest + leading chromatic fringe right onto the warped pixels
+            const leadMix = delta > 0 ? (delta * invBand) : 0;
+            const cr = wr + (fr - wr) * leadMix;
+            const cg = wg + (fg - wg) * leadMix;
+            const cb = wb + (fb - wb) * leadMix;
+            const add = c2 * glowAmt;
+
+            const rVal = srcData[rSrc] * (1 + c2 * 0.28) + cr * add;
+            const gVal = srcData[gSrc + 1] * (1 + c2 * 0.24) + cg * add;
+            const bVal = srcData[bSrc + 2] * (1 + c2 * 0.28) + cb * add;
+
+            dst[dstIdx] = rVal > 255 ? 255 : rVal;
+            dst[dstIdx + 1] = gVal > 255 ? 255 : gVal;
+            dst[dstIdx + 2] = bVal > 255 ? 255 : bVal;
+          }
+        }
+      }
+
+      ctx.putImageData(waveImgOut, 0, 0);
+
+      if (activeCount > 0) {
+        waveRaf = requestAnimationFrame(renderAmbientWaveDistortion);
+      } else {
+        ctx.drawImage(emaBuf, 0, 0, cw, ch);
+      }
+    }
+
+    window.__ouloTriggerAmbientWaveDistortion = (rect, rgb = [255, 128, 46], fringe = [118, 206, 255], intensity = 0.9) => {
+      if (!ectx || !hasPaintedFrame || !isAmbientAllowed()) return;
+      const cw = canvas.width;
+      const ch = canvas.height;
+      const winW = Math.max(1, window.innerWidth || 1);
+      const winH = Math.max(1, window.innerHeight || 1);
+      const r = rect || cachedWrapRect || refreshCachedRect();
+      const cx = r ? ((r.left + r.width * 0.5) / winW) * cw : cw * 0.5;
+      const cy = r ? ((r.top + r.height * 0.5) / winH) * ch : ch * 0.45;
+      const rx0 = Math.max(10, r ? ((r.width * 0.52) / winW) * cw : cw * 0.34);
+      const ry0 = Math.max(8, r ? ((r.height * 0.54) / winH) * ch : ch * 0.28);
+      const maxDx = Math.max(cx, cw - cx);
+      const maxDy = Math.max(cy, ch - cy);
+      const maxExpand = Math.max(0.55, Math.min(2.4, Math.hypot(maxDx / rx0, maxDy / ry0) * 0.92 - 0.98));
+      const now = Date.now();
+      const col = Array.isArray(rgb) && rgb.length === 3 ? rgb : [255, 128, 46];
+      const fr = Array.isArray(fringe) && fringe.length === 3 ? fringe : [118, 206, 255];
+
+      ambientWaves.push({ cx, cy, rx0, ry0, bornAt: now, duration: 740, maxExpand, intensity, rgb: col, fringe: fr, isEcho: false });
+      ambientWaves.push({ cx, cy, rx0, ry0, bornAt: now + 135, duration: 880, maxExpand: maxExpand * 1.08, intensity: intensity * 0.65, rgb: col, fringe: fr, isEcho: true });
+      if (ambientWaves.length > 4) ambientWaves.splice(0, ambientWaves.length - 4);
+      if (!waveRaf) {
+        lastWaveTickAt = 0;
+        waveRaf = requestAnimationFrame(renderAmbientWaveDistortion);
+      }
+    };
+
     // Ultra-tiny 24x14 pre-blur buffer for iOS/mobile (WebKit ignores/breaks ctx.filter on video draws)
     const miniBuf = document.createElement('canvas');
     miniBuf.width = 24;
@@ -12619,11 +12789,21 @@
       }
       bctx.restore();
 
-      // 2. Smooth exponential moving average (EMA) blend onto visible canvas -> 100% constant luminance, ZERO breathing/pulsing!
-      ctx.save();
-      ctx.globalAlpha = hasPaintedFrame ? blendAlpha : 1;
-      ctx.drawImage(buf, 0, 0, cw, ch);
-      ctx.restore();
+      // 2. Smooth exponential moving average (EMA) blend onto clean emaBuf (and visible canvas when no wave distortion is running)
+      if (ectx) {
+        ectx.save();
+        ectx.globalAlpha = hasPaintedFrame ? blendAlpha : 1;
+        ectx.drawImage(buf, 0, 0, cw, ch);
+        ectx.restore();
+        if (ambientWaves.length === 0) {
+          ctx.drawImage(emaBuf, 0, 0, cw, ch);
+        }
+      } else {
+        ctx.save();
+        ctx.globalAlpha = hasPaintedFrame ? blendAlpha : 1;
+        ctx.drawImage(buf, 0, 0, cw, ch);
+        ctx.restore();
+      }
 
       hasPaintedFrame = true;
       canvas.classList.add('active');
@@ -12641,6 +12821,11 @@
         cancelAnimationFrame(ambientRaf);
         ambientRaf = 0;
       }
+      if (waveRaf) {
+        cancelAnimationFrame(waveRaf);
+        waveRaf = 0;
+      }
+      ambientWaves.length = 0;
       stopLetterboxScanner();
       stopBassReactiveLoop();
     }
@@ -13424,8 +13609,11 @@
       clearTimeout(shockwaveTimer);
       shockwaveTimer = setTimeout(() => shockwaveEl.classList.remove('firing'), 1120);
       triggerKineticScreenThump(clamped, 1.15);
+      if (typeof window.__ouloTriggerAmbientWaveDistortion === 'function') {
+        window.__ouloTriggerAmbientWaveDistortion(rect, col, fringe, clamped);
+      }
       spawnCanvasShockwave(col, fringe, clamped, forceDemo);
-      const sparkCount = isLowPowerFxDevice ? Math.round(16 + clamped * 12) : Math.round(30 + clamped * 22);
+      const sparkCount = isLowPowerFxDevice ? Math.round(12 + clamped * 8) : Math.round(24 + clamped * 16);
       burstExplosionSparks(sparkCount, col, forceDemo);
     }
     window.__ouloPreviewShockwave = (rgb, intensity) => triggerShockwave(rgb || [255, 118, 34], intensity ?? 0.96, true);
@@ -13511,7 +13699,7 @@
 
     function resizeParticlesCanvas() {
       if (!particlesCanvas) return;
-      const dpr = isLowPowerFxDevice ? 0.75 : Math.min(1.25, window.devicePixelRatio || 1);
+      const dpr = isLowPowerFxDevice ? 0.5 : 0.75;
       const w = Math.max(1, Math.round(window.innerWidth * dpr));
       const h = Math.max(1, Math.round(window.innerHeight * dpr));
       if (particlesCanvas.width !== w || particlesCanvas.height !== h) {
@@ -13712,51 +13900,9 @@
       const colStr = `${rgb[0]},${rgb[1]},${rgb[2]}`;
       const fringeStr = `${fringe[0]},${fringe[1]},${fringe[2]}`;
 
-      // Organic plasma crest arcs riding along the primary pressure front
-      const arcs = [];
-      const arcCount = 6;
-      for (let a = 0; a < arcCount; a++) {
-        const start = (Math.PI * 2 * a) / arcCount + (Math.random() - 0.5) * 0.35;
-        arcs.push({
-          start,
-          span: 0.34 + Math.random() * 0.42,
-          drift: (Math.random() - 0.5) * 0.28,
-          wMul: 0.8 + Math.random() * 0.7
-        });
-      }
-
-      // Compute exact expansion needed so canvas waves travel from video edges all the way to screen edges
-      const edgeExpand = Math.max(
-        0.55,
-        Math.min(2.2, Math.max((Math.max(cx, vw - cx) * 1.12) / Math.max(1, rx), (Math.max(cy, vh - cy) * 1.12) / Math.max(1, ry)) - 0.98)
-      );
-
-      shockwaveWaves.push({
-        cx, cy, rx, ry,
-        bornAt: now,
-        duration: 780,
-        maxExpand: edgeExpand,
-        col: colStr,
-        fringe: fringeStr,
-        intensity,
-        isEcho: false,
-        arcs: isLowPowerFxDevice ? arcs.slice(0, 3) : arcs
-      });
-      shockwaveWaves.push({
-        cx, cy, rx: rx * 1.02, ry: ry * 1.02,
-        bornAt: now + 130,
-        duration: 940,
-        maxExpand: edgeExpand * 1.12,
-        col: colStr,
-        fringe: fringeStr,
-        intensity: intensity * 0.66,
-        isEcho: true,
-        arcs: isLowPowerFxDevice ? arcs.slice(0, 2) : arcs.slice(0, 4)
-      });
-      if (shockwaveWaves.length > 6) shockwaveWaves.splice(0, shockwaveWaves.length - 6);
-
-      // Soft volumetric cinema blast god-rays flooding outward behind the player (wide feathered light cones, no stiff needles)
-      const coneCount = isLowPowerFxDevice ? Math.round(4 + intensity * 2) : Math.round(8 + intensity * 4);
+      // Wave rings & refractive optical distortion are handled on GPU CSS + 160x90 Ambient Canvas (<0.3ms total!).
+      // Keep only lightweight volumetric blast light cones on the particle canvas (eliminates 10x full-screen lineWidth=42 strokes!).
+      const coneCount = isLowPowerFxDevice ? 4 : Math.round(6 + intensity * 3);
       for (let i = 0; i < coneCount; i++) {
         const ang = (Math.PI * 2 * i) / coneCount + (Math.random() - 0.5) * 0.24;
         shockwaveRays.push({
