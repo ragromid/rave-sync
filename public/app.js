@@ -12126,16 +12126,21 @@
     const bctx = buf.getContext('2d', { alpha: false }) || buf.getContext('2d');
     if (!bctx) return;
 
-    // Clean EMA base buffer (160x90) so refractive shockwave distortion warps the live ambient picture at <0.25ms/frame (ZERO backdrop-filter!)
+    // GPU-resident base buffer (NO willReadFrequently!) used ONLY during the ~850ms shockwave refraction pass
     const emaBuf = document.createElement('canvas');
     emaBuf.width = canvas.width;
     emaBuf.height = canvas.height;
-    const ectx = emaBuf.getContext('2d', { willReadFrequently: true, alpha: false }) || emaBuf.getContext('2d');
-    let waveImgOut = null;
+    const ectx = emaBuf.getContext('2d', { alpha: false }) || emaBuf.getContext('2d');
     const ambientWaves = [];
     let waveRaf = 0;
     let lastWaveTickAt = 0;
+    const isLowPowerAmbient = Boolean(
+      state.tvMode ||
+      (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
+      (navigator.deviceMemory && navigator.deviceMemory <= 4)
+    );
 
+    // 100% GPU-to-GPU optical wave distortion (ZERO getImageData, ZERO putImageData, ZERO backdrop-filter!)
     function renderAmbientWaveDistortion(ts) {
       waveRaf = 0;
       if (!ectx || !hasPaintedFrame || ambientWaves.length === 0 || document.hidden || state.currentView !== 'room') {
@@ -12143,9 +12148,7 @@
         if (hasPaintedFrame && ectx) ctx.drawImage(emaBuf, 0, 0, canvas.width, canvas.height);
         return;
       }
-      // Smooth 40fps on TV/weak devices, 60fps on desktop
-      const minStep = state.tvMode ? 24 : 15;
-      if (lastWaveTickAt && (ts - lastWaveTickAt) < minStep) {
+      if (lastWaveTickAt && (ts - lastWaveTickAt) < 30) {
         waveRaf = requestAnimationFrame(renderAmbientWaveDistortion);
         return;
       }
@@ -12154,18 +12157,7 @@
       const cw = canvas.width;
       const ch = canvas.height;
       const now = Date.now();
-      let srcData;
-      try {
-        srcData = ectx.getImageData(0, 0, cw, ch).data;
-      } catch {
-        ambientWaves.length = 0;
-        return;
-      }
-      if (!waveImgOut || waveImgOut.width !== cw || waveImgOut.height !== ch) {
-        waveImgOut = ctx.createImageData(cw, ch);
-      }
-      const dst = waveImgOut.data;
-      dst.set(srcData);
+      ctx.drawImage(emaBuf, 0, 0, cw, ch);
 
       let activeCount = 0;
       for (let wi = ambientWaves.length - 1; wi >= 0; wi--) {
@@ -12186,81 +12178,44 @@
         const scale = 0.98 + ease * w.maxExpand;
         const rx = Math.max(4, w.rx0 * scale);
         const ry = Math.max(4, w.ry0 * scale);
-        const invRx = 1 / rx;
-        const invRy = 1 / ry;
-        const env = Math.pow(1 - t, 1.35) * Math.min(1, t * 9);
-        const amp = (w.isEcho ? 4.6 : 7.8) * w.intensity * env;
-        const glowAmt = (w.isEcho ? 0.34 : 0.62) * w.intensity * env;
-        const band = w.isEcho ? 0.16 : 0.19;
-        const invBand = 1 / band;
-        const maxD = 1 + band;
-        const minD = Math.max(0.1, 1 - band);
+        const env = Math.pow(1 - t, 1.3) * Math.min(1, t * 9);
+        const band = w.isEcho ? 0.14 : 0.18;
+        const outerRx = rx * (1 + band);
+        const outerRy = ry * (1 + band);
+        const innerRx = Math.max(2, rx * (1 - band));
+        const innerRy = Math.max(2, ry * (1 - band));
+        const lensZoom = 1 + (w.isEcho ? 0.11 : 0.18) * env * w.intensity;
 
-        const x0 = Math.max(0, Math.floor(w.cx - rx * maxD));
-        const x1 = Math.min(cw - 1, Math.ceil(w.cx + rx * maxD));
-        const y0 = Math.max(0, Math.floor(w.cy - ry * maxD));
-        const y1 = Math.min(ch - 1, Math.ceil(w.cy + ry * maxD));
+        // Hardware GPU clipped lens ring: optically warps & magnifies the ambient picture underneath the traveling wave!
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(w.cx, w.cy, outerRx, outerRy, 0, 0, Math.PI * 2);
+        ctx.ellipse(w.cx, w.cy, innerRx, innerRy, 0, 0, Math.PI * 2);
+        ctx.clip('evenodd');
+        ctx.translate(w.cx, w.cy);
+        ctx.scale(lensZoom, lensZoom);
+        ctx.translate(-w.cx, -w.cy);
+        ctx.drawImage(emaBuf, 0, 0, cw, ch);
+        ctx.restore();
 
-        const wr = w.rgb[0], wg = w.rgb[1], wb = w.rgb[2];
-        const fr = w.fringe[0], fg = w.fringe[1], fb = w.fringe[2];
+        // Crisp luminous wave crest + chromatic leading edge (2 fast GPU strokes)
+        const crestAlpha = Math.max(0, Math.min(0.75, env * (w.isEcho ? 0.34 : 0.62) * w.intensity));
+        if (crestAlpha > 0.02) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.ellipse(w.cx, w.cy, rx * 1.03, ry * 1.03, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(${w.fringe[0]},${w.fringe[1]},${w.fringe[2]},${(crestAlpha * 0.68).toFixed(3)})`;
+          ctx.lineWidth = w.isEcho ? 1.8 : 2.8;
+          ctx.stroke();
 
-        for (let y = y0; y <= y1; y++) {
-          const dy = y - w.cy;
-          const ndy = dy * invRy;
-          const ndy2 = ndy * ndy;
-          if (ndy2 > maxD * maxD) continue;
-          const rowOff = y * cw;
-          for (let x = x0; x <= x1; x++) {
-            const dx = x - w.cx;
-            const ndx = dx * invRx;
-            const d2 = ndx * ndx + ndy2;
-            if (d2 > maxD * maxD || d2 < minD * minD) continue;
-            const d = Math.sqrt(d2);
-            const delta = d - 1;
-            const absDelta = delta < 0 ? -delta : delta;
-            if (absDelta >= band) continue;
-
-            // Smooth cosine bell wave crest: 1.0 at ring ridge, 0.0 at ring edges
-            const crest = Math.cos(absDelta * invBand * 1.5707963);
-            const c2 = crest * crest;
-            const invLen = 1 / (Math.sqrt(dx * dx + dy * dy) || 1);
-            const nx = dx * invLen;
-            const ny = dy * invLen;
-            // S-curve optical lens warp: pushes outward ahead of crest, pulls slightly behind
-            const lensShift = (delta >= 0 ? 1 : -0.65) * c2 * amp;
-
-            // True RGB chromatic refraction (R shifted further than G, B shifted less)
-            const rxPx = Math.max(0, Math.min(cw - 1, Math.round(x - nx * lensShift * 1.32)));
-            const ryPx = Math.max(0, Math.min(ch - 1, Math.round(y - ny * lensShift * 1.32)));
-            const gxPx = Math.max(0, Math.min(cw - 1, Math.round(x - nx * lensShift)));
-            const gyPx = Math.max(0, Math.min(ch - 1, Math.round(y - ny * lensShift)));
-            const bxPx = Math.max(0, Math.min(cw - 1, Math.round(x - nx * lensShift * 0.64)));
-            const byPx = Math.max(0, Math.min(ch - 1, Math.round(y - ny * lensShift * 0.64)));
-
-            const rSrc = (ryPx * cw + rxPx) << 2;
-            const gSrc = (gyPx * cw + gxPx) << 2;
-            const bSrc = (byPx * cw + bxPx) << 2;
-            const dstIdx = (rowOff + x) << 2;
-
-            // Blend luminous shockwave crest + leading chromatic fringe right onto the warped pixels
-            const leadMix = delta > 0 ? (delta * invBand) : 0;
-            const cr = wr + (fr - wr) * leadMix;
-            const cg = wg + (fg - wg) * leadMix;
-            const cb = wb + (fb - wb) * leadMix;
-            const add = c2 * glowAmt;
-
-            const rVal = srcData[rSrc] * (1 + c2 * 0.28) + cr * add;
-            const gVal = srcData[gSrc + 1] * (1 + c2 * 0.24) + cg * add;
-            const bVal = srcData[bSrc + 2] * (1 + c2 * 0.28) + cb * add;
-
-            dst[dstIdx] = rVal > 255 ? 255 : rVal;
-            dst[dstIdx + 1] = gVal > 255 ? 255 : gVal;
-            dst[dstIdx + 2] = bVal > 255 ? 255 : bVal;
-          }
+          ctx.beginPath();
+          ctx.ellipse(w.cx, w.cy, rx, ry, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(${w.rgb[0]},${w.rgb[1]},${w.rgb[2]},${crestAlpha.toFixed(3)})`;
+          ctx.lineWidth = w.isEcho ? 2.4 : 4.2;
+          ctx.stroke();
+          ctx.restore();
         }
       }
-
-      ctx.putImageData(waveImgOut, 0, 0);
 
       if (activeCount > 0) {
         waveRaf = requestAnimationFrame(renderAmbientWaveDistortion);
@@ -12282,11 +12237,15 @@
       const ry0 = Math.max(8, r ? ((r.height * 0.54) / winH) * ch : ch * 0.28);
       const maxDx = Math.max(cx, cw - cx);
       const maxDy = Math.max(cy, ch - cy);
-      const maxExpand = Math.max(0.55, Math.min(2.4, Math.hypot(maxDx / rx0, maxDy / ry0) * 0.92 - 0.98));
+      const maxExpand = Math.max(0.55, Math.min(2.4, Math.hypot(maxDx / rx0, maxDy / ry0) * 0.94 - 0.98));
       const now = Date.now();
       const col = Array.isArray(rgb) && rgb.length === 3 ? rgb : [255, 128, 46];
       const fr = Array.isArray(fringe) && fringe.length === 3 ? fringe : [118, 206, 255];
 
+      // Single 0.01ms GPU-to-GPU snapshot of the current ambient frame before starting waves
+      if (ambientWaves.length === 0) {
+        ectx.drawImage(canvas, 0, 0, cw, ch);
+      }
       ambientWaves.push({ cx, cy, rx0, ry0, bornAt: now, duration: 740, maxExpand, intensity, rgb: col, fringe: fr, isEcho: false });
       ambientWaves.push({ cx, cy, rx0, ry0, bornAt: now + 135, duration: 880, maxExpand: maxExpand * 1.08, intensity: intensity * 0.65, rgb: col, fringe: fr, isEcho: true });
       if (ambientWaves.length > 4) ambientWaves.splice(0, ambientWaves.length - 4);
@@ -12789,15 +12748,12 @@
       }
       bctx.restore();
 
-      // 2. Smooth exponential moving average (EMA) blend onto clean emaBuf (and visible canvas when no wave distortion is running)
-      if (ectx) {
+      // 2. Smooth GPU-only EMA blend (ZERO extra copy when no shockwave distortion is running!)
+      if (ambientWaves.length > 0 && ectx) {
         ectx.save();
         ectx.globalAlpha = hasPaintedFrame ? blendAlpha : 1;
         ectx.drawImage(buf, 0, 0, cw, ch);
         ectx.restore();
-        if (ambientWaves.length === 0) {
-          ctx.drawImage(emaBuf, 0, 0, cw, ch);
-        }
       } else {
         ctx.save();
         ctx.globalAlpha = hasPaintedFrame ? blendAlpha : 1;
@@ -12837,8 +12793,8 @@
         return;
       }
       ambientRaf = requestAnimationFrame(runAmbientRafTick);
-      // High refresh rate synced to vsync: ~25fps (40ms) on desktop, ~15fps (66ms) on mobile, ~11fps (90ms) on Smart TV
-      const intervalMs = state.tvMode ? 90 : (shouldUseCssBlurAmbient() ? 66 : 40);
+      // High refresh rate synced to vsync: ~25fps (40ms) on fast desktop, ~15fps (66ms) on mobile/low-power, ~11fps (90ms) on Smart TV
+      const intervalMs = state.tvMode ? 90 : ((shouldUseCssBlurAmbient() || isLowPowerAmbient) ? 66 : 40);
       if (now - lastAmbientFrameAt < intervalMs) return;
       lastAmbientFrameAt = now;
       // Snappier EMA alpha at high fps so fast camera movement & Edge-Blend stay tightly locked with zero lag

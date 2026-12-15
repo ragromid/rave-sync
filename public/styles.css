@@ -9480,10 +9480,12 @@ video::cue {
   height: 100dvh;
   z-index: 1;
   pointer-events: none;
+  display: none;
   opacity: 0;
-  transition: opacity 0.6s ease;
+  transition: opacity 0.3s ease;
 }
 body.in-room-view .fx-particles-canvas.active {
+  display: block;
   opacity: 1;
 }
 .fx-viewport-layers {
@@ -9681,28 +9683,9 @@ body.in-room-view .fx-viewport-layers {
     transparent 100%
   );
 }
-.fx-sw-core {
-  position: absolute;
-  inset: -2px;
-  border-radius: 22px;
-  opacity: 0;
-  border: 2.5px solid rgba(255, 252, 246, 0.92);
-  outline: 4px solid rgba(var(--fx-sw-rgb, 255, 128, 46), 0.34);
-}
+.fx-sw-core,
 .fx-sw-echo {
-  position: absolute;
-  inset: -12% -8%;
-  border-radius: 50%;
-  opacity: 0;
-  background: radial-gradient(
-    ellipse 50% 50% at 50% 50%,
-    transparent 60%,
-    rgba(var(--fx-sw-rgb, 255, 128, 46), 0.16) 72%,
-    rgba(255, 248, 234, 0.36) 79%,
-    rgba(var(--fx-sw-rgb, 255, 128, 46), 0.28) 86%,
-    rgba(var(--fx-sw-fringe, 118, 206, 255), 0.14) 93%,
-    transparent 100%
-  );
+  display: none;
 }
 .fx-sw-flare {
   position: absolute;
@@ -9726,8 +9709,6 @@ body.in-room-view .fx-viewport-layers {
 }
 .fx-shockwave-ring.firing .fx-sw-refract,
 .fx-shockwave-ring.firing .fx-sw-ripple,
-.fx-shockwave-ring.firing .fx-sw-core,
-.fx-shockwave-ring.firing .fx-sw-echo,
 .fx-shockwave-ring.firing .fx-sw-flare {
   will-change: transform, opacity;
 }
@@ -9736,12 +9717,6 @@ body.in-room-view .fx-viewport-layers {
 }
 .fx-shockwave-ring.firing .fx-sw-ripple {
   animation: ouloShockwaveRipple 0.92s cubic-bezier(0.1, 0.84, 0.22, 1) 0.14s forwards;
-}
-.fx-shockwave-ring.firing .fx-sw-core {
-  animation: ouloShockwaveCore 0.62s cubic-bezier(0.08, 0.9, 0.18, 1) forwards;
-}
-.fx-shockwave-ring.firing .fx-sw-echo {
-  animation: ouloShockwaveEcho 0.94s cubic-bezier(0.12, 0.84, 0.22, 1) 0.1s forwards;
 }
 .fx-shockwave-ring.firing .fx-sw-flare {
   animation: ouloShockwaveFlare 0.56s cubic-bezier(0.08, 0.92, 0.2, 1) forwards;
