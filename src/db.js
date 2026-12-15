@@ -47,6 +47,7 @@ const DEFAULT_DB = {
   deletedUsers: {}, // userId -> deletedAt timestamp (so deleted users are not re-added during merge)
   deletedMessages: {}, // msgId -> deletedAt timestamp (so deleted DMs are not re-added during merge)
   notifications: {},   // userId -> [ { id, type, title, body, createdAt, ... } ]
+  inbox: {},           // userId -> [ { id, type, title, body, read, createdAt, ... } ]
   savedRooms: {}   // roomCode -> serialized room state for serverless/Vercel persistence
 };
 
@@ -253,6 +254,29 @@ function mergeDb(base, incoming) {
     if (arr.length > 0) mergedNotifs[uid] = arr;
   }
 
+  // Merge persistent inbox notifications per userId by notif.id (preserving read=true)
+  const mergedInbox = {};
+  const inboxUsers = new Set([
+    ...Object.keys(base?.inbox && typeof base.inbox === 'object' ? base.inbox : {}),
+    ...Object.keys(incoming.inbox && typeof incoming.inbox === 'object' ? incoming.inbox : {})
+  ]);
+  for (const uid of inboxUsers) {
+    const iMap = new Map();
+    for (const n of (Array.isArray(base?.inbox?.[uid]) ? base.inbox[uid] : [])) {
+      if (n && n.id && !deletedMessages[n.id]) iMap.set(n.id, n);
+    }
+    for (const n of (Array.isArray(incoming?.inbox?.[uid]) ? incoming.inbox[uid] : [])) {
+      if (n && n.id && !deletedMessages[n.id]) {
+        const prev = iMap.get(n.id);
+        iMap.set(n.id, prev ? { ...prev, ...n, read: !!(prev.read || n.read) } : n);
+      }
+    }
+    const arr = Array.from(iMap.values())
+      .sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0))
+      .slice(0, 60);
+    if (arr.length > 0) mergedInbox[uid] = arr;
+  }
+
   const out = {
     users: Array.from(userMap.values()),
     friendships: Array.from(fMap.values()),
@@ -265,6 +289,7 @@ function mergeDb(base, incoming) {
     deletedUsers,
     deletedMessages,
     notifications: mergedNotifs,
+    inbox: mergedInbox,
     savedRooms: mergedRooms
   };
   return out;
@@ -1679,6 +1704,132 @@ function popUserNotifications(userId) {
   return recent;
 }
 
+function addInboxNotification(toUserId, notif) {
+  if (!toUserId || !notif) return null;
+  if (!db.inbox || typeof db.inbox !== 'object') db.inbox = {};
+  if (!Array.isArray(db.inbox[toUserId])) db.inbox[toUserId] = [];
+
+  const clean = { ...notif };
+  delete clean.imageUrl;
+  if (clean.from && typeof clean.from === 'object') {
+    clean.from = {
+      id: clean.from.id,
+      username: clean.from.username || '',
+      displayName: clean.from.displayName || clean.from.username || 'Пользователь',
+      avatar: clean.from.avatar || '🦊',
+      avatarUrl: clean.from.avatarUrl || '',
+      color: clean.from.color || '#22c55e'
+    };
+  }
+  if (clean.movie && typeof clean.movie === 'object') {
+    clean.movie = {
+      id: clean.movie.id,
+      type: clean.movie.type || (clean.movie.serial === 1 ? 'tv' : 'movie'),
+      title: clean.movie.title || clean.movie.name || '',
+      poster: clean.movie.poster || '',
+      year: clean.movie.year || '',
+      rating: clean.movie.rating || ''
+    };
+  }
+
+  const entry = {
+    id: clean.id || ('inb_' + crypto.randomBytes(5).toString('hex')),
+    type: String(clean.type || 'system'),
+    title: String(clean.title || 'Уведомление').slice(0, 140),
+    body: String(clean.body || '').slice(0, 280),
+    read: !!clean.read,
+    createdAt: Number(clean.createdAt || Date.now()),
+    ...(clean.from ? { from: clean.from } : {}),
+    ...(clean.fromId ? { fromId: clean.fromId } : {}),
+    ...(clean.requestId ? { requestId: clean.requestId } : {}),
+    ...(clean.msgId ? { msgId: clean.msgId } : {}),
+    ...(clean.roomCode ? { roomCode: clean.roomCode } : {}),
+    ...(clean.roomName ? { roomName: clean.roomName } : {}),
+    ...(clean.mediaTitle ? { mediaTitle: clean.mediaTitle } : {}),
+    ...(clean.poster ? { poster: clean.poster } : {}),
+    ...(clean.movie ? { movie: clean.movie } : {}),
+    ...(clean.season ? { season: clean.season } : {}),
+    ...(clean.episode ? { episode: clean.episode } : {}),
+    ...(clean.invitePayload ? { invitePayload: clean.invitePayload } : {})
+  };
+
+  // Deduplicate by id (or same dm_message msgId / same pending friend_request requestId)
+  const list = db.inbox[toUserId].filter(item => {
+    if (!item) return false;
+    if (item.id === entry.id) return false;
+    if (entry.msgId && item.msgId === entry.msgId) return false;
+    if (entry.requestId && item.type === 'friend_request' && item.requestId === entry.requestId) return false;
+    return true;
+  });
+  list.unshift(entry);
+  db.inbox[toUserId] = list.slice(0, 60);
+  saveDb(true);
+  return entry;
+}
+
+function getInboxNotifications(userId) {
+  if (!userId || !db.inbox || !Array.isArray(db.inbox[userId])) {
+    return { notifications: [], unreadCount: 0 };
+  }
+  const list = db.inbox[userId]
+    .filter(Boolean)
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const unreadCount = list.reduce((sum, n) => sum + (n.read ? 0 : 1), 0);
+  return { notifications: list, unreadCount };
+}
+
+function markInboxNotificationsRead(userId, ids = null) {
+  if (!userId || !db.inbox || !Array.isArray(db.inbox[userId])) {
+    return { unreadCount: 0 };
+  }
+  const idSet = Array.isArray(ids)
+    ? new Set(ids.map(String))
+    : (typeof ids === 'string' && ids ? new Set([ids]) : null);
+  let changed = false;
+  for (const n of db.inbox[userId]) {
+    if (!n || n.read) continue;
+    if (!idSet || idSet.has(String(n.id))) {
+      n.read = true;
+      changed = true;
+    }
+  }
+  if (changed) saveDb(false);
+  const unreadCount = db.inbox[userId].reduce((sum, n) => sum + (n && !n.read ? 1 : 0), 0);
+  return { unreadCount };
+}
+
+function deleteInboxNotification(userId, notifId) {
+  if (!userId || !notifId || !db.inbox || !Array.isArray(db.inbox[userId])) {
+    return { unreadCount: 0 };
+  }
+  const target = String(notifId);
+  const before = db.inbox[userId].length;
+  db.inbox[userId] = db.inbox[userId].filter(n => n && String(n.id) !== target);
+  if (db.inbox[userId].length !== before) {
+    if (!db.deletedMessages) db.deletedMessages = {};
+    db.deletedMessages[target] = Date.now();
+    saveDb(false);
+  }
+  const unreadCount = db.inbox[userId].reduce((sum, n) => sum + (n && !n.read ? 1 : 0), 0);
+  return { unreadCount };
+}
+
+function clearInboxNotifications(userId) {
+  if (!userId || !db.inbox || !Array.isArray(db.inbox[userId])) {
+    return { unreadCount: 0 };
+  }
+  if (db.inbox[userId].length > 0) {
+    if (!db.deletedMessages) db.deletedMessages = {};
+    const now = Date.now();
+    for (const n of db.inbox[userId]) {
+      if (n && n.id) db.deletedMessages[String(n.id)] = now;
+    }
+    db.inbox[userId] = [];
+    saveDb(false);
+  }
+  return { unreadCount: 0 };
+}
+
 function saveUserPushSubscription(userId, sub) {
   if (!userId || !sub || !sub.endpoint || !sub.keys?.p256dh || !sub.keys?.auth) return false;
   const u = db.users.find(x => x.id === userId);
@@ -1733,6 +1884,11 @@ module.exports = {
   deleteSavedRoom,
   pushUserNotification,
   popUserNotifications,
+  addInboxNotification,
+  getInboxNotifications,
+  markInboxNotificationsRead,
+  deleteInboxNotification,
+  clearInboxNotifications,
   saveUserPushSubscription,
   removeUserPushSubscription,
   getUserPushSubscriptions,

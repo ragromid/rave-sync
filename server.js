@@ -1,6 +1,25 @@
+const fs = require('fs');
+const path = require('path');
+try {
+  const envFile = path.join(__dirname, '.env');
+  if (fs.existsSync(envFile)) {
+    for (const rawLine of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      let val = line.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (key && process.env[key] === undefined) process.env[key] = val;
+    }
+  }
+} catch {}
+
 const express = require('express');
 const http = require('http');
-const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
 const { spawn } = require('child_process');
@@ -185,7 +204,6 @@ const adminLoginLimiter = createRateLimiter({ windowMs: 60000, max: 10, message:
 const proxyLimiter = createRateLimiter({ windowMs: 60000, max: 2500, message: 'Превышен лимит запросов к видеопрокси.' });
 
 // Dynamic OpenGraph social preview & Zero-RTT Bootstrap HTML Renderer
-const fs = require('fs');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const STATIC_MEM_CACHE = new Map();
 const STATIC_MIME = {
@@ -346,7 +364,8 @@ app.get(['/', '/index.html'], (req, res) => {
   }
   const html = renderBootstrappedIndexHtml('ru', ogTags);
   if (!html) return res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
-  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   return res.send(html);
 });
@@ -798,6 +817,11 @@ app.post('/api/auth/register', authLimiter, (req, res) => {
   try {
     const result = db.registerUser(req.body || {}, getClientDeviceMeta(req, { isTv: !!req.body?.isTv }));
     setAuthCookie(res, result.token, req);
+    db.addInboxNotification(result.user.id, {
+      type: 'system',
+      title: 'Добро пожаловать в oulo',
+      body: 'Здесь будут собираться приглашения в комнаты, заявки в друзья, личные сообщения и новые серии из ваших закладок.'
+    });
     res.json({
       ...result,
       bookmarks: db.getBookmarks(result.user.id),
@@ -1044,7 +1068,77 @@ app.post('/api/push/subscribe', authMiddleware, async (req, res) => {
   }
 });
 
-// ================= FRIENDS & INVITES ROUTES =================
+// ================= NOTIFICATIONS INBOX & FRIENDS/INVITES ROUTES =================
+
+function emitInboxNotification(userId, notif) {
+  if (!userId || !notif) return null;
+  const saved = db.addInboxNotification(userId, notif);
+  if (!saved) return null;
+  const { unreadCount } = db.getInboxNotifications(userId);
+  const sids = userSockets.get(userId);
+  if (sids && sids.size > 0) {
+    for (const sid of sids) {
+      io.to(sid).emit('notification:new', { notification: saved, unreadCount });
+    }
+  }
+  return saved;
+}
+
+app.get('/api/notifications', authMiddleware, (req, res) => {
+  const inboxData = db.getInboxNotifications(req.user.id);
+  const friendsData = db.getFriendsData(req.user.id);
+  const pendingReqIds = new Set((friendsData.incoming || []).map(r => r.id));
+
+  // Ensure any active incoming friend requests are visible even for accounts created before inbox existed
+  const existingReqIds = new Set(
+    inboxData.notifications
+      .filter(n => n.type === 'friend_request' && n.requestId)
+      .map(n => n.requestId)
+  );
+  const extraPending = [];
+  for (const r of (friendsData.incoming || [])) {
+    if (!r || !r.id || existingReqIds.has(r.id)) continue;
+    extraPending.push({
+      id: 'freq_live_' + r.id,
+      type: 'friend_request',
+      title: 'Заявка в друзья',
+      body: `${r.user?.displayName || 'Пользователь'} (@${r.user?.username || ''}) хочет добавить вас в друзья`,
+      read: false,
+      createdAt: r.createdAt || Date.now(),
+      requestId: r.id,
+      from: r.user
+    });
+  }
+
+  const enriched = [...extraPending, ...inboxData.notifications]
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    .map(n => {
+      if (n.type === 'friend_request' && n.requestId) {
+        return { ...n, pending: pendingReqIds.has(n.requestId) };
+      }
+      return n;
+    });
+
+  const unreadCount = enriched.reduce((sum, n) => sum + (n && !n.read ? 1 : 0), 0);
+  res.json({ notifications: enriched, unreadCount });
+});
+
+app.post('/api/notifications/read', authMiddleware, (req, res) => {
+  const { id, ids, all } = req.body || {};
+  const target = all ? null : (Array.isArray(ids) ? ids : (id ? [id] : null));
+  const result = db.markInboxNotificationsRead(req.user.id, target);
+  res.json({ ok: true, unreadCount: result.unreadCount });
+});
+
+app.delete('/api/notifications/:id', authMiddleware, (req, res) => {
+  const result = db.deleteInboxNotification(req.user.id, req.params.id);
+  res.json({ ok: true, unreadCount: result.unreadCount });
+});
+
+app.delete('/api/notifications', authMiddleware, (req, res) => {
+  const result = db.clearInboxNotifications(req.user.id);
+  res.json({ ok: true, unreadCount: result.unreadCount });
+});
 
 app.get('/api/friends', authMiddleware, (req, res) => {
   const data = db.getFriendsData(req.user.id);
@@ -1080,6 +1174,13 @@ app.post('/api/friends/request', authMiddleware, async (req, res) => {
         body: `${req.user.avatar} ${req.user.displayName} хочет добавить вас в друзья`
       });
     }
+    emitInboxNotification(result.friend.id, {
+      type: 'friend_request',
+      title: 'Заявка в друзья',
+      body: `${req.user.displayName} (@${req.user.username}) хочет добавить вас в друзья`,
+      requestId: result.request?.id || '',
+      from: req.user
+    });
     await sendPushToUser(result.friend.id, {
       title: 'Новая заявка в друзья 👋',
       body: `${req.user.avatar} ${req.user.displayName} (@${req.user.username}) хочет добавить вас в друзья`,
@@ -1096,6 +1197,14 @@ app.post('/api/friends/respond', authMiddleware, async (req, res) => {
   try {
     const { requestId, accept } = req.body || {};
     const rel = db.respondFriendRequest(req.user.id, requestId, !!accept);
+    // Mark matching friend_request inbox item as read on responder side
+    try {
+      const myInbox = db.getInboxNotifications(req.user.id).notifications;
+      const matchIds = myInbox
+        .filter(n => n.type === 'friend_request' && n.requestId === requestId)
+        .map(n => n.id);
+      if (matchIds.length) db.markInboxNotificationsRead(req.user.id, matchIds);
+    } catch {}
     const otherSockets = userSockets.get(rel.fromId);
     if (otherSockets && otherSockets.size > 0) {
       for (const sid of otherSockets) {
@@ -1115,6 +1224,13 @@ app.post('/api/friends/respond', authMiddleware, async (req, res) => {
       });
     }
     if (accept) {
+      emitInboxNotification(rel.fromId, {
+        type: 'friend_accepted',
+        title: 'Заявка в друзья принята',
+        body: `${req.user.displayName} принял(а) вашу заявку в друзья`,
+        from: req.user,
+        fromId: req.user.id
+      });
       await sendPushToUser(rel.fromId, {
         title: 'Новый друг! 🎉',
         body: `${req.user.avatar} ${req.user.displayName} принял(а) вашу заявку в друзья`,
@@ -1185,6 +1301,14 @@ app.post('/api/dms/:friendId', authMiddleware, async (req, res) => {
         body: preview
       });
     }
+    emitInboxNotification(req.params.friendId, {
+      type: 'dm_message',
+      msgId: msg.id,
+      fromId: req.user.id,
+      from: msg.sender || req.user,
+      title: msg.sender?.displayName || req.user.displayName,
+      body: preview
+    });
     await sendPushToUser(req.params.friendId, {
       type: 'dm_message',
       title: msg.sender?.displayName || req.user.displayName,
@@ -3828,6 +3952,17 @@ app.post('/api/rooms/:code/invite', authMiddleware, async (req, res) => {
         invitePayload
       });
     }
+    emitInboxNotification(friendId, {
+      type: 'room_invite',
+      title: `${req.user.displayName} зовёт в комнату`,
+      body: `Смотреть вместе: «${invitePayload.room.mediaTitle}»`,
+      from: req.user,
+      roomCode: room.code,
+      roomName: room.name,
+      mediaTitle: invitePayload.room.mediaTitle,
+      poster: invitePayload.room.poster,
+      invitePayload
+    });
     await sendPushToUser(friendId, {
       type: 'room_invite',
       title: `${req.user.displayName} зовёт в комнату! 🍿`,
@@ -4302,25 +4437,40 @@ io.on('connection', (socket) => {
     const room = rooms.get(meta.roomCode);
     if (!room) return;
 
+    const invitePayload = {
+      from: {
+        id: currentUser.id,
+        displayName: currentUser.displayName,
+        avatar: currentUser.avatar,
+        avatarUrl: currentUser.avatarUrl || '',
+        color: currentUser.color || '#22c55e'
+      },
+      room: {
+        code: room.code,
+        name: room.name,
+        mediaTitle: room.media?.title || room.name,
+        poster: room.media?.poster || ''
+      }
+    };
+
     const targetSockets = userSockets.get(friendId);
+    emitInboxNotification(friendId, {
+      type: 'room_invite',
+      title: `${currentUser.displayName} зовёт в комнату`,
+      body: `Смотреть вместе: «${invitePayload.room.mediaTitle}»`,
+      from: currentUser,
+      roomCode: room.code,
+      roomName: room.name,
+      mediaTitle: invitePayload.room.mediaTitle,
+      poster: invitePayload.room.poster,
+      invitePayload
+    });
     if (!targetSockets || targetSockets.size === 0) {
-      return socket.emit('toast', { type: 'info', text: 'Друг сейчас не в сети' });
+      return socket.emit('toast', { type: 'info', text: 'Приглашение сохранено в уведомлениях друга' });
     }
 
     for (const sid of targetSockets) {
-      io.to(sid).emit('room:invite_received', {
-        from: {
-          id: currentUser.id,
-          displayName: currentUser.displayName,
-          avatar: currentUser.avatar
-        },
-        room: {
-          code: room.code,
-          name: room.name,
-          mediaTitle: room.media?.title || room.name,
-          poster: room.media?.poster || ''
-        }
-      });
+      io.to(sid).emit('room:invite_received', invitePayload);
     }
     socket.emit('toast', { type: 'success', text: 'Приглашение отправлено!' });
   });
@@ -4343,6 +4493,15 @@ io.on('connection', (socket) => {
           }
         }
       }
+      const preview = msg.text || (msg.viewOnce ? '💣 Одноразовое фото' : (msg.hasImage ? '📷 Фотография' : 'Новое сообщение'));
+      emitInboxNotification(toId, {
+        type: 'dm_message',
+        msgId: msg.id,
+        fromId: currentUser.id,
+        from: msg.sender || currentUser,
+        title: msg.sender?.displayName || currentUser.displayName,
+        body: preview
+      });
     } catch (e) {
       socket.emit('toast', { type: 'error', text: e.message });
     }
@@ -4612,7 +4771,8 @@ app.get('*', (req, res) => {
   const html = renderBootstrappedIndexHtml(lang);
   if (html) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
     return res.status(200).send(html);
   }
   res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
@@ -4634,6 +4794,7 @@ function notifyTitleBecameAvailable(movie, lang, sourceLabel) {
       createdAt: Date.now()
     };
     db.pushUserNotification(uid, notif);
+    emitInboxNotification(uid, notif);
     const sockets = userSockets.get(uid);
     if (sockets) {
       for (const sid of sockets) io.to(sid).emit('user:content_update', notif);
@@ -4670,6 +4831,7 @@ async function checkBookmarkedTvUpdates() {
             createdAt: Date.now()
           };
           db.pushUserNotification(uid, notif);
+          emitInboxNotification(uid, notif);
           const sockets = userSockets.get(uid);
           if (sockets) {
             for (const sid of sockets) io.to(sid).emit('user:content_update', notif);

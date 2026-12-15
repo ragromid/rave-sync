@@ -15,6 +15,10 @@
     friends: [],
     incomingRequests: [],
     outgoingRequests: [],
+    notifications: [],
+    notificationsUnread: 0,
+    notificationsFilter: 'all',
+    notificationsLoading: false,
     publicRooms: [],
 
     // Catalog
@@ -1017,6 +1021,7 @@
 
   function showTelegramTopCard({ title, body, user, onClick }) {
     if (state.inAppNotifsEnabled === false) return;
+    if (state.currentView === 'notifications') return;
     const container = $('tgTopNotifContainer');
     if (!container) return;
     const card = document.createElement('div');
@@ -1117,7 +1122,7 @@
   const _langPathMatch = (window.location.pathname || '/').match(/^\/(tr|de|en)(\/|$)/i);
   const OULO_LANG = _langPathMatch ? _langPathMatch[1].toLowerCase() : 'ru';
   const LANG_PREFIX = OULO_LANG === 'ru' ? '' : `/${OULO_LANG}`;
-  const VALID_VIEWS = new Set(['explore', 'rooms', 'friends', 'saved', 'room']);
+  const VALID_VIEWS = new Set(['explore', 'rooms', 'friends', 'saved', 'notifications', 'room']);
 
   function stripLangPrefix(rawPath) {
     const p = String(rawPath || '/');
@@ -1151,7 +1156,7 @@
     let pathname = LANG_PREFIX ? `${LANG_PREFIX}/` : '/';
     if (viewName === 'room' && state.room?.code) {
       pathname = `${LANG_PREFIX}/room/${encodeURIComponent(state.room.code)}`;
-    } else if (viewName === 'rooms' || viewName === 'friends' || viewName === 'saved') {
+    } else if (viewName === 'rooms' || viewName === 'friends' || viewName === 'saved' || viewName === 'notifications') {
       pathname = `${LANG_PREFIX}/${viewName}`;
     }
     try {
@@ -1168,7 +1173,7 @@
     return pathname + qs;
   }
 
-  const WORKSPACE_VIEWS = ['explore', 'rooms', 'friends', 'saved'];
+  const WORKSPACE_VIEWS = ['explore', 'rooms', 'friends', 'saved', 'notifications'];
   let viewTransitionTimer = null;
 
   function prefersReducedMotion() {
@@ -1270,6 +1275,7 @@
     if (safeView === 'rooms') loadPublicRooms();
     if (safeView === 'friends') loadFriends();
     if (safeView === 'saved') renderSavedGrid();
+    if (safeView === 'notifications') loadNotifications();
 
     if (state.tvMode && typeof scheduleTvAutoFocus === 'function') {
       scheduleTvAutoFocus(safeView, { fromViewSwitch: true });
@@ -1295,7 +1301,7 @@
   // Detect if a touch target lives inside any horizontally scrollable slider/strip so workspace/modal swipes never hijack it
   function isInsideHorizontalScroller(target, stopAt) {
     if (!target || typeof target.closest !== 'function') return false;
-    if (target.closest('.category-bar, .rooms-horizontal, .continue-watching-strip, .continue-watching-section, .modal-similar-grid, .modal-similar-wrap, .taste-shared-strip, .z01-episodes-strip, .hero-banner, .profile-tabs, .tg-reaction-strip, [role="slider"], input, textarea, select')) {
+    if (target.closest('.category-bar, .rooms-horizontal, .continue-watching-strip, .continue-watching-section, .modal-similar-grid, .modal-similar-wrap, .taste-shared-strip, .z01-episodes-strip, .hero-banner, .profile-tabs, .notif-filter-bar, .tg-reaction-strip, [role="slider"], input, textarea, select')) {
       return true;
     }
     let el = target;
@@ -1418,6 +1424,7 @@
     if (path === '/rooms') switchView('rooms', { updateHistory: false });
     else if (path === '/friends') switchView('friends', { updateHistory: false });
     else if (path === '/saved') switchView('saved', { updateHistory: false });
+    else if (path === '/notifications') switchView('notifications', { updateHistory: false });
     else switchView('explore', { updateHistory: false });
   });
 
@@ -1798,6 +1805,7 @@
       }
       applyServerUserData(data);
       loadFriends();
+      loadNotifications({ silent: true });
     } catch {
       state.token = '';
       state.user = null;
@@ -1819,11 +1827,15 @@
       ? 'cinema'
       : ((target === 'settings' || target === 'notifications' || target === 'playback') ? 'settings' : 'profile');
     document.querySelectorAll('.pfolder-tab').forEach(t => {
-      t.classList.toggle('active', t.dataset.ptab === mapped);
+      const isAct = t.dataset.ptab === mapped;
+      t.classList.toggle('active', isAct);
+      t.setAttribute('aria-selected', isAct ? 'true' : 'false');
     });
     document.querySelectorAll('.pfolder-content').forEach(c => {
       c.classList.toggle('active', c.id === `ptab-${mapped}`);
     });
+    const scrollEl = document.querySelector('#authProfileView .profile-modal-scroll');
+    if (scrollEl) scrollEl.scrollTop = 0;
     if (mapped === 'settings') {
       updateProfileNotifUI();
       updateProfilePlaybackUI();
@@ -1971,14 +1983,28 @@
       setAvatarElement($('profileBigAvatar'), state.user, '🦊');
       $('removePhotoBtn').classList.toggle('hidden', !state.user.avatarUrl);
       $('profileUsernameTag').textContent = `@${state.user.username}`;
+      if ($('profileDisplayPreview')) {
+        $('profileDisplayPreview').textContent = state.user.displayName || state.user.username || 'Профиль';
+      }
       $('profileDisplayName').value = state.user.displayName || '';
       $('profileBio').value = state.user.bio || '';
+
+      const activeColor = state.user.color || '#00e676';
+      const heroCard = document.querySelector('#ptab-profile .profile-hero-card');
+      if (heroCard) {
+        const isDarkNeutral = activeColor === '#18181b' || activeColor === '#27272a';
+        heroCard.style.setProperty('--profile-accent', isDarkNeutral ? '#22c55e' : activeColor);
+      }
 
       document.querySelectorAll('#profileAvatarPicker .av-pick').forEach(b => {
         b.classList.toggle('selected', b.dataset.av === state.user.avatar);
       });
-      document.querySelectorAll('#profileColorPicker .color-swatch').forEach(sw => {
-        sw.classList.toggle('selected', sw.dataset.color === (state.user.color || '#00e676'));
+      const colorSwatches = Array.from(document.querySelectorAll('#profileColorPicker .color-swatch'));
+      const normColor = String(activeColor || '#00e676').toLowerCase();
+      let matchedSwatch = colorSwatches.find(sw => String(sw.dataset.color || '').toLowerCase() === normColor);
+      if (!matchedSwatch && colorSwatches.length) matchedSwatch = colorSwatches[0];
+      colorSwatches.forEach(sw => {
+        sw.classList.toggle('selected', sw === matchedSwatch);
       });
 
       populateProfileStats(state.user);
@@ -2043,18 +2069,34 @@
     $('removePhotoBtn').classList.add('hidden');
   });
 
+  $('profileDisplayName')?.addEventListener('input', (e) => {
+    const val = (e.target.value || '').trim();
+    if ($('profileDisplayPreview')) {
+      $('profileDisplayPreview').textContent = val || state.user?.username || 'Профиль';
+    }
+  });
+
   $('profileColorPicker').addEventListener('click', (e) => {
     const sw = e.target.closest('.color-swatch');
     if (!sw) return;
     document.querySelectorAll('#profileColorPicker .color-swatch').forEach(b => b.classList.remove('selected'));
     sw.classList.add('selected');
     $('profileBigAvatar').style.background = sw.dataset.color;
+    const heroCard = document.querySelector('#ptab-profile .profile-hero-card');
+    if (heroCard) {
+      const c = sw.dataset.color || '#22c55e';
+      heroCard.style.setProperty('--profile-accent', (c === '#18181b' || c === '#27272a') ? '#22c55e' : c);
+    }
   });
 
   document.querySelectorAll('.auth-tab').forEach(tab => {
     tab.addEventListener('click', () => {
       authMode = tab.dataset.atab;
-      document.querySelectorAll('.auth-tab').forEach(t => t.classList.toggle('active', t === tab));
+      document.querySelectorAll('.auth-tab').forEach(t => {
+        const isAct = t === tab;
+        t.classList.toggle('active', isAct);
+        t.setAttribute('aria-selected', isAct ? 'true' : 'false');
+      });
       const isReg = authMode === 'register';
       $('authDisplayNameGroup').style.display = isReg ? 'flex' : 'none';
       $('authAvatarGroup').style.display = isReg ? 'flex' : 'none';
@@ -2099,6 +2141,7 @@
       closeModal('authModal');
       showToast(`Привет, ${state.user.displayName}!`);
       loadFriends();
+      loadNotifications({ silent: state.currentView !== 'notifications' });
       try {
         const pendingRoom = sessionStorage.getItem('active_room_code');
         if (pendingRoom) {
@@ -2226,6 +2269,9 @@
     state.friends = [];
     state.incomingRequests = [];
     state.outgoingRequests = [];
+    state.notifications = [];
+    state.notificationsUnread = 0;
+    state.notificationsFilter = 'all';
     activeDmFriendId = null;
     roomActiveDmFriendId = null;
     lastFriendsRenderSig = '';
@@ -2235,6 +2281,8 @@
     if ($('dmActiveBox')) $('dmActiveBox').classList.add('hidden');
     if ($('dmEmptyPrompt')) $('dmEmptyPrompt').classList.remove('hidden');
     updateDmBadges();
+    updateNotificationsBadge();
+    if (state.currentView === 'notifications') renderNotificationsView();
     updateHeaderUser();
     closeModal('authModal');
     if (toastMsg) showToast(toastMsg);
@@ -8198,6 +8246,7 @@
         rooms: ['#publicRoomsList .room-card', '#openCreateRoomBtn', '#joinByCodeBtn'],
         saved: ['#savedGrid .poster-card', '.nav-item.active'],
         friends: ['#friendsList .user-row', '#friendSearchInput', '.nav-item.active'],
+        notifications: ['#notificationsFeed .notif-cta-btn', '#notifFilterBar .notif-filter-tab', '.nav-item.active'],
         room: ['#tvPlayPauseBtn', '#z01Panel button', '#leaveRoomBtn']
       };
       const cur = document.activeElement;
@@ -10738,6 +10787,7 @@
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && state.user) {
       loadFriends();
+      loadNotifications({ silent: state.currentView !== 'notifications' });
       pollActiveDmChat(true);
     }
   });
@@ -11208,10 +11258,499 @@
         body: JSON.stringify({ requestId, accept })
       });
       loadFriends();
+      if (state.user) loadNotifications({ silent: true });
     } catch (e) {
       showToast(e.message);
     }
   }
+
+  // ================= NOTIFICATIONS INBOX TAB =================
+  function getNotifCategory(type) {
+    switch (String(type || '')) {
+      case 'room_invite': return 'invite';
+      case 'friend_request':
+      case 'friend_accepted': return 'friends';
+      case 'dm_message': return 'messages';
+      case 'content_update':
+      case 'new_episode': return 'content';
+      default: return 'system';
+    }
+  }
+
+  function getNotifCategoryLabel(type) {
+    const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
+    switch (String(type || '')) {
+      case 'room_invite': return tr('Приглашение в комнату');
+      case 'friend_request': return tr('Заявка в друзья');
+      case 'friend_accepted': return tr('Друзья');
+      case 'dm_message': return tr('Личное сообщение');
+      case 'new_episode': return tr('Новая серия');
+      case 'content_update': return tr('Новинка каталога');
+      default: return 'oulo';
+    }
+  }
+
+  function formatNotifTime(ts) {
+    const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
+    const diffSec = Math.max(0, Math.floor((Date.now() - Number(ts || 0)) / 1000));
+    if (diffSec < 60) return tr('Только что');
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)} ${tr('мин назад')}`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} ${tr('ч назад')}`;
+    try {
+      const d = new Date(Number(ts || 0));
+      return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ', ' +
+        d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return '';
+    }
+  }
+
+  function updateNotificationsBadge() {
+    const badge = $('notificationsBadge');
+    if (!badge) return;
+    const count = state.user ? Number(state.notificationsUnread || 0) : 0;
+    if (count > 0) {
+      badge.textContent = count > 99 ? '99+' : String(count);
+      badge.classList.remove('hidden');
+    } else {
+      badge.textContent = '0';
+      badge.classList.add('hidden');
+    }
+  }
+
+  function updateNotificationFilterCounts() {
+    const list = Array.isArray(state.notifications) ? state.notifications : [];
+    const counts = { all: list.length, invite: 0, friends: 0, messages: 0, content: 0 };
+    for (const n of list) {
+      const cat = getNotifCategory(n?.type);
+      if (Object.prototype.hasOwnProperty.call(counts, cat)) counts[cat] += 1;
+    }
+    const map = [
+      ['notifCountAll', counts.all],
+      ['notifCountInvite', counts.invite],
+      ['notifCountFriends', counts.friends],
+      ['notifCountMessages', counts.messages],
+      ['notifCountContent', counts.content]
+    ];
+    for (const [id, val] of map) {
+      const el = $(id);
+      if (!el) continue;
+      el.textContent = String(val);
+      el.classList.toggle('hidden', val <= 0);
+    }
+  }
+
+  async function loadNotifications(opts = {}) {
+    if (!state.user) {
+      state.notifications = [];
+      state.notificationsUnread = 0;
+      updateNotificationsBadge();
+      if (state.currentView === 'notifications') renderNotificationsView();
+      return;
+    }
+    if (!opts.silent && state.currentView === 'notifications' && state.notifications.length === 0) {
+      state.notificationsLoading = true;
+      renderNotificationsView();
+    }
+    try {
+      const data = await api('/api/notifications');
+      state.notifications = Array.isArray(data.notifications) ? data.notifications : [];
+      state.notificationsUnread = Number(data.unreadCount || 0);
+    } catch {
+      // keep existing local list on transient offline error
+    } finally {
+      state.notificationsLoading = false;
+      updateNotificationsBadge();
+      updateNotificationFilterCounts();
+      if (state.currentView === 'notifications') renderNotificationsView();
+    }
+  }
+
+  async function markNotificationsRead(ids = null) {
+    if (!state.user) return;
+    const idSet = Array.isArray(ids) ? new Set(ids.map(String)) : null;
+    for (const n of state.notifications) {
+      if (!n) continue;
+      if (!idSet || idSet.has(String(n.id))) n.read = true;
+    }
+    state.notificationsUnread = state.notifications.reduce((s, n) => s + (n && !n.read ? 1 : 0), 0);
+    updateNotificationsBadge();
+    if (state.currentView === 'notifications') renderNotificationsView();
+    try {
+      const body = idSet ? { ids: Array.from(idSet) } : { all: true };
+      const res = await api('/api/notifications/read', { method: 'POST', body: JSON.stringify(body) });
+      if (typeof res?.unreadCount === 'number') {
+        state.notificationsUnread = res.unreadCount;
+        updateNotificationsBadge();
+      }
+    } catch {}
+  }
+
+  async function deleteNotificationItem(id) {
+    if (!state.user || !id) return;
+    state.notifications = state.notifications.filter(n => n && String(n.id) !== String(id));
+    state.notificationsUnread = state.notifications.reduce((s, n) => s + (n && !n.read ? 1 : 0), 0);
+    updateNotificationsBadge();
+    updateNotificationFilterCounts();
+    if (state.currentView === 'notifications') renderNotificationsView();
+    try {
+      await api(`/api/notifications/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    } catch {}
+  }
+
+  async function clearAllNotifications() {
+    if (!state.user) return;
+    state.notifications = [];
+    state.notificationsUnread = 0;
+    updateNotificationsBadge();
+    updateNotificationFilterCounts();
+    if (state.currentView === 'notifications') renderNotificationsView();
+    try {
+      await api('/api/notifications', { method: 'DELETE' });
+      showToast('Уведомления очищены');
+    } catch {}
+  }
+
+  function createNotificationRow(n) {
+    const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
+    const row = document.createElement('div');
+    row.className = 'notif-row' + (n.read ? '' : ' is-unread');
+    row.dataset.notifId = n.id;
+
+    // Leading visual (poster / user avatar / emerald icon)
+    const leading = document.createElement('div');
+    leading.className = 'notif-leading';
+    const posterUrl = n.movie?.poster || n.poster || n.invitePayload?.room?.poster || '';
+    if ((n.type === 'content_update' || n.type === 'new_episode') && posterUrl) {
+      const img = document.createElement('img');
+      img.className = 'notif-poster';
+      img.src = posterUrl;
+      img.alt = n.movie?.title || n.title || '';
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      leading.appendChild(img);
+    } else if (n.from && (n.from.avatarUrl || n.from.avatar || n.from.displayName)) {
+      const av = document.createElement('div');
+      av.className = 'notif-avatar';
+      setAvatarElement(av, n.from, '🦊');
+      leading.appendChild(av);
+    } else {
+      const ico = document.createElement('div');
+      ico.className = 'notif-icon-badge';
+      ico.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
+      leading.appendChild(ico);
+    }
+    if (!n.read) {
+      const dot = document.createElement('span');
+      dot.className = 'notif-unread-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      leading.appendChild(dot);
+    }
+    row.appendChild(leading);
+
+    // Middle text column
+    const bodyCol = document.createElement('div');
+    bodyCol.className = 'notif-body-col';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'notif-title';
+    titleEl.textContent = n.title || tr('Уведомление');
+    bodyCol.appendChild(titleEl);
+
+    if (n.body) {
+      const descEl = document.createElement('div');
+      descEl.className = 'notif-desc';
+      descEl.textContent = n.body;
+      bodyCol.appendChild(descEl);
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'notif-meta-line';
+    const catSpan = document.createElement('span');
+    catSpan.textContent = getNotifCategoryLabel(n.type);
+    const sep = document.createElement('span');
+    sep.className = 'notif-meta-sep';
+    sep.setAttribute('aria-hidden', 'true');
+    sep.textContent = '·';
+    const timeSpan = document.createElement('span');
+    timeSpan.textContent = formatNotifTime(n.createdAt);
+    meta.append(catSpan, sep, timeSpan);
+    bodyCol.appendChild(meta);
+    row.appendChild(bodyCol);
+
+    // Right inline action controls
+    const actions = document.createElement('div');
+    actions.className = 'notif-row-actions';
+
+    const roomCode = n.roomCode || n.invitePayload?.room?.code || '';
+    const senderId = n.fromId || n.from?.id || '';
+
+    if (n.type === 'room_invite' && roomCode) {
+      const joinBtn = document.createElement('button');
+      joinBtn.type = 'button';
+      joinBtn.className = 'notif-cta-btn primary';
+      joinBtn.textContent = tr('Войти');
+      joinBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        markNotificationsRead([n.id]);
+        joinRoomByCode(roomCode);
+      });
+      actions.appendChild(joinBtn);
+    } else if (n.type === 'friend_request' && n.requestId && n.pending !== false) {
+      const accBtn = document.createElement('button');
+      accBtn.type = 'button';
+      accBtn.className = 'notif-cta-btn primary';
+      accBtn.textContent = tr('Принять');
+      accBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        accBtn.disabled = true;
+        await respondFriend(n.requestId, true);
+        n.pending = false;
+        n.read = true;
+        loadNotifications({ silent: true });
+      });
+      const decBtn = document.createElement('button');
+      decBtn.type = 'button';
+      decBtn.className = 'notif-cta-btn';
+      decBtn.textContent = tr('Отклонить');
+      decBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        decBtn.disabled = true;
+        await respondFriend(n.requestId, false);
+        deleteNotificationItem(n.id);
+      });
+      actions.append(accBtn, decBtn);
+    } else if (n.type === 'dm_message' && senderId) {
+      const replyBtn = document.createElement('button');
+      replyBtn.type = 'button';
+      replyBtn.className = 'notif-cta-btn primary';
+      replyBtn.textContent = tr('Ответить');
+      replyBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        markNotificationsRead([n.id]);
+        switchView('friends');
+        openFriendChat(senderId);
+      });
+      actions.appendChild(replyBtn);
+    } else if (n.type === 'friend_accepted' && senderId) {
+      const chatBtn = document.createElement('button');
+      chatBtn.type = 'button';
+      chatBtn.className = 'notif-cta-btn';
+      chatBtn.textContent = tr('Написать');
+      chatBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        markNotificationsRead([n.id]);
+        switchView('friends');
+        openFriendChat(senderId);
+      });
+      actions.appendChild(chatBtn);
+    } else if ((n.type === 'content_update' || n.type === 'new_episode') && n.movie) {
+      const watchBtn = document.createElement('button');
+      watchBtn.type = 'button';
+      watchBtn.className = 'notif-cta-btn primary';
+      watchBtn.textContent = tr('Смотреть');
+      watchBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        markNotificationsRead([n.id]);
+        openMovieModal(n.movie);
+      });
+      actions.appendChild(watchBtn);
+    }
+
+    if (actions.children.length === 0) {
+      actions.classList.add('is-dismiss-only');
+    }
+
+    const dismissBtn = document.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.className = 'notif-dismiss-btn';
+    dismissBtn.setAttribute('aria-label', `${tr('Удалить уведомление')}: ${n.title || ''}`);
+    dismissBtn.title = tr('Удалить');
+    dismissBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+    dismissBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      deleteNotificationItem(n.id);
+    });
+    actions.appendChild(dismissBtn);
+
+    row.appendChild(actions);
+
+    // Clicking an unread row marks it read
+    row.addEventListener('click', () => {
+      if (!n.read) markNotificationsRead([n.id]);
+    });
+
+    return row;
+  }
+
+  function renderNotificationsView() {
+    const feed = $('notificationsFeed');
+    const summaryEl = $('notifUnreadSummary');
+    const markAllBtn = $('notifMarkAllReadBtn');
+    const clearAllBtn = $('notifClearAllBtn');
+    const filterBar = $('notifFilterBar');
+    if (!feed) return;
+    const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
+
+    // Sync filter tab active state
+    document.querySelectorAll('#notifFilterBar .notif-filter-tab').forEach(btn => {
+      const isAct = btn.dataset.notifFilter === state.notificationsFilter;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    });
+
+    if (!state.user) {
+      if (summaryEl) summaryEl.textContent = tr('Войдите, чтобы получать и сохранять события');
+      if (markAllBtn) markAllBtn.classList.add('hidden');
+      if (clearAllBtn) clearAllBtn.classList.add('hidden');
+      if (filterBar) filterBar.classList.add('hidden');
+      feed.innerHTML = `
+        <div class="notif-empty-state">
+          <div class="notif-empty-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          </div>
+          <h3>${esc(tr('Центр уведомлений oulo'))}</h3>
+          <p>${esc(tr('Войдите в аккаунт, чтобы видеть приглашения в комнаты, заявки в друзья, сообщения и выход новых серий.'))}</p>
+          <button type="button" class="notif-empty-cta" id="notifGuestSignInBtn">${esc(tr('Войти в аккаунт'))}</button>
+        </div>
+      `;
+      $('notifGuestSignInBtn')?.addEventListener('click', () => openAuthModal());
+      return;
+    }
+
+    if (filterBar) filterBar.classList.remove('hidden');
+    updateNotificationFilterCounts();
+
+    const total = state.notifications.length;
+    const unread = state.notificationsUnread;
+    if (summaryEl) {
+      if (total === 0) {
+        summaryEl.textContent = tr('Пока нет новых событий');
+      } else if (unread > 0) {
+        summaryEl.textContent = `${unread} ${tr('непрочитанных')} · ${total} ${tr('всего')}`;
+      } else {
+        summaryEl.textContent = `${tr('Все прочитаны')} · ${total} ${tr('всего')}`;
+      }
+    }
+    if (markAllBtn) markAllBtn.classList.toggle('hidden', unread <= 0);
+    if (clearAllBtn) clearAllBtn.classList.toggle('hidden', total <= 0);
+
+    if (state.notificationsLoading) {
+      feed.innerHTML = `
+        <div class="notif-list-surface">
+          ${[0, 1, 2].map(() => `
+            <div class="notif-skeleton-row">
+              <div class="notif-skel-circle"></div>
+              <div class="notif-skel-lines">
+                <div class="notif-skel-bar"></div>
+                <div class="notif-skel-bar short"></div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+      return;
+    }
+
+    const activeFilter = state.notificationsFilter || 'all';
+    const filtered = activeFilter === 'all'
+      ? state.notifications
+      : state.notifications.filter(n => getNotifCategory(n?.type) === activeFilter);
+
+    if (filtered.length === 0) {
+      const isFiltered = activeFilter !== 'all' && total > 0;
+      feed.innerHTML = `
+        <div class="notif-empty-state">
+          <div class="notif-empty-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          </div>
+          <h3>${esc(isFiltered ? tr('В этой категории пока пусто') : tr('Пока нет уведомлений'))}</h3>
+          <p>${esc(isFiltered
+            ? tr('Попробуйте переключиться на другую вкладку или посмотреть все события.')
+            : tr('Когда друзья позовут в комнату, отправят заявку или выйдет новая серия из закладок — всё появится здесь.'))}</p>
+          <button type="button" class="notif-empty-cta" id="notifEmptyActionBtn">${esc(isFiltered ? tr('Показать все') : tr('Перейти в каталог'))}</button>
+        </div>
+      `;
+      $('notifEmptyActionBtn')?.addEventListener('click', () => {
+        if (isFiltered) {
+          state.notificationsFilter = 'all';
+          renderNotificationsView();
+        } else {
+          switchView('explore');
+        }
+      });
+      return;
+    }
+
+    // Group into Unread / Today / Earlier
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const todayCutoff = startOfToday.getTime();
+    const groups = [
+      { key: 'unread', label: tr('Новые'), items: [] },
+      { key: 'today', label: tr('Сегодня'), items: [] },
+      { key: 'earlier', label: tr('Ранее'), items: [] }
+    ];
+    for (const n of filtered) {
+      if (!n.read) groups[0].items.push(n);
+      else if (Number(n.createdAt || 0) >= todayCutoff) groups[1].items.push(n);
+      else groups[2].items.push(n);
+    }
+
+    feed.innerHTML = '';
+    for (const grp of groups) {
+      if (grp.items.length === 0) continue;
+      const section = document.createElement('div');
+      section.className = 'notif-group';
+
+      const head = document.createElement('div');
+      head.className = 'notif-group-label';
+      const lblSpan = document.createElement('span');
+      lblSpan.textContent = grp.label;
+      const cntSpan = document.createElement('span');
+      cntSpan.textContent = String(grp.items.length);
+      head.append(lblSpan, cntSpan);
+
+      const surface = document.createElement('div');
+      surface.className = 'notif-list-surface';
+      for (const item of grp.items) {
+        surface.appendChild(createNotificationRow(item));
+      }
+      section.append(head, surface);
+      feed.appendChild(section);
+    }
+  }
+
+  $('notifFilterBar')?.addEventListener('click', (e) => {
+    const tab = e.target.closest('.notif-filter-tab');
+    if (!tab) return;
+    const nextFilter = tab.dataset.notifFilter || 'all';
+    if (state.notificationsFilter === nextFilter) return;
+    state.notificationsFilter = nextFilter;
+    renderNotificationsView();
+  });
+
+  $('notifMarkAllReadBtn')?.addEventListener('click', () => {
+    markNotificationsRead(null);
+  });
+
+  $('notifClearAllBtn')?.addEventListener('click', () => {
+    clearAllNotifications();
+  });
+
+  socket.on('notification:new', (payload) => {
+    if (!state.user || !payload?.notification) return;
+    const incoming = payload.notification;
+    state.notifications = [
+      incoming,
+      ...state.notifications.filter(n => n && String(n.id) !== String(incoming.id))
+    ].slice(0, 60);
+    state.notificationsUnread = typeof payload.unreadCount === 'number'
+      ? payload.unreadCount
+      : state.notifications.reduce((s, n) => s + (n && !n.read ? 1 : 0), 0);
+    updateNotificationsBadge();
+    updateNotificationFilterCounts();
+    if (state.currentView === 'notifications') renderNotificationsView();
+  });
 
   $('friendSearchBtn').addEventListener('click', async () => {
     if (!(await ensureAuthenticated())) return;
@@ -12842,6 +13381,7 @@
     let shockwaveTimer = null;
     function triggerShockwave(rgb = [255, 128, 46], intensity = 0.85, forceDemo = false) {
       if (!shockwaveEl || (!forceDemo && !cinemaFxEnabled) || !canRunProVisualFx(forceDemo)) return;
+      const clamped = Math.max(0.35, Math.min(1.15, Number(intensity) || 0.85));
       const rect = playerWrapEl ? playerWrapEl.getBoundingClientRect() : null;
       if (rect && rect.width > 60 && rect.height > 60) {
         shockwaveEl.style.setProperty('--fx-sw-x', `${Math.round(rect.left + rect.width * 0.5)}px`);
@@ -12850,15 +13390,24 @@
         shockwaveEl.style.setProperty('--fx-sw-h', `${Math.round(rect.height)}px`);
       }
       const col = Array.isArray(rgb) && rgb.length === 3 ? rgb : [255, 128, 46];
+      const isWarm = col[0] > col[2] + 35;
+      const fringe = isWarm ? [118, 206, 255] : [255, 198, 122];
+      const swScale = (0.9 + clamped * 0.22).toFixed(2);
+      const swOp = Math.min(1, 0.72 + clamped * 0.28).toFixed(2);
       shockwaveEl.style.setProperty('--fx-sw-rgb', `${col[0]}, ${col[1]}, ${col[2]}`);
+      shockwaveEl.style.setProperty('--fx-sw-fringe', `${fringe[0]}, ${fringe[1]}, ${fringe[2]}`);
+      shockwaveEl.style.setProperty('--fx-sw-scale', swScale);
+      shockwaveEl.style.setProperty('--fx-sw-op', swOp);
       shockwaveEl.classList.remove('firing');
       void shockwaveEl.offsetWidth;
       shockwaveEl.classList.add('firing');
       clearTimeout(shockwaveTimer);
-      shockwaveTimer = setTimeout(() => shockwaveEl.classList.remove('firing'), 650);
-      triggerKineticScreenThump(intensity, 1.0);
-      burstExplosionSparks(Math.round(14 + intensity * 12), col, forceDemo);
+      shockwaveTimer = setTimeout(() => shockwaveEl.classList.remove('firing'), 1120);
+      triggerKineticScreenThump(clamped, 1.15);
+      spawnCanvasShockwave(col, fringe, clamped, forceDemo);
+      burstExplosionSparks(Math.round(30 + clamped * 22), col, forceDemo);
     }
+    window.__ouloPreviewShockwave = (rgb, intensity) => triggerShockwave(rgb || [255, 118, 34], intensity ?? 0.96, true);
 
     let lightningTimer = null;
     function triggerLightning(intensity = 0.9, forceDemo = false) {
@@ -12929,6 +13478,8 @@
     let particleModeUntil = 0;
     let particlesArr = [];
     let sparkBursts = [];
+    let shockwaveWaves = [];
+    let shockwaveRays = [];
     let windRibbons = [];
     let windMotes = [];
     let windState = { vx: 0.9, vy: 0.05, strength: 0, rgb: [204, 226, 248], demoUntil: 0, demoStrength: 0, demoVx: 1.0 };
@@ -12999,6 +13550,8 @@
       }
       windRibbons.length = 0;
       windMotes.length = 0;
+      shockwaveWaves.length = 0;
+      shockwaveRays.length = 0;
       if (pCtx && particlesCanvas) {
         pCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
       }
@@ -13124,7 +13677,78 @@
       ensureParticlesLoop();
     }
 
-    function burstExplosionSparks(count = 18, rgb = [255, 138, 42], forceDemo = false) {
+    function spawnCanvasShockwave(rgb = [255, 128, 46], fringe = [118, 206, 255], intensity = 0.9, forceDemo = false) {
+      if (!particlesCanvas || !pCtx || (!forceDemo && !cinemaFxEnabled) || !canRunProVisualFx(forceDemo)) return;
+      const now = Date.now();
+      const rect = getExcludeRect(now);
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const cx = rect ? rect.left + rect.width * 0.5 : vw * 0.5;
+      const cy = rect ? rect.top + rect.height * 0.5 : vh * 0.45;
+      // Circumscribe the video corners so the volumetric wave is immediately visible around the whole frame
+      const rx = rect ? rect.width * 0.56 : vw * 0.36;
+      const ry = rect ? rect.height * 0.60 : vh * 0.28;
+      const colStr = `${rgb[0]},${rgb[1]},${rgb[2]}`;
+      const fringeStr = `${fringe[0]},${fringe[1]},${fringe[2]}`;
+
+      // Organic plasma crest arcs riding along the primary pressure front
+      const arcs = [];
+      const arcCount = 6;
+      for (let a = 0; a < arcCount; a++) {
+        const start = (Math.PI * 2 * a) / arcCount + (Math.random() - 0.5) * 0.35;
+        arcs.push({
+          start,
+          span: 0.34 + Math.random() * 0.42,
+          drift: (Math.random() - 0.5) * 0.28,
+          wMul: 0.8 + Math.random() * 0.7
+        });
+      }
+
+      shockwaveWaves.push({
+        cx, cy, rx, ry,
+        bornAt: now,
+        duration: 760,
+        maxExpand: 0.48 + intensity * 0.22,
+        col: colStr,
+        fringe: fringeStr,
+        intensity,
+        isEcho: false,
+        arcs
+      });
+      shockwaveWaves.push({
+        cx, cy, rx: rx * 1.02, ry: ry * 1.02,
+        bornAt: now + 115,
+        duration: 900,
+        maxExpand: 0.72 + intensity * 0.26,
+        col: colStr,
+        fringe: fringeStr,
+        intensity: intensity * 0.66,
+        isEcho: true,
+        arcs: arcs.slice(0, 4)
+      });
+      if (shockwaveWaves.length > 6) shockwaveWaves.splice(0, shockwaveWaves.length - 6);
+
+      // Soft volumetric cinema blast god-rays flooding outward behind the player (wide feathered light cones, no stiff needles)
+      const coneCount = Math.round(8 + intensity * 4);
+      for (let i = 0; i < coneCount; i++) {
+        const ang = (Math.PI * 2 * i) / coneCount + (Math.random() - 0.5) * 0.24;
+        shockwaveRays.push({
+          cx, cy,
+          ang,
+          spread: 0.085 + Math.random() * 0.11,
+          innerDist: Math.hypot(Math.cos(ang) * (rx * 0.84), Math.sin(ang) * (ry * 0.84)),
+          reach: (180 + Math.random() * 230) * (0.85 + intensity * 0.35),
+          life: 1,
+          decay: 0.046 + Math.random() * 0.022,
+          alpha: (0.09 + Math.random() * 0.09) * intensity,
+          col: i % 3 === 0 ? fringeStr : colStr
+        });
+      }
+      if (shockwaveRays.length > 28) shockwaveRays.splice(0, shockwaveRays.length - 28);
+      ensureParticlesLoop();
+    }
+
+    function burstExplosionSparks(count = 34, rgb = [255, 138, 42], forceDemo = false) {
       if (!particlesCanvas || !pCtx || (!forceDemo && (!particlesEnabled || !cinemaFxEnabled)) || !canRunProVisualFx(forceDemo)) return;
       const rect = getExcludeRect(Date.now());
       const vw = window.innerWidth;
@@ -13134,26 +13758,38 @@
       const hw = rect ? rect.width * 0.5 : vw * 0.32;
       const hh = rect ? rect.height * 0.5 : vh * 0.25;
       const colStr = `${rgb[0]},${rgb[1]},${rgb[2]}`;
+      const isWarm = rgb[0] > rgb[2] + 35;
+      const hotCol = isWarm ? '255,232,162' : '212,246,255';
       for (let i = 0; i < count; i++) {
-        const ang = Math.random() * Math.PI * 2;
+        const ang = ((Math.PI * 2 * i) / Math.max(1, count)) + (Math.random() - 0.5) * 0.34;
         const cos = Math.cos(ang);
         const sin = Math.sin(ang);
-        // Spawn strictly on the OUTER perimeter of playerWrapper and fly outward!
-        const sx = cx + cos * (hw + 6);
-        const sy = cy + sin * (hh + 6);
-        const spd = 1.6 + Math.random() * 3.8;
+        // Project neatly onto the rounded rectangular border of the video screen
+        const ax = Math.abs(cos);
+        const ay = Math.abs(sin);
+        const edgeScale = 1 / Math.max(ax / Math.max(1, hw), ay / Math.max(1, hh));
+        const sx = cx + cos * (edgeScale + 4 + Math.random() * 14);
+        const sy = cy + sin * (edgeScale + 4 + Math.random() * 14);
+        const tier = i % 7 === 0 ? 'hero' : (i % 3 === 0 ? 'mote' : 'ember');
+        const spd = tier === 'hero'
+          ? (4.2 + Math.random() * 5.2)
+          : (tier === 'mote' ? (1.4 + Math.random() * 2.6) : (2.6 + Math.random() * 4.4));
+        const swirl = (Math.random() - 0.5) * (tier === 'mote' ? 0.14 : 0.08);
         sparkBursts.push({
           x: sx,
           y: sy,
           vx: cos * spd,
-          vy: sin * spd - 0.4,
-          r: 1.5 + Math.random() * 2.4,
+          vy: sin * spd - 0.28,
+          swirl,
+          r: tier === 'hero' ? (2.6 + Math.random() * 1.4) : (tier === 'mote' ? (1.0 + Math.random() * 0.8) : (1.5 + Math.random() * 1.3)),
           life: 1,
-          decay: 0.024 + Math.random() * 0.022,
-          col: i % 3 === 0 ? '255,224,132' : colStr
+          decay: tier === 'mote' ? (0.014 + Math.random() * 0.012) : (0.019 + Math.random() * 0.018),
+          phase: Math.random() * Math.PI * 2,
+          tier,
+          col: tier === 'hero' ? hotCol : colStr
         });
       }
-      if (sparkBursts.length > 44) sparkBursts.splice(0, sparkBursts.length - 44);
+      if (sparkBursts.length > 96) sparkBursts.splice(0, sparkBursts.length - 96);
       ensureParticlesLoop();
     }
 
@@ -13302,22 +13938,179 @@
         pCtx.stroke();
       }
 
-      for (let i = sparkBursts.length - 1; i >= 0; i--) {
-        const s = sparkBursts[i];
-        s.x += s.vx + effWindVx * effWindStrength * 1.2;
-        s.y += s.vy;
-        s.vy += 0.06;
-        s.vx *= 0.985;
-        s.life -= s.decay;
-        if (s.life <= 0) {
-          sparkBursts.splice(i, 1);
-          continue;
+      // Soft Volumetric Blast God-Ray Cones (atmospheric light flooding outward from behind the screen)
+      if (shockwaveRays.length > 0) {
+        pCtx.save();
+        pCtx.globalCompositeOperation = 'lighter';
+        for (let i = shockwaveRays.length - 1; i >= 0; i--) {
+          const r = shockwaveRays[i];
+          r.life -= r.decay;
+          if (r.life <= 0) {
+            shockwaveRays.splice(i, 1);
+            continue;
+          }
+          const progress = 1 - r.life;
+          const ease = 1 - Math.pow(1 - progress, 2.4);
+          const outerDist = r.innerDist + r.reach * (0.42 + ease * 0.68);
+          const a = Math.max(0, Math.min(0.24, r.alpha * Math.pow(r.life, 1.35)));
+          const a1 = r.ang - r.spread;
+          const a2 = r.ang + r.spread;
+          const midX = r.cx + Math.cos(r.ang) * outerDist;
+          const midY = r.cy + Math.sin(r.ang) * outerDist;
+          const startX = r.cx + Math.cos(r.ang) * (r.innerDist * 0.78);
+          const startY = r.cy + Math.sin(r.ang) * (r.innerDist * 0.78);
+          const grad = pCtx.createLinearGradient(startX, startY, midX, midY);
+          grad.addColorStop(0, `rgba(${r.col},${a.toFixed(3)})`);
+          grad.addColorStop(0.52, `rgba(${r.col},${(a * 0.42).toFixed(3)})`);
+          grad.addColorStop(1, `rgba(${r.col},0)`);
+          pCtx.fillStyle = grad;
+          pCtx.beginPath();
+          pCtx.moveTo(r.cx + Math.cos(a1) * (r.innerDist * 0.8), r.cy + Math.sin(a1) * (r.innerDist * 0.8));
+          pCtx.lineTo(r.cx + Math.cos(a1) * outerDist, r.cy + Math.sin(a1) * outerDist);
+          pCtx.lineTo(r.cx + Math.cos(a2) * outerDist, r.cy + Math.sin(a2) * outerDist);
+          pCtx.lineTo(r.cx + Math.cos(a2) * (r.innerDist * 0.8), r.cy + Math.sin(a2) * (r.innerDist * 0.8));
+          pCtx.closePath();
+          pCtx.fill();
         }
-        if (isInsidePlayerRect(s.x, s.y, rect)) continue;
-        pCtx.fillStyle = `rgba(${s.col},${Math.max(0, s.life * 0.92).toFixed(2)})`;
-        pCtx.beginPath();
-        pCtx.arc(s.x, s.y, s.r * (0.5 + s.life * 0.5), 0, Math.PI * 2);
-        pCtx.fill();
+        pCtx.restore();
+      }
+
+      // Volumetric Canvas Shockwave Pressure Fronts + RGB Chromatic Dispersion + Plasma Crest Arcs
+      if (shockwaveWaves.length > 0) {
+        pCtx.save();
+        pCtx.globalCompositeOperation = 'lighter';
+        pCtx.lineCap = 'round';
+        for (let i = shockwaveWaves.length - 1; i >= 0; i--) {
+          const w = shockwaveWaves[i];
+          const age = now - w.bornAt;
+          if (age < 0) continue;
+          const t = age / w.duration;
+          if (t >= 1) {
+            shockwaveWaves.splice(i, 1);
+            continue;
+          }
+          const ease = 1 - Math.pow(1 - t, 3.0);
+          const scale = 0.98 + ease * w.maxExpand;
+          const erx = w.rx * scale;
+          const ery = w.ry * scale;
+          const env = Math.pow(1 - t, 1.45) * Math.min(1, t * 8.5);
+          const baseAlpha = Math.max(0, Math.min(0.86, env * (w.isEcho ? 0.46 : 0.78) * w.intensity));
+          if (baseAlpha < 0.01) continue;
+
+          // 1. Wide atmospheric pressure wake (soft luminous cushion)
+          pCtx.beginPath();
+          pCtx.ellipse(w.cx, w.cy, erx * 0.99, ery * 0.99, 0, 0, Math.PI * 2);
+          pCtx.strokeStyle = `rgba(${w.col},${(baseAlpha * 0.24).toFixed(3)})`;
+          pCtx.lineWidth = (w.isEcho ? 26 : 42) * (1 - t * 0.42);
+          pCtx.stroke();
+
+          // 2. Mid volumetric compression band
+          pCtx.beginPath();
+          pCtx.ellipse(w.cx, w.cy, erx, ery, 0, 0, Math.PI * 2);
+          pCtx.strokeStyle = `rgba(${w.col},${(baseAlpha * 0.48).toFixed(3)})`;
+          pCtx.lineWidth = (w.isEcho ? 10 : 16) * (1 - t * 0.5);
+          pCtx.stroke();
+
+          // 3. Leading chromatic refraction rim (dispersed fringe color slightly ahead of front)
+          pCtx.beginPath();
+          pCtx.ellipse(w.cx, w.cy, erx * 1.032, ery * 1.032, 0, 0, Math.PI * 2);
+          pCtx.strokeStyle = `rgba(${w.fringe},${(baseAlpha * (w.isEcho ? 0.34 : 0.56)).toFixed(3)})`;
+          pCtx.lineWidth = (w.isEcho ? 3.2 : 5.2) * (1 - t * 0.48);
+          pCtx.stroke();
+
+          // 4. Crisp incandescent pressure crest
+          pCtx.beginPath();
+          pCtx.ellipse(w.cx, w.cy, erx * 0.996, ery * 0.996, 0, 0, Math.PI * 2);
+          pCtx.strokeStyle = w.isEcho
+            ? `rgba(${w.col},${(baseAlpha * 0.74).toFixed(3)})`
+            : `rgba(255,252,244,${(baseAlpha * 0.92).toFixed(3)})`;
+          pCtx.lineWidth = (w.isEcho ? 1.8 : 2.8) * (1 - t * 0.45);
+          pCtx.stroke();
+
+          // 5. Organic high-energy plasma crest arcs shimmering along the shock front
+          if (w.arcs && w.arcs.length) {
+            for (let a = 0; a < w.arcs.length; a++) {
+              const arc = w.arcs[a];
+              const aStart = arc.start + arc.drift * ease;
+              const aEnd = aStart + arc.span * (1 - t * 0.25);
+              pCtx.beginPath();
+              pCtx.ellipse(w.cx, w.cy, erx * 1.008, ery * 1.008, 0, aStart, aEnd);
+              pCtx.strokeStyle = a % 2 === 0
+                ? `rgba(255,252,246,${(baseAlpha * 0.78).toFixed(3)})`
+                : `rgba(${w.fringe},${(baseAlpha * 0.62).toFixed(3)})`;
+              pCtx.lineWidth = (w.isEcho ? 2.4 : 4.2) * arc.wMul * (1 - t * 0.55);
+              pCtx.stroke();
+            }
+          }
+        }
+        pCtx.restore();
+      }
+
+      // 3-Tier Swirling Incandescent Embers, Hero Sparks & Stardust Motes
+      if (sparkBursts.length > 0) {
+        pCtx.save();
+        pCtx.globalCompositeOperation = 'lighter';
+        pCtx.lineCap = 'round';
+        for (let i = sparkBursts.length - 1; i >= 0; i--) {
+          const s = sparkBursts[i];
+          const prevX = s.x;
+          const prevY = s.y;
+          // Gentle aerodynamic curl swirl so sparks curve organically instead of stiff straight rays
+          const sw = s.swirl || 0;
+          if (sw) {
+            const nvx = s.vx - s.vy * sw * 0.35;
+            const nvy = s.vy + s.vx * sw * 0.35;
+            s.vx = nvx;
+            s.vy = nvy;
+          }
+          s.x += s.vx + effWindVx * effWindStrength * 1.2;
+          s.y += s.vy;
+          s.vy += s.tier === 'mote' ? 0.018 : 0.048;
+          s.vx *= s.tier === 'mote' ? 0.972 : 0.952;
+          s.vy *= s.tier === 'mote' ? 0.975 : 0.962;
+          s.phase = (s.phase || 0) + 0.32;
+          s.life -= s.decay;
+          if (s.life <= 0) {
+            sparkBursts.splice(i, 1);
+            continue;
+          }
+          if (isInsidePlayerRect(s.x, s.y, rect)) continue;
+          const flicker = 0.74 + 0.26 * Math.sin(s.phase);
+          const alpha = Math.max(0, Math.min(0.98, s.life * 0.96 * flicker));
+
+          if (s.tier !== 'mote') {
+            const tailMul = s.tier === 'hero' ? 2.9 : 2.1;
+            const tailX = prevX - s.vx * tailMul;
+            const tailY = prevY - s.vy * tailMul;
+            const trailGrad = pCtx.createLinearGradient(tailX, tailY, s.x, s.y);
+            trailGrad.addColorStop(0, `rgba(${s.col},0)`);
+            trailGrad.addColorStop(0.62, `rgba(${s.col},${(alpha * 0.78).toFixed(3)})`);
+            trailGrad.addColorStop(1, `rgba(255,252,244,${alpha.toFixed(3)})`);
+            pCtx.strokeStyle = trailGrad;
+            pCtx.lineWidth = Math.max(1, s.r * (0.48 + s.life * 0.56));
+            pCtx.beginPath();
+            pCtx.moveTo(tailX, tailY);
+            pCtx.lineTo(s.x, s.y);
+            pCtx.stroke();
+          }
+
+          // Soft incandescent bloom halo for hero sparks
+          if (s.tier === 'hero') {
+            pCtx.fillStyle = `rgba(${s.col},${(alpha * 0.28).toFixed(3)})`;
+            pCtx.beginPath();
+            pCtx.arc(s.x, s.y, s.r * 3.1, 0, Math.PI * 2);
+            pCtx.fill();
+          }
+
+          // Bright spark core
+          pCtx.fillStyle = s.tier === 'hero'
+            ? `rgba(255,253,246,${alpha.toFixed(3)})`
+            : `rgba(${s.col},${alpha.toFixed(3)})`;
+          pCtx.beginPath();
+          pCtx.arc(s.x, s.y, s.r * (0.45 + s.life * 0.52), 0, Math.PI * 2);
+          pCtx.fill();
+        }
+        pCtx.restore();
       }
 
       // Hard safety clip: guarantee ZERO pixels ever overlap the video frame
@@ -13325,7 +14118,7 @@
         pCtx.clearRect(rect.left - 2, rect.top - 2, rect.width + 4, rect.height + 4);
       }
 
-      if (particlesArr.length > 0 || sparkBursts.length > 0 || windRibbons.length > 0 || windMotes.length > 0 || targetCount > 0 || effWindStrength > 0.06) {
+      if (particlesArr.length > 0 || sparkBursts.length > 0 || shockwaveWaves.length > 0 || shockwaveRays.length > 0 || windRibbons.length > 0 || windMotes.length > 0 || targetCount > 0 || effWindStrength > 0.06) {
         particleRaf = requestAnimationFrame(tickParticles);
       } else {
         stopParticlesLoop();
@@ -14557,7 +15350,7 @@
     const path = stripLangPrefix(window.location.pathname || '/');
     const pathRoomMatch = path.match(/^\/room\/([A-Za-z0-9]+)/i);
     const dmFriendId = params.get('dm');
-    const targetView = params.get('view') || (path === '/rooms' ? 'rooms' : path === '/friends' ? 'friends' : path === '/saved' ? 'saved' : '');
+    const targetView = params.get('view') || (path === '/rooms' ? 'rooms' : path === '/friends' ? 'friends' : path === '/saved' ? 'saved' : path === '/notifications' ? 'notifications' : '');
     const tabParam = params.get('tab');
     let roomCode = params.get('room') || (pathRoomMatch ? pathRoomMatch[1] : '');
 
