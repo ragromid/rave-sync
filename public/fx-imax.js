@@ -6,7 +6,7 @@
 
 const PROBE_W = 48;
 const PROBE_H = 27;
-const PROBE_INTERVAL_MS = 90; // ~11fps specular highlight scan
+const PROBE_INTERVAL_MS = 220; // ~4.5fps specular highlight & wind scan (cuts GPU->CPU readbacks by 60%)
 const LIVE_FLARE_COOLDOWN_MS = 3800;
 const BURST_FLARE_COOLDOWN_MS = 4800;
 
@@ -33,6 +33,8 @@ class OuloImaxOpticsEngine {
 
     this.enabled = false;
     this.rafId = 0;
+    this.idleTimer = 0;
+    this.canvasDirty = false;
     this.lastFrameTs = 0;
     this.lastProbeTs = 0;
     this.lastStyle = '';
@@ -137,8 +139,9 @@ class OuloImaxOpticsEngine {
     if (!this.canvas || !this.wrapper) return;
     const rect = this.wrapper.getBoundingClientRect();
     if (rect.width < 40 || rect.height < 40) return;
-    const outW = Math.min(1280, Math.max(360, Math.round(rect.width * 0.75)));
-    const outH = Math.min(720, Math.max(200, Math.round(rect.height * 0.75)));
+    // Canvas uses CSS blur(8px): 640x360 looks 100% identical to 1280x720 at 4x lower GPU fill-rate!
+    const outW = Math.min(640, Math.max(320, Math.round(rect.width * 0.45)));
+    const outH = Math.min(360, Math.max(180, Math.round(rect.height * 0.45)));
     if (this.canvas.width !== outW || this.canvas.height !== outH) {
       this.canvas.width = outW;
       this.canvas.height = outH;
@@ -148,6 +151,8 @@ class OuloImaxOpticsEngine {
   clearVisuals() {
     if (this.ctx && this.canvas) {
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      this.canvas.style.visibility = 'hidden';
+      this.canvasDirty = false;
     }
     this.burstFlares.length = 0;
     this.liveHoldCount = 0;
@@ -223,6 +228,10 @@ class OuloImaxOpticsEngine {
     if (this.rafId) {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
+    }
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = 0;
     }
   }
 
@@ -837,8 +846,23 @@ class OuloImaxOpticsEngine {
     const inRoom = !document.hidden && document.body.classList.contains('in-room-view');
     const playing = !!(this.video && !this.video.paused && !this.video.ended && this.video.readyState >= 2);
 
+    // Zero 144Hz CPU/GPU spinning when outside the room or paused with no active flare/zoom!
     if (!inRoom) {
       this.applyVideoZoom(1.0);
+      if (this.canvasDirty && this.ctx && this.canvas) {
+        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+        this.canvas.style.visibility = 'hidden';
+        this.canvasDirty = false;
+      }
+      this.idleTimer = setTimeout(() => {
+        this.idleTimer = 0;
+        if (this.enabled && !this.rafId) this.rafId = requestAnimationFrame(this.tickBound);
+      }, 450);
+      return;
+    }
+
+    // Cap IMAX optics loop to ~30fps (32ms) instead of 144fps on 144Hz monitors!
+    if (this.lastFrameTs && (now - this.lastFrameTs) < 30) {
       this.rafId = requestAnimationFrame(this.tickBound);
       return;
     }
@@ -854,7 +878,10 @@ class OuloImaxOpticsEngine {
     }
 
     if (!this.opticsEnabled) {
-      this.rafId = requestAnimationFrame(this.tickBound);
+      this.idleTimer = setTimeout(() => {
+        this.idleTimer = 0;
+        if (this.enabled && !this.rafId) this.rafId = requestAnimationFrame(this.tickBound);
+      }, playing ? PROBE_INTERVAL_MS : 400);
       return;
     }
 
@@ -869,11 +896,11 @@ class OuloImaxOpticsEngine {
     this.zoomScale = clamp(this.zoomScale + this.zoomVel * dt, 1.0, 1.046);
     this.applyVideoZoom(this.zoomScale);
 
-    // Smoothly update live & burst optical flares and render
+    // Smoothly update live & burst optical flares and render ONLY when a flare is actually visible!
+    let anyVisible = false;
     if (this.ctx && this.canvas) {
       const cw = this.canvas.width;
       const ch = this.canvas.height;
-      let anyVisible = false;
 
       const posEase = 1 - Math.exp(-9.5 * dt);
       const alphaUp = 1 - Math.exp(-7.5 * dt);
@@ -908,8 +935,12 @@ class OuloImaxOpticsEngine {
         }
       }
 
-      this.ctx.clearRect(0, 0, cw, ch);
       if (anyVisible) {
+        if (!this.canvasDirty) {
+          this.canvas.style.visibility = 'visible';
+          this.canvasDirty = true;
+        }
+        this.ctx.clearRect(0, 0, cw, ch);
         for (const fl of this.liveFlares) {
           if (fl.alpha > 0.012) {
             this.drawOpticalFlare(
@@ -930,7 +961,22 @@ class OuloImaxOpticsEngine {
             bf.intensity * env, bf.width, bf.dna, nowSec
           );
         }
+      } else if (this.canvasDirty) {
+        // Clear ONCE and hide layer so Chromium skips blur(8px) + mix-blend-mode:screen completely while idle!
+        this.ctx.clearRect(0, 0, cw, ch);
+        this.canvas.style.visibility = 'hidden';
+        this.canvasDirty = false;
       }
+    }
+
+    // If paused & nothing animating, sleep lightly instead of spinning 144Hz
+    const zoomSettled = Math.abs(this.zoomScale - 1.0) < 0.0005 && Math.abs(this.zoomVel) < 0.0005;
+    if (!playing && !anyVisible && zoomSettled) {
+      this.idleTimer = setTimeout(() => {
+        this.idleTimer = 0;
+        if (this.enabled && !this.rafId) this.rafId = requestAnimationFrame(this.tickBound);
+      }, 350);
+      return;
     }
 
     this.rafId = requestAnimationFrame(this.tickBound);

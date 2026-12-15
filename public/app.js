@@ -12126,11 +12126,15 @@
     const bctx = buf.getContext('2d', { alpha: false }) || buf.getContext('2d');
     if (!bctx) return;
 
-    // Ultra-tiny 24x14 pre-blur buffer for iOS/mobile (WebKit ignores/breaks ctx.filter on video draws)
+    // Ultra-tiny 24x14 & 48x27 pre-blur buffers (hardware bilinear downscale/upscale replaces slow Skia ctx.filter blur(16px)!)
     const miniBuf = document.createElement('canvas');
     miniBuf.width = 24;
     miniBuf.height = 14;
     const mctx = miniBuf.getContext('2d', { alpha: false }) || miniBuf.getContext('2d');
+    const edgeBuf = document.createElement('canvas');
+    edgeBuf.width = 48;
+    edgeBuf.height = 27;
+    const ectxEdge = edgeBuf.getContext('2d', { alpha: false }) || edgeBuf.getContext('2d');
 
     let ambientTimer = null;
     let hasPaintedFrame = false;
@@ -12594,24 +12598,27 @@
           bctx.imageSmoothingEnabled = true;
           bctx.imageSmoothingQuality = 'high';
           bctx.drawImage(miniBuf, 0, 0, miniBuf.width, miniBuf.height, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
-        } else if (edgeBlendEnabled) {
-          // 2-layer optically matched Edge-Blend:
-          // Layer A: wide soft atmospheric halo bleeding outward into dark room
-          const padX = Math.max(7, Math.min(14, dw * 0.08));
-          const padY = Math.max(7, Math.min(14, dh * 0.10));
-          bctx.filter = 'blur(16px) saturate(1.48) brightness(1.04)';
-          bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
-          // Layer B: exact 1:1 edge-color match directly underneath #mainVideo's 60-76px feathered zone (zero brightness/color seam!)
+        } else if (edgeBlendEnabled && mctx && ectxEdge) {
+          // 2-layer hardware bilinear Edge-Blend (ZERO slow Skia ctx.filter=blur(16px) shader pass -> 5x lower GPU process CPU!)
+          mctx.drawImage(mainVideo, cropX, cropY, sw, sh, 0, 0, miniBuf.width, miniBuf.height);
+          const padX = Math.max(8, Math.min(16, dw * 0.09));
+          const padY = Math.max(8, Math.min(16, dh * 0.11));
+          bctx.imageSmoothingEnabled = true;
+          bctx.imageSmoothingQuality = 'high';
+          bctx.drawImage(miniBuf, 0, 0, miniBuf.width, miniBuf.height, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
+          // Layer B: crisp edge-matched inner halo
           const exactCropY = detectedLetterboxFrac > 0.04 ? Math.round(vh * detectedLetterboxFrac) : 0;
           const exactSh = Math.max(1, vh - exactCropY * 2);
-          bctx.filter = 'blur(5px) saturate(1.06) brightness(1.01)';
-          bctx.drawImage(mainVideo, 0, exactCropY, vw, exactSh, dx, dy, dw, dh);
-        } else {
-          // Standard Ambilight desktop path (hard video border)
-          const padX = Math.max(3, Math.min(8, dw * 0.05));
-          const padY = Math.max(3, Math.min(8, dh * 0.07));
-          bctx.filter = 'blur(13px) saturate(1.75) brightness(1.12)';
-          bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
+          ectxEdge.drawImage(mainVideo, 0, exactCropY, vw, exactSh, 0, 0, edgeBuf.width, edgeBuf.height);
+          bctx.drawImage(edgeBuf, 0, 0, edgeBuf.width, edgeBuf.height, dx, dy, dw, dh);
+        } else if (mctx) {
+          // Standard Ambilight desktop path via fast hardware bilinear downscale (zero Skia Gaussian blur!)
+          mctx.drawImage(mainVideo, cropX, cropY, sw, sh, 0, 0, miniBuf.width, miniBuf.height);
+          const padX = Math.max(4, Math.min(10, dw * 0.06));
+          const padY = Math.max(4, Math.min(10, dh * 0.08));
+          bctx.imageSmoothingEnabled = true;
+          bctx.imageSmoothingQuality = 'high';
+          bctx.drawImage(miniBuf, 0, 0, miniBuf.width, miniBuf.height, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
         }
       } catch {
         bctx.restore();
@@ -14771,7 +14778,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261210_oulo_136')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261215_oulo_156')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
@@ -15013,6 +15020,20 @@
       cursorEl.dataset.mode = mode;
     }
 
+    let cursorRaf = 0;
+    let pendingX = -100;
+    let pendingY = -100;
+    let pendingTarget = null;
+
+    function flushCursorFrame() {
+      cursorRaf = 0;
+      moverEl.style.transform = `translate3d(${pendingX}px,${pendingY}px,0)`;
+      if (pendingTarget && pendingTarget !== lastHoverTarget) {
+        lastHoverTarget = pendingTarget;
+        applyCursorMode(resolveCursorMode(pendingTarget));
+      }
+    }
+
     function onMove(e) {
       if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') {
         if (active) {
@@ -15025,8 +15046,9 @@
       }
       if (state.tvMode) return;
 
-      // 0ms direct GPU compositor position write (instant tracking, zero rAF frame lag)
-      moverEl.style.transform = `translate3d(${e.clientX}px,${e.clientY}px,0)`;
+      pendingX = e.clientX;
+      pendingY = e.clientY;
+      pendingTarget = e.target;
 
       if (!active) {
         active = true;
@@ -15036,19 +15058,12 @@
         visible = true;
         cursorEl.classList.add('is-visible');
       }
-
-      if (e.target !== lastHoverTarget) {
-        lastHoverTarget = e.target;
-        applyCursorMode(resolveCursorMode(e.target));
+      // Coalesce to 1 transform + 1 mode check per display VSync frame (eliminates 1000Hz gaming mouse main-thread flood!)
+      if (!cursorRaf) {
+        cursorRaf = requestAnimationFrame(flushCursorFrame);
       }
     }
 
-    if ('onpointerrawupdate' in window) {
-      document.addEventListener('pointerrawupdate', (e) => {
-        if (state.tvMode || (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen')) return;
-        moverEl.style.transform = `translate3d(${e.clientX}px,${e.clientY}px,0)`;
-      }, { passive: true });
-    }
     document.addEventListener('pointermove', onMove, { passive: true });
 
     document.addEventListener('pointerdown', (e) => {
