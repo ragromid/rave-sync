@@ -13330,8 +13330,17 @@
       if (statusSub) statusSub.textContent = tr(text);
     }
 
+    const isLowPowerFxDevice = Boolean(
+      state.tvMode ||
+      (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
+      (navigator.deviceMemory && navigator.deviceMemory <= 4)
+    );
+    if (isLowPowerFxDevice && document.body) {
+      document.body.classList.add('fx-low-power');
+    }
+
     function canRunProVisualFx(forceDemo = false) {
-      if (state.tvMode || prefersReducedMotion()) return false;
+      if (prefersReducedMotion()) return false;
       if (document.hidden || state.currentView !== 'room') return false;
       if (isPlayerOnlyFullscreen()) return false;
       if (!forceDemo && !isUserPremium()) return false;
@@ -13383,11 +13392,22 @@
       if (!shockwaveEl || (!forceDemo && !cinemaFxEnabled) || !canRunProVisualFx(forceDemo)) return;
       const clamped = Math.max(0.35, Math.min(1.15, Number(intensity) || 0.85));
       const rect = playerWrapEl ? playerWrapEl.getBoundingClientRect() : null;
+      const vw = Math.max(320, window.innerWidth || 1280);
+      const vh = Math.max(240, window.innerHeight || 720);
       if (rect && rect.width > 60 && rect.height > 60) {
-        shockwaveEl.style.setProperty('--fx-sw-x', `${Math.round(rect.left + rect.width * 0.5)}px`);
-        shockwaveEl.style.setProperty('--fx-sw-y', `${Math.round(rect.top + rect.height * 0.5)}px`);
+        const cx = rect.left + rect.width * 0.5;
+        const cy = rect.top + rect.height * 0.5;
+        // Reach from video edges all the way to the farthest viewport edges
+        const maxDx = Math.max(cx, vw - cx);
+        const maxDy = Math.max(cy, vh - cy);
+        const reachX = Math.max(1.35, Math.min(3.2, (maxDx * 2.08) / rect.width));
+        const reachY = Math.max(1.35, Math.min(3.2, (maxDy * 2.08) / rect.height));
+        shockwaveEl.style.setProperty('--fx-sw-x', `${Math.round(cx)}px`);
+        shockwaveEl.style.setProperty('--fx-sw-y', `${Math.round(cy)}px`);
         shockwaveEl.style.setProperty('--fx-sw-w', `${Math.round(rect.width)}px`);
         shockwaveEl.style.setProperty('--fx-sw-h', `${Math.round(rect.height)}px`);
+        shockwaveEl.style.setProperty('--fx-sw-reach-x', reachX.toFixed(3));
+        shockwaveEl.style.setProperty('--fx-sw-reach-y', reachY.toFixed(3));
       }
       const col = Array.isArray(rgb) && rgb.length === 3 ? rgb : [255, 128, 46];
       const isWarm = col[0] > col[2] + 35;
@@ -13405,7 +13425,8 @@
       shockwaveTimer = setTimeout(() => shockwaveEl.classList.remove('firing'), 1120);
       triggerKineticScreenThump(clamped, 1.15);
       spawnCanvasShockwave(col, fringe, clamped, forceDemo);
-      burstExplosionSparks(Math.round(30 + clamped * 22), col, forceDemo);
+      const sparkCount = isLowPowerFxDevice ? Math.round(16 + clamped * 12) : Math.round(30 + clamped * 22);
+      burstExplosionSparks(sparkCount, col, forceDemo);
     }
     window.__ouloPreviewShockwave = (rgb, intensity) => triggerShockwave(rgb || [255, 118, 34], intensity ?? 0.96, true);
 
@@ -13490,7 +13511,7 @@
 
     function resizeParticlesCanvas() {
       if (!particlesCanvas) return;
-      const dpr = Math.min(1.25, window.devicePixelRatio || 1);
+      const dpr = isLowPowerFxDevice ? 0.75 : Math.min(1.25, window.devicePixelRatio || 1);
       const w = Math.max(1, Math.round(window.innerWidth * dpr));
       const h = Math.max(1, Math.round(window.innerHeight * dpr));
       if (particlesCanvas.width !== w || particlesCanvas.height !== h) {
@@ -13704,32 +13725,38 @@
         });
       }
 
+      // Compute exact expansion needed so canvas waves travel from video edges all the way to screen edges
+      const edgeExpand = Math.max(
+        0.55,
+        Math.min(2.2, Math.max((Math.max(cx, vw - cx) * 1.12) / Math.max(1, rx), (Math.max(cy, vh - cy) * 1.12) / Math.max(1, ry)) - 0.98)
+      );
+
       shockwaveWaves.push({
         cx, cy, rx, ry,
         bornAt: now,
-        duration: 760,
-        maxExpand: 0.48 + intensity * 0.22,
+        duration: 780,
+        maxExpand: edgeExpand,
         col: colStr,
         fringe: fringeStr,
         intensity,
         isEcho: false,
-        arcs
+        arcs: isLowPowerFxDevice ? arcs.slice(0, 3) : arcs
       });
       shockwaveWaves.push({
         cx, cy, rx: rx * 1.02, ry: ry * 1.02,
-        bornAt: now + 115,
-        duration: 900,
-        maxExpand: 0.72 + intensity * 0.26,
+        bornAt: now + 130,
+        duration: 940,
+        maxExpand: edgeExpand * 1.12,
         col: colStr,
         fringe: fringeStr,
         intensity: intensity * 0.66,
         isEcho: true,
-        arcs: arcs.slice(0, 4)
+        arcs: isLowPowerFxDevice ? arcs.slice(0, 2) : arcs.slice(0, 4)
       });
       if (shockwaveWaves.length > 6) shockwaveWaves.splice(0, shockwaveWaves.length - 6);
 
       // Soft volumetric cinema blast god-rays flooding outward behind the player (wide feathered light cones, no stiff needles)
-      const coneCount = Math.round(8 + intensity * 4);
+      const coneCount = isLowPowerFxDevice ? Math.round(4 + intensity * 2) : Math.round(8 + intensity * 4);
       for (let i = 0; i < coneCount; i++) {
         const ang = (Math.PI * 2 * i) / coneCount + (Math.random() - 0.5) * 0.24;
         shockwaveRays.push({
