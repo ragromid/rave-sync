@@ -9,9 +9,70 @@ const {
   isSafeImageUrl
 } = require('./netsec');
 
-const DATA_DIR = path.join(__dirname, '..', 'data');
-const DB_FILE = path.join(DATA_DIR, 'database.json');
+const DATA_DIR = process.env.OULO_DATA_DIR
+  ? path.resolve(process.env.OULO_DATA_DIR)
+  : path.join(__dirname, '..', 'data');
+const DB_FILE = process.env.OULO_DB_FILE
+  ? path.resolve(process.env.OULO_DB_FILE)
+  : path.join(DATA_DIR, 'database.json');
 const JWT_SECRET = APP_SECRET;
+
+// Profile customization schema constants
+const PROFILE_BANNER_PRESETS = ['obsidian', 'emerald', 'crimson', 'cyber', 'gold', 'aurora', 'midnight', 'custom'];
+const PROFILE_AVATAR_FRAMES = ['none', 'emerald', 'gold', 'neon', 'holo', 'cinema'];
+const PROFILE_MOOD_STATUSES = ['', 'watching', 'open', 'chill', 'dnd', 'popcorn'];
+const PROFILE_ACCENT_THEMES = ['emerald', 'crimson', 'amber', 'cyan', 'violet', 'rose'];
+const PROFILE_SHOWCASE_PRIVACY = ['everyone', 'friends', 'private'];
+
+const MAX_STATUS_TEXT_LEN = 48;
+const MAX_FAVORITE_GENRES = 5;
+const MAX_GENRE_LEN = 24;
+const MAX_BANNER_URL_LEN = 2500000;
+
+function sanitizeProfileEnum(value, allowed, fallback) {
+  if (typeof value !== 'string') return fallback;
+  const norm = value.trim().toLowerCase();
+  return allowed.includes(norm) ? norm : fallback;
+}
+
+function sanitizeStatusText(value, maxLen = MAX_STATUS_TEXT_LEN) {
+  if (value === null || value === undefined) return '';
+  const cleaned = String(value)
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return Array.from(cleaned).slice(0, maxLen).join('');
+}
+
+function sanitizeFavoriteGenres(raw, fallback = []) {
+  if (!Array.isArray(raw)) {
+    return Array.isArray(fallback) ? [...fallback] : [];
+  }
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const cleaned = item
+      .replace(/[\u0000-\u001F\u007F]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const truncated = Array.from(cleaned).slice(0, MAX_GENRE_LEN).join('').trim();
+    if (!truncated) continue;
+    const key = truncated.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(truncated);
+    if (out.length >= MAX_FAVORITE_GENRES) break;
+  }
+  return out;
+}
+
+function sanitizeBannerUrl(url) {
+  if (typeof url !== 'string') return '';
+  const clean = url.trim();
+  if (!clean) return '';
+  return isSafeImageUrl(clean, MAX_BANNER_URL_LEN) ? clean : '';
+}
 
 // Optional Cloud persistence config (only active when GH_TOKEN env var is explicitly provided)
 const GH_REPO = process.env.GH_REPO || 'ragromid/rave-sync';
@@ -22,8 +83,9 @@ function getCloudToken() {
   return process.env.GH_TOKEN || '';
 }
 
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+const dbDir = path.dirname(DB_FILE);
+if (!fs.existsSync(dbDir)) {
+  fs.mkdirSync(dbDir, { recursive: true });
 }
 
 const DEFAULT_STATS = {
@@ -109,6 +171,16 @@ function mergeUserRecord(a, b) {
     passwordHash: newer.passwordHash || older.passwordHash || '',
     avatarUrl: newer.avatarUrl !== undefined ? newer.avatarUrl : (older.avatarUrl || ''),
     bio: newer.bio !== undefined ? newer.bio : (older.bio || ''),
+    bannerPreset: newer.bannerPreset !== undefined ? newer.bannerPreset : (older.bannerPreset || 'obsidian'),
+    bannerUrl: newer.bannerUrl !== undefined ? newer.bannerUrl : (older.bannerUrl || ''),
+    avatarFrame: newer.avatarFrame !== undefined ? newer.avatarFrame : (older.avatarFrame || 'none'),
+    moodStatus: newer.moodStatus !== undefined ? newer.moodStatus : (older.moodStatus || ''),
+    statusText: newer.statusText !== undefined ? newer.statusText : (older.statusText || ''),
+    accentTheme: newer.accentTheme !== undefined ? newer.accentTheme : (older.accentTheme || 'emerald'),
+    favoriteGenres: Array.isArray(newer.favoriteGenres)
+      ? newer.favoriteGenres
+      : (Array.isArray(older.favoriteGenres) ? older.favoriteGenres : []),
+    showcasePrivacy: newer.showcasePrivacy !== undefined ? newer.showcasePrivacy : (older.showcasePrivacy || 'everyone'),
     isAdmin: newer.isAdmin !== undefined ? newer.isAdmin : !!older.isAdmin,
     plan: newer.plan !== undefined ? newer.plan : (older.plan || 'free'),
     premiumUntil: newer.premiumUntil !== undefined ? newer.premiumUntil : (older.premiumUntil || null),
@@ -817,6 +889,14 @@ function publicUser(u) {
     avatarUrl: u.avatarUrl || '',
     color: u.color || '#7c5cff',
     bio: u.bio || '',
+    bannerPreset: sanitizeProfileEnum(u.bannerPreset, PROFILE_BANNER_PRESETS, 'obsidian'),
+    bannerUrl: sanitizeBannerUrl(u.bannerUrl),
+    avatarFrame: sanitizeProfileEnum(u.avatarFrame, PROFILE_AVATAR_FRAMES, 'none'),
+    moodStatus: sanitizeProfileEnum(u.moodStatus, PROFILE_MOOD_STATUSES, ''),
+    statusText: sanitizeStatusText(u.statusText),
+    accentTheme: sanitizeProfileEnum(u.accentTheme, PROFILE_ACCENT_THEMES, 'emerald'),
+    favoriteGenres: sanitizeFavoriteGenres(u.favoriteGenres),
+    showcasePrivacy: sanitizeProfileEnum(u.showcasePrivacy, PROFILE_SHOWCASE_PRIVACY, 'everyone'),
     isAdmin: !!u.isAdmin,
     plan: isPrem ? 'premium' : 'free',
     isPremium: isPrem,
@@ -831,6 +911,8 @@ function publicUser(u) {
     createdAt: u.createdAt
   };
 }
+
+const sanitizeUser = publicUser;
 
 const AVATARS = ['🦊', '🐱', '🐼', '🐯', '🦁', '🐸', '🐵', '🦄', '🐲', '👾', '🤖', '🎃', '👻', '⚡', '🔥', '🎬'];
 const COLORS = ['#7c5cff', '#ff4d79', '#00d2ff', '#00e676', '#ffab00', '#ff6d00', '#e040fb', '#1de9b6'];
@@ -865,8 +947,17 @@ function registerUser({ username, password, displayName, avatar, color }, device
       displayName: String(displayName || username).trim().slice(0, 30) || cleanUser,
       passwordHash: hashPassword(String(password)),
       avatar: avatar ? String(avatar).slice(0, 8) : AVATARS[Math.floor(Math.random() * AVATARS.length)],
+      avatarUrl: '',
       color: safeColor,
       bio: '',
+      bannerPreset: 'obsidian',
+      bannerUrl: '',
+      avatarFrame: 'none',
+      moodStatus: '',
+      statusText: '',
+      accentTheme: 'emerald',
+      favoriteGenres: [],
+      showcasePrivacy: 'everyone',
       settings: { proxyMode: 'auto' },
       stats: { ...DEFAULT_STATS },
       createdAt: Date.now(),
@@ -922,7 +1013,23 @@ function sanitizeUserSettings(raw, prev = {}) {
   return out;
 }
 
-function updateUserProfile(userId, { displayName, avatar, avatarUrl, color, bio, settings }, currentSid = null) {
+function updateUserProfile(userId, payload = {}, currentSid = null) {
+  const {
+    displayName,
+    avatar,
+    avatarUrl,
+    color,
+    bio,
+    settings,
+    bannerPreset,
+    bannerUrl,
+    avatarFrame,
+    moodStatus,
+    statusText,
+    accentTheme,
+    favoriteGenres,
+    showcasePrivacy
+  } = payload || {};
   const u = db.users.find(x => x.id === userId);
   if (!u) throw new Error('Пользователь не найден');
   if (displayName !== undefined) u.displayName = String(displayName).trim().slice(0, 30) || u.username;
@@ -939,6 +1046,53 @@ function updateUserProfile(userId, { displayName, avatar, avatarUrl, color, bio,
   }
   if (color !== undefined) u.color = sanitizeHexColor(color, u.color || '#22c55e');
   if (bio !== undefined) u.bio = String(bio).trim().slice(0, 160);
+  if (bannerPreset !== undefined) {
+    const prevPreset = sanitizeProfileEnum(u.bannerPreset, PROFILE_BANNER_PRESETS, 'obsidian');
+    u.bannerPreset = sanitizeProfileEnum(bannerPreset, PROFILE_BANNER_PRESETS, prevPreset);
+  }
+  if (bannerUrl !== undefined) {
+    if (bannerUrl === null || bannerUrl === '') {
+      u.bannerUrl = '';
+    } else if (typeof bannerUrl !== 'string') {
+      throw new Error('Неподдерживаемый формат обложки профиля (допустимы JPEG/PNG/WebP/GIF или HTTPS до 2.5 МБ)');
+    } else {
+      const cleanBannerUrl = bannerUrl.trim();
+      if (!cleanBannerUrl) {
+        u.bannerUrl = '';
+      } else if (isSafeImageUrl(cleanBannerUrl, MAX_BANNER_URL_LEN)) {
+        u.bannerUrl = cleanBannerUrl;
+      } else {
+        throw new Error('Неподдерживаемый формат обложки профиля (допустимы JPEG/PNG/WebP/GIF или HTTPS до 2.5 МБ)');
+      }
+    }
+  }
+  if (avatarFrame !== undefined) {
+    const prevFrame = sanitizeProfileEnum(u.avatarFrame, PROFILE_AVATAR_FRAMES, 'none');
+    u.avatarFrame = sanitizeProfileEnum(avatarFrame, PROFILE_AVATAR_FRAMES, prevFrame);
+  }
+  if (moodStatus !== undefined) {
+    if (moodStatus === null) {
+      u.moodStatus = '';
+    } else {
+      const prevMood = sanitizeProfileEnum(u.moodStatus, PROFILE_MOOD_STATUSES, '');
+      u.moodStatus = sanitizeProfileEnum(moodStatus, PROFILE_MOOD_STATUSES, prevMood);
+    }
+  }
+  if (statusText !== undefined) {
+    u.statusText = sanitizeStatusText(statusText);
+  }
+  if (accentTheme !== undefined) {
+    const prevTheme = sanitizeProfileEnum(u.accentTheme, PROFILE_ACCENT_THEMES, 'emerald');
+    u.accentTheme = sanitizeProfileEnum(accentTheme, PROFILE_ACCENT_THEMES, prevTheme);
+  }
+  if (favoriteGenres !== undefined) {
+    const prevGenres = sanitizeFavoriteGenres(u.favoriteGenres);
+    u.favoriteGenres = sanitizeFavoriteGenres(favoriteGenres, prevGenres);
+  }
+  if (showcasePrivacy !== undefined) {
+    const prevPrivacy = sanitizeProfileEnum(u.showcasePrivacy, PROFILE_SHOWCASE_PRIVACY, 'everyone');
+    u.showcasePrivacy = sanitizeProfileEnum(showcasePrivacy, PROFILE_SHOWCASE_PRIVACY, prevPrivacy);
+  }
   if (settings && typeof settings === 'object') {
     u.settings = sanitizeUserSettings(settings, u.settings || {});
   }
@@ -1538,6 +1692,7 @@ function getCinemaProfile(userId) {
     ratingsCount: ratings.length,
     bookmarksCount: bookmarks.length,
     easterUnlocked: !!u?.easterUnlocked,
+    favoriteGenres: sanitizeFavoriteGenres(u?.favoriteGenres),
     topGenres,
     recentRatings: ratings.slice(0, 12),
     inProgressCount: Object.values(progress).filter(p => (p?.currentTime || 0) >= 15).length
@@ -1718,6 +1873,7 @@ function addInboxNotification(toUserId, notif) {
       displayName: clean.from.displayName || clean.from.username || 'Пользователь',
       avatar: clean.from.avatar || '🦊',
       avatarUrl: clean.from.avatarUrl || '',
+      avatarFrame: sanitizeProfileEnum(clean.from.avatarFrame, PROFILE_AVATAR_FRAMES, 'none'),
       color: clean.from.color || '#22c55e'
     };
   }
@@ -1901,6 +2057,20 @@ module.exports = {
   revokeUserSession,
   revokeOtherUserSessions,
   getUserById,
+  publicUser,
+  sanitizeUser,
+  mergeUserRecord,
+  PROFILE_SCHEMA: {
+    bannerPresets: PROFILE_BANNER_PRESETS,
+    avatarFrames: PROFILE_AVATAR_FRAMES,
+    moodStatuses: PROFILE_MOOD_STATUSES,
+    accentThemes: PROFILE_ACCENT_THEMES,
+    showcasePrivacy: PROFILE_SHOWCASE_PRIVACY,
+    maxStatusTextLen: MAX_STATUS_TEXT_LEN,
+    maxFavoriteGenres: MAX_FAVORITE_GENRES,
+    maxGenreLen: MAX_GENRE_LEN,
+    maxBannerUrlLen: MAX_BANNER_URL_LEN
+  },
   updateUserProfile,
   incrementUserStat,
   searchUsers,

@@ -475,6 +475,10 @@ function persistRoomsToDb(immediate = true) {
         username: p.username,
         displayName: p.displayName,
         avatar: p.avatar,
+        avatarFrame: p.avatarFrame || 'none',
+        moodStatus: p.moodStatus || '',
+        statusText: p.statusText || '',
+        accentTheme: p.accentTheme || 'emerald',
         color: p.color,
         inVoice: !!p.inVoice,
         muted: !!p.muted
@@ -586,6 +590,25 @@ function getEffectiveTime(playback) {
   return (playback.currentTime || 0) + elapsed * (playback.rate || 1);
 }
 
+function buildRoomParticipant(socketId, user, prev = null) {
+  return {
+    socketId,
+    id: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    avatar: user.avatar,
+    avatarUrl: user.avatarUrl || '',
+    avatarFrame: user.avatarFrame || 'none',
+    moodStatus: user.moodStatus || '',
+    statusText: user.statusText || '',
+    accentTheme: user.accentTheme || 'emerald',
+    bio: user.bio || '',
+    color: user.color,
+    inVoice: prev ? !!prev.inVoice : false,
+    muted: prev ? !!prev.muted : false
+  };
+}
+
 function getUniqueParticipants(room) {
   if (!room || !room.participants) return [];
   const uniqueMap = new Map();
@@ -676,7 +699,14 @@ function getUserPresence(userId) {
       if (currentRoom) break;
     }
   }
-  return { online, currentRoom };
+  const u = db.getUserById(userId);
+  return {
+    online,
+    currentRoom,
+    moodStatus: u?.moodStatus || '',
+    statusText: u?.statusText || '',
+    avatarFrame: u?.avatarFrame || 'none'
+  };
 }
 
 function notifyFriendsPresence(userId) {
@@ -980,14 +1010,7 @@ app.put('/api/auth/profile', authMiddleware, (req, res) => {
     for (const r of rooms.values()) {
       for (const [sid, p] of r.participants.entries()) {
         if (p.id === req.user.id) {
-          r.participants.set(sid, {
-            ...p,
-            displayName: updated.displayName,
-            avatar: updated.avatar,
-            avatarUrl: updated.avatarUrl || '',
-            bio: updated.bio || '',
-            color: updated.color
-          });
+          r.participants.set(sid, buildRoomParticipant(sid, updated, p));
           io.to(r.code).emit('room:participants', getUniqueParticipants(r));
         }
       }
@@ -1008,8 +1031,14 @@ app.get('/api/users/:id', authMiddleware, (req, res) => {
   const u = db.getUserById(req.params.id);
   if (!u) return res.status(404).json({ error: 'Пользователь не найден' });
 
+  const isSelf = !!(req.user && req.user.id === u.id);
+  const isFriend = !isSelf && req.user ? db.areFriends(req.user.id, u.id) : false;
+  const canViewShowcase = isSelf
+    || u.showcasePrivacy === 'everyone'
+    || (u.showcasePrivacy === 'friends' && isFriend);
+
   let tasteMatch = null;
-  if (req.user && req.user.id !== u.id) {
+  if (req.user && req.user.id !== u.id && canViewShowcase) {
     const myBm = db.getBookmarks(req.user.id) || [];
     const theirBm = db.getBookmarks(u.id) || [];
     const myHist = (db.getWatchHistory(req.user.id) || []).map(h => h.movie).filter(Boolean);
@@ -1045,7 +1074,13 @@ app.get('/api/users/:id', authMiddleware, (req, res) => {
     };
   }
 
-  res.json({ user: u, presence: getUserPresence(u.id), tasteMatch });
+  const exposedUser = canViewShowcase ? u : { ...u, favoriteGenres: [] };
+  res.json({
+    user: exposedUser,
+    presence: getUserPresence(u.id),
+    tasteMatch,
+    showcaseHidden: !canViewShowcase
+  });
 });
 
 // ================= WEB PUSH (VAPID) ROUTES =================
@@ -3525,6 +3560,7 @@ function createRoomChatMessage(room, user, payload = {}) {
       displayName: user.displayName,
       avatar: user.avatar,
       avatarUrl: (user.avatarUrl && !user.avatarUrl.startsWith('data:')) ? user.avatarUrl : '',
+      avatarFrame: user.avatarFrame || 'none',
       color: user.color
     },
     text,
@@ -3634,18 +3670,7 @@ app.post('/api/rooms', authMiddleware, (req, res) => {
     messages: [],
     viewOnceStore: {}
   };
-  room.participants.set('http_' + req.user.id, {
-    socketId: 'http_' + req.user.id,
-    id: req.user.id,
-    username: req.user.username,
-    displayName: req.user.displayName,
-    avatar: req.user.avatar,
-    avatarUrl: req.user.avatarUrl || '',
-    bio: req.user.bio || '',
-    color: req.user.color,
-    inVoice: false,
-    muted: false
-  });
+  room.participants.set('http_' + req.user.id, buildRoomParticipant('http_' + req.user.id, req.user));
   rooms.set(code, room);
   persistRoomsToDb();
   broadcastPublicRooms();
@@ -3667,18 +3692,7 @@ app.post('/api/rooms/:code/join', authMiddleware, (req, res) => {
 
   const existingEntry = Array.from(room.participants.entries()).find(([, p]) => p.id === req.user.id);
   const key = existingEntry ? existingEntry[0] : ('http_' + req.user.id);
-  room.participants.set(key, {
-    socketId: key,
-    id: req.user.id,
-    username: req.user.username,
-    displayName: req.user.displayName,
-    avatar: req.user.avatar,
-    avatarUrl: req.user.avatarUrl || '',
-    bio: req.user.bio || '',
-    color: req.user.color,
-    inVoice: existingEntry ? existingEntry[1].inVoice : false,
-    muted: existingEntry ? existingEntry[1].muted : false
-  });
+  room.participants.set(key, buildRoomParticipant(key, req.user, existingEntry ? existingEntry[1] : null));
   persistRoomsToDb();
   io.to(code).emit('room:participants', getUniqueParticipants(room));
   broadcastPublicRooms();
@@ -4152,18 +4166,8 @@ io.on('connection', (socket) => {
       isTv: !!prevMeta?.isTv
     });
 
-    room.participants.set(socket.id, {
-      socketId: socket.id,
-      id: currentUser.id,
-      username: currentUser.username,
-      displayName: currentUser.displayName,
-      avatar: currentUser.avatar,
-      avatarUrl: currentUser.avatarUrl || '',
-      bio: currentUser.bio || '',
-      color: currentUser.color,
-      inVoice: false,
-      muted: false
-    });
+    currentUser = db.getUserById(currentUser.id) || currentUser;
+    room.participants.set(socket.id, buildRoomParticipant(socket.id, currentUser));
 
     persistRoomsToDb();
     socket.emit('room:joined', serializeRoom(room, false));
@@ -4443,6 +4447,7 @@ io.on('connection', (socket) => {
         displayName: currentUser.displayName,
         avatar: currentUser.avatar,
         avatarUrl: currentUser.avatarUrl || '',
+        avatarFrame: currentUser.avatarFrame || 'none',
         color: currentUser.color || '#22c55e'
       },
       room: {
@@ -4637,6 +4642,7 @@ io.on('connection', (socket) => {
       displayName: currentUser.displayName,
       avatar: currentUser.avatar,
       avatarUrl: currentUser.avatarUrl || '',
+      avatarFrame: currentUser.avatarFrame || 'none',
       color: currentUser.color || '#22c55e'
     };
     io.to(meta.roomCode).emit('voice:speaking', {

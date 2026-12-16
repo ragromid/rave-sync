@@ -16,11 +16,11 @@
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="style" href="/styles.min.css?v=20261216_oulo_161" />
+  <link rel="preload" as="style" href="/styles.min.css?v=20261216_oulo_163" />
   <link rel="preload" as="script" href="/socket.io/socket.io.js" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/styles.min.css?v=20261216_oulo_161" />
+  <link rel="stylesheet" href="/styles.min.css?v=20261216_oulo_163" />
 </head>
 <body>
   <!-- Full-Viewport Seamless Ambient Lighting Canvas (EMA low-pass blurred 160x90 — zero clipping edges) -->
@@ -55,18 +55,11 @@
           <path d="M20 20l-4-4" stroke-linecap="round"></path>
         </svg>
         <input type="search" id="globalSearchInput" enterkeyhint="search" placeholder="Поиск фильмов и сериалов..." autocomplete="off" />
+        <kbd class="search-kbd-hint" id="searchKbdHint" aria-hidden="true">/</kbd>
         <button type="button" id="clearSearchBtn" class="icon-btn tiny hidden" title="Очистить">✕</button>
       </form>
 
       <div class="topbar-actions">
-        <!-- Language Switcher (RU / TR / DE / EN) -->
-        <div class="lang-switch" id="langSwitcher" role="group" aria-label="Language">
-          <button type="button" class="lang-btn active" data-lang="ru" title="Русский">RU</button>
-          <button type="button" class="lang-btn" data-lang="tr" title="Türkçe">TR</button>
-          <button type="button" class="lang-btn" data-lang="de" title="Deutsch">DE</button>
-          <button type="button" class="lang-btn" data-lang="en" title="English">EN</button>
-        </div>
-
         <!-- Active room mini-pill when browsing catalog while in a room -->
         <button id="returnToRoomBtn" class="pill-btn accent pulse hidden" title="Вернуться в комнату">
           <span>🔴</span><span class="hide-sm">&nbsp;В комнату</span>
@@ -80,7 +73,10 @@
 
         <!-- User Avatar / Profile & Settings Button -->
         <button id="userMenuBtn" class="user-chip" title="Мой профиль и настройки">
-          <span id="headerUserAvatar" class="avatar-circle">👤</span>
+          <span class="header-avatar-wrap">
+            <span id="headerUserAvatar" class="avatar-circle">👤</span>
+            <span id="headerUserStatusDot" class="header-status-dot hidden" aria-hidden="true"></span>
+          </span>
           <span id="headerUserName" class="hide-sm">Войти</span>
           <span id="headerUserProBadge" class="pro-badge tiny hidden" aria-hidden="true">PRO</span>
         </button>
@@ -146,6 +142,12 @@
           <span>Уведомления</span>
           <span id="notificationsBadge" class="nav-badge hidden">0</span>
         </button>
+        <div class="nav-rail-bottom">
+          <button type="button" id="navQuickSettingsBtn" class="nav-item nav-item-utility" title="Настройки и язык" aria-label="Настройки и язык">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            <span id="navLangBtn">RU</span>
+          </button>
+        </div>
       </nav>
 
       <!-- Views Container -->
@@ -942,13 +944,29 @@
           <div id="authError" class="form-error hidden"></div>
           <button type="submit" class="btn primary full auth-submit-btn" id="authSubmitBtn">Войти</button>
         </form>
+
+        <div class="guest-lang-bar" id="guestLangSwitcher" role="group" aria-label="Язык интерфейса">
+          <span class="guest-lang-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            <span>Язык интерфейса</span>
+          </span>
+          <div class="guest-lang-pills">
+            <button type="button" class="lang-btn active" data-lang="ru" title="Русский">RU</button>
+            <button type="button" class="lang-btn" data-lang="tr" title="Türkçe">TR</button>
+            <button type="button" class="lang-btn" data-lang="de" title="Deutsch">DE</button>
+            <button type="button" class="lang-btn" data-lang="en" title="English">EN</button>
+          </div>
+        </div>
       </div>
 
       <!-- Logged-in User Profile & Settings Modal -->
       <div id="authProfileView" class="hidden auth-profile-shell">
         <div class="profile-modal-header">
           <div class="profile-modal-top">
-            <h3>Профиль</h3>
+            <div class="profile-modal-heading">
+              <h3>Профиль и настройки</h3>
+              <span class="profile-studio-tag">Obsidian Studio</span>
+            </div>
           </div>
 
           <!-- Single-Row 3-Tab Segmented Capsule: Account | Cinema Profile | Settings -->
@@ -972,55 +990,143 @@
           <!-- Tab 1: Аккаунт -->
           <div id="ptab-profile" class="pfolder-content active">
             <div class="profile-hero-card">
-              <div class="profile-header-box">
-                <div class="profile-avatar-wrap">
-                  <div id="profileBigAvatar" class="profile-big-avatar" title="Нажмите, чтобы загрузить фото">🦊</div>
-                  <span class="profile-avatar-cam" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-                  </span>
-                </div>
-                <div class="profile-meta-col">
-                  <div class="profile-identity-line">
-                    <div id="profileDisplayPreview" class="profile-display-preview">Профиль</div>
-                    <div id="profileUsernameTag" class="profile-username">@user</div>
-                  </div>
-                  <div class="profile-photo-btns">
-                    <input type="file" id="profilePhotoInput" accept="image/*" hidden />
-                    <button type="button" id="uploadPhotoBtn" class="pill-btn tiny profile-photo-btn">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                      <span>Сменить фото</span>
-                    </button>
-                    <button type="button" id="removePhotoBtn" class="pill-btn tiny profile-photo-remove hidden">Удалить</button>
-                  </div>
+              <!-- Live Profile Cover Banner -->
+              <div class="profile-cover-banner" id="profileCoverBanner" data-banner-preset="obsidian">
+                <div class="profile-cover-vignette" aria-hidden="true"></div>
+                <div class="profile-cover-actions">
+                  <input type="file" id="profileBannerInput" accept="image/*" hidden />
+                  <button type="button" id="uploadBannerBtn" class="banner-action-btn" title="Загрузить свою обложку">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                    <span>Обложка</span>
+                  </button>
+                  <button type="button" id="removeBannerBtn" class="banner-action-btn danger hidden" title="Убрать фото обложки" aria-label="Убрать фото обложки">✕</button>
                 </div>
               </div>
 
-              <!-- Unified Hairline 3-Metric Strip -->
-              <div class="profile-stats-grid" id="profileStatsGrid">
-                <div class="stat-card">
-                  <div class="stat-val" id="statWatchedCount">0</div>
-                  <div class="stat-label">Просмотрено</div>
+              <div class="profile-hero-body">
+                <div class="profile-header-box">
+                  <div class="profile-avatar-wrap">
+                    <div id="profileBigAvatar" class="profile-big-avatar" title="Нажмите, чтобы загрузить фото">🦊</div>
+                    <span class="profile-avatar-cam" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                    </span>
+                  </div>
+                  <div class="profile-meta-col">
+                    <div class="profile-identity-line">
+                      <div class="profile-name-row">
+                        <div id="profileDisplayPreview" class="profile-display-preview">Профиль</div>
+                        <span id="profileMoodBadge" class="profile-mood-badge hidden"></span>
+                      </div>
+                      <div id="profileUsernameTag" class="profile-username">@user</div>
+                    </div>
+                    <div class="profile-photo-btns">
+                      <input type="file" id="profilePhotoInput" accept="image/*" hidden />
+                      <button type="button" id="uploadPhotoBtn" class="pill-btn tiny profile-photo-btn">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                        <span>Сменить фото</span>
+                      </button>
+                      <button type="button" id="removePhotoBtn" class="pill-btn tiny profile-photo-remove hidden">Удалить</button>
+                    </div>
+                  </div>
                 </div>
-                <div class="stat-card">
-                  <div class="stat-val" id="statWatchTime">0 мин</div>
-                  <div class="stat-label">Время</div>
-                </div>
-                <div class="stat-card">
-                  <div class="stat-val" id="statSocialCount">0</div>
-                  <div class="stat-label">Друзья</div>
+
+                <!-- Unified Hairline 3-Metric Strip -->
+                <div class="profile-stats-grid" id="profileStatsGrid">
+                  <div class="stat-card">
+                    <div class="stat-val" id="statWatchedCount">0</div>
+                    <div class="stat-label">Просмотрено</div>
+                  </div>
+                  <div class="stat-card">
+                    <div class="stat-val" id="statWatchTime">0 мин</div>
+                    <div class="stat-label">Время</div>
+                  </div>
+                  <div class="stat-card">
+                    <div class="stat-val" id="statSocialCount">0</div>
+                    <div class="stat-label">Друзья</div>
+                  </div>
                 </div>
               </div>
             </div>
 
             <form id="profileForm" class="auth-form profile-edit-form">
-              <div class="profile-fields-grid">
+              <div class="profile-fields-grid two-col">
                 <div class="form-group">
                   <label for="profileDisplayName">Имя</label>
                   <input type="text" id="profileDisplayName" required maxlength="32" placeholder="Ваше имя" />
                 </div>
                 <div class="form-group">
                   <label for="profileBio">О себе</label>
-                  <input type="text" id="profileBio" placeholder="Короткий статус..." maxlength="140" />
+                  <input type="text" id="profileBio" placeholder="Коротко о себе..." maxlength="140" />
+                </div>
+              </div>
+
+              <!-- Live Mood & Custom Status -->
+              <div class="profile-studio-card">
+                <div class="profile-studio-head">
+                  <span class="profile-sub-label">Статус и настроение</span>
+                  <span class="profile-studio-hint">Отображается в профиле</span>
+                </div>
+                <div class="mood-picker-row" id="profileMoodPicker" role="radiogroup" aria-label="Настроение">
+                  <button type="button" class="mood-pill active" data-mood="">Без статуса</button>
+                  <button type="button" class="mood-pill" data-mood="watching">🎬 Смотрю кино</button>
+                  <button type="button" class="mood-pill" data-mood="open">🍿 Жду компанию</button>
+                  <button type="button" class="mood-pill" data-mood="chill">🌙 На чиле</button>
+                  <button type="button" class="mood-pill" data-mood="popcorn">🔥 Марафон</button>
+                  <button type="button" class="mood-pill" data-mood="dnd">🔕 Не беспокоить</button>
+                </div>
+                <div class="form-group status-text-group">
+                  <input type="text" id="profileStatusText" maxlength="48" placeholder="Свой короткий статус (до 48 символов)..." />
+                </div>
+              </div>
+
+              <!-- Cover Banner Preset Picker -->
+              <div class="profile-studio-card">
+                <div class="profile-studio-head">
+                  <span class="profile-sub-label">Обложка профиля</span>
+                  <span class="profile-studio-hint">Градиент или фото</span>
+                </div>
+                <div class="banner-preset-grid" id="profileBannerPicker" role="radiogroup" aria-label="Обложка профиля">
+                  <button type="button" class="banner-preset-swatch selected" data-banner-preset="obsidian" title="Обсидиан" aria-label="Обсидиан"></button>
+                  <button type="button" class="banner-preset-swatch" data-banner-preset="emerald" title="Изумруд" aria-label="Изумруд"></button>
+                  <button type="button" class="banner-preset-swatch" data-banner-preset="crimson" title="Кинозал" aria-label="Кинозал"></button>
+                  <button type="button" class="banner-preset-swatch" data-banner-preset="cyber" title="Кибернеон" aria-label="Кибернеон"></button>
+                  <button type="button" class="banner-preset-swatch" data-banner-preset="gold" title="Премьера" aria-label="Премьера"></button>
+                  <button type="button" class="banner-preset-swatch" data-banner-preset="aurora" title="Сияние" aria-label="Сияние"></button>
+                  <button type="button" class="banner-preset-swatch" data-banner-preset="midnight" title="Полночь" aria-label="Полночь"></button>
+                </div>
+              </div>
+
+              <!-- Avatar Frame Picker -->
+              <div class="profile-studio-card">
+                <div class="profile-studio-head">
+                  <span class="profile-sub-label">Рамка аватара</span>
+                  <span class="profile-studio-hint">Видна в шапке и профиле</span>
+                </div>
+                <div class="avatar-frame-grid" id="profileFramePicker" role="radiogroup" aria-label="Рамка аватара">
+                  <button type="button" class="frame-opt-btn selected" data-avatar-frame="none">
+                    <span class="frame-preview avatar-frame-none"></span>
+                    <span>Нет</span>
+                  </button>
+                  <button type="button" class="frame-opt-btn" data-avatar-frame="emerald">
+                    <span class="frame-preview avatar-frame-emerald"></span>
+                    <span>Изумруд</span>
+                  </button>
+                  <button type="button" class="frame-opt-btn" data-avatar-frame="gold">
+                    <span class="frame-preview avatar-frame-gold"></span>
+                    <span>Золото</span>
+                  </button>
+                  <button type="button" class="frame-opt-btn" data-avatar-frame="neon">
+                    <span class="frame-preview avatar-frame-neon"></span>
+                    <span>Неон</span>
+                  </button>
+                  <button type="button" class="frame-opt-btn" data-avatar-frame="holo">
+                    <span class="frame-preview avatar-frame-holo"></span>
+                    <span>Голо</span>
+                  </button>
+                  <button type="button" class="frame-opt-btn" data-avatar-frame="cinema">
+                    <span class="frame-preview avatar-frame-cinema"></span>
+                    <span>Кино</span>
+                  </button>
                 </div>
               </div>
 
@@ -1055,7 +1161,7 @@
               </div>
 
               <div class="profile-actions">
-                <button type="submit" class="btn primary profile-save-btn">Сохранить</button>
+                <button type="submit" class="btn primary profile-save-btn">Сохранить изменения</button>
                 <button type="button" id="logoutBtn" class="btn glass danger profile-logout-btn">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
                   <span>Выйти</span>
@@ -1064,7 +1170,7 @@
             </form>
           </div>
 
-          <!-- Tab 1.5: Кинопрофиль (Rank, Genres, Achievements) -->
+          <!-- Tab 2: Кинопрофиль (Rank, Progress, Favorite Genres, Achievements, Stats) -->
           <div id="ptab-cinema" class="pfolder-content">
             <div class="cinema-profile-hero">
               <div class="cinema-rank-row">
@@ -1074,6 +1180,17 @@
                 </div>
                 <span class="badge accent hidden" id="cinemaEasterBadge">✦ Пасхалка открыта</span>
               </div>
+
+              <div class="cinema-rank-progress-wrap">
+                <div class="cinema-rank-progress-meta">
+                  <span id="cinemaRankNextHint">До «Любитель кино»: 3 просмотра</span>
+                  <span id="cinemaRankPct">0%</span>
+                </div>
+                <div class="cinema-rank-progress-track" id="cinemaRankProgressBar">
+                  <div class="cinema-rank-progress-fill" id="cinemaRankProgressFill" style="width: 6%"></div>
+                </div>
+              </div>
+
               <div class="cinema-kpi-grid cinema-kpi-grid-3">
                 <div class="stat-card">
                   <div class="stat-val" id="cpMoviesCount">0</div>
@@ -1090,8 +1207,42 @@
               </div>
             </div>
 
+            <!-- Interactive Favorite Genres Selector (up to 5) -->
             <div class="settings-group cinema-genres-group">
-              <div class="settings-group-label">Любимые жанры</div>
+              <div class="cinema-group-head">
+                <div class="settings-group-label">Любимые жанры (выберите до 5)</div>
+                <span class="cinema-counter-pill" id="favGenresCounter">0 / 5</span>
+              </div>
+              <div class="cinema-genres-surface">
+                <div id="favoriteGenresPicker" class="fav-genres-picker" role="group" aria-label="Любимые жанры">
+                  <button type="button" class="genre-chip-btn" data-genre="Боевик">Боевик</button>
+                  <button type="button" class="genre-chip-btn" data-genre="Фантастика">Фантастика</button>
+                  <button type="button" class="genre-chip-btn" data-genre="Драма">Драма</button>
+                  <button type="button" class="genre-chip-btn" data-genre="Комедия">Комедия</button>
+                  <button type="button" class="genre-chip-btn" data-genre="Триллер">Триллер</button>
+                  <button type="button" class="genre-chip-btn" data-genre="Ужасы">Ужасы</button>
+                  <button type="button" class="genre-chip-btn" data-genre="Аниме">Аниме</button>
+                  <button type="button" class="genre-chip-btn" data-genre="Приключения">Приключения</button>
+                  <button type="button" class="genre-chip-btn" data-genre="Криминал">Криминал</button>
+                  <button type="button" class="genre-chip-btn" data-genre="Фэнтези">Фэнтези</button>
+                  <button type="button" class="genre-chip-btn" data-genre="Мелодрама">Мелодрама</button>
+                  <button type="button" class="genre-chip-btn" data-genre="Детектив">Детектив</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Cinema Achievements Grid -->
+            <div class="settings-group cinema-genres-group">
+              <div class="cinema-group-head">
+                <div class="settings-group-label">Достижения киномана</div>
+                <span class="cinema-counter-pill" id="achievementsCounter">0 / 6</span>
+              </div>
+              <div id="cinemaAchievementsGrid" class="cinema-achievements-grid"></div>
+            </div>
+
+            <!-- Watched Genres Breakdown -->
+            <div class="settings-group cinema-genres-group">
+              <div class="settings-group-label">Статистика по жанрам</div>
               <div class="cinema-genres-surface">
                 <div id="cpGenresList" class="cp-genres-list">
                   <div class="cp-empty-hint">Смотрите фильмы, чтобы собрать статистику жанров</div>
@@ -1100,8 +1251,135 @@
             </div>
           </div>
 
-          <!-- Tab 2: Настройки (Clean Unified Grouped List) -->
+          <!-- Tab 3: Настройки (Obsidian Cinema Studio Settings) -->
           <div id="ptab-settings" class="pfolder-content">
+            <!-- 1. Language & Region -->
+            <div class="settings-group">
+              <div class="settings-group-label">Язык и регион</div>
+              <div class="settings-list-surface settings-card-padded">
+                <div class="settings-card-subhead">
+                  <span class="settings-item-title">Язык интерфейса</span>
+                  <span class="settings-item-sub">Меню, каталог и названия разделов</span>
+                </div>
+                <div class="lang-cards-grid" id="settingsLangGrid" role="group" aria-label="Язык интерфейса">
+                  <button type="button" class="lang-card lang-btn active" data-lang="ru" title="Русский">
+                    <span class="lang-card-code">RU</span>
+                    <span class="lang-card-name">Русский</span>
+                    <span class="lang-card-check" aria-hidden="true">✓</span>
+                  </button>
+                  <button type="button" class="lang-card lang-btn" data-lang="tr" title="Türkçe">
+                    <span class="lang-card-code">TR</span>
+                    <span class="lang-card-name">Türkçe</span>
+                    <span class="lang-card-check" aria-hidden="true">✓</span>
+                  </button>
+                  <button type="button" class="lang-card lang-btn" data-lang="de" title="Deutsch">
+                    <span class="lang-card-code">DE</span>
+                    <span class="lang-card-name">Deutsch</span>
+                    <span class="lang-card-check" aria-hidden="true">✓</span>
+                  </button>
+                  <button type="button" class="lang-card lang-btn" data-lang="en" title="English">
+                    <span class="lang-card-code">EN</span>
+                    <span class="lang-card-name">English</span>
+                    <span class="lang-card-check" aria-hidden="true">✓</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 2. Appearance & Theme -->
+            <div class="settings-group">
+              <div class="settings-group-label">Внешний вид и тема</div>
+              <div class="settings-list-surface">
+                <div class="settings-item settings-item-col">
+                  <div class="settings-item-top">
+                    <div class="settings-item-left">
+                      <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg></span>
+                      <div class="settings-item-info">
+                        <span class="settings-item-title">Персональный акцентный цвет</span>
+                        <span class="settings-item-sub">Меняет стиль кнопок и выделений на всём сайте</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="accent-theme-grid" id="profileAccentPicker" role="radiogroup" aria-label="Персональный акцентный цвет">
+                    <button type="button" class="accent-theme-btn active" data-accent-theme="emerald" style="--swatch:#22C55E">
+                      <span class="accent-swatch-dot"></span><span>Emerald</span>
+                    </button>
+                    <button type="button" class="accent-theme-btn" data-accent-theme="crimson" style="--swatch:#EF4444">
+                      <span class="accent-swatch-dot"></span><span>Crimson</span>
+                    </button>
+                    <button type="button" class="accent-theme-btn" data-accent-theme="amber" style="--swatch:#F59E0B">
+                      <span class="accent-swatch-dot"></span><span>Amber</span>
+                    </button>
+                    <button type="button" class="accent-theme-btn" data-accent-theme="cyan" style="--swatch:#38BDF8">
+                      <span class="accent-swatch-dot"></span><span>Cyan</span>
+                    </button>
+                    <button type="button" class="accent-theme-btn" data-accent-theme="violet" style="--swatch:#A855F7">
+                      <span class="accent-swatch-dot"></span><span>Violet</span>
+                    </button>
+                    <button type="button" class="accent-theme-btn" data-accent-theme="rose" style="--swatch:#F43F5E">
+                      <span class="accent-swatch-dot"></span><span>Rose</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="settings-item settings-item-col">
+                  <div class="settings-item-top">
+                    <div class="settings-item-left">
+                      <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg></span>
+                      <div class="settings-item-info">
+                        <span class="settings-item-title">Качество эффектов</span>
+                        <span class="settings-item-sub" id="profilePerfTierSub">Автоматическая подстройка под устройство</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="proxy-select-grid" id="profilePerfTierGroup" style="grid-template-columns:repeat(4,1fr);" role="radiogroup" aria-label="Качество эффектов">
+                    <button type="button" class="proxy-opt-btn active" data-perf-tier="auto">Авто</button>
+                    <button type="button" class="proxy-opt-btn" data-perf-tier="low">Эко</button>
+                    <button type="button" class="proxy-opt-btn" data-perf-tier="mid">Баланс</button>
+                    <button type="button" class="proxy-opt-btn" data-perf-tier="high">Ультра</button>
+                  </div>
+                </div>
+
+                <div class="settings-item">
+                  <div class="settings-item-left">
+                    <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l7.07 17 2.51-7.39L21 11.07z"/></svg></span>
+                    <div class="settings-item-info">
+                      <span class="settings-item-title">Кастомный курсор</span>
+                      <span class="settings-item-sub">Плавный кинокурсор на ПК и ноутбуке</span>
+                    </div>
+                  </div>
+                  <label class="switch-ui">
+                    <input type="checkbox" id="profileCustomCursorToggle" checked />
+                    <span class="switch-slider"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3. Profile Privacy -->
+            <div class="settings-group">
+              <div class="settings-group-label">Приватность профиля</div>
+              <div class="settings-list-surface">
+                <div class="settings-item settings-item-col">
+                  <div class="settings-item-top">
+                    <div class="settings-item-left">
+                      <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+                      <div class="settings-item-info">
+                        <span class="settings-item-title">Кто видит витрину профиля</span>
+                        <span class="settings-item-sub">Обложка, статус, жанры и статистика просмотров</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="proxy-select-grid" id="profilePrivacyGrid" role="radiogroup" aria-label="Приватность профиля">
+                    <button type="button" class="proxy-opt-btn active" data-privacy="everyone">Всем</button>
+                    <button type="button" class="proxy-opt-btn" data-privacy="friends">Только друзьям</button>
+                    <button type="button" class="proxy-opt-btn" data-privacy="private">Скрыто</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 4. Notifications & Chat -->
             <div class="settings-group">
               <div class="settings-group-label">Уведомления и чат</div>
               <div class="settings-list-surface">
@@ -1146,6 +1424,7 @@
               </div>
             </div>
 
+            <!-- 5. Video & Player -->
             <div class="settings-group">
               <div class="settings-group-label">Видео и плеер</div>
               <div class="settings-list-surface">
@@ -1211,6 +1490,7 @@
               </div>
             </div>
 
+            <!-- 6. TV & App -->
             <div class="settings-group">
               <div class="settings-group-label">Телевизор и приложение</div>
               <div class="settings-list-surface">
@@ -1273,18 +1553,23 @@
 
   <!-- MODAL: USER PUBLIC PROFILE CARD -->
   <div id="userCardModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ucDisplayName">
-    <div class="modal-card small-modal-card">
+    <div class="modal-card small-modal-card user-card-studio">
       <button class="modal-close" data-close="userCardModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-      <div class="profile-header-box">
-        <div id="ucAvatar" class="profile-big-avatar">🦊</div>
-        <div class="profile-meta-col">
-          <h3 id="ucDisplayName" style="margin:0;">Имя</h3>
-          <div id="ucUsername" class="profile-username">@user</div>
+      <div id="ucCoverBanner" class="uc-cover-banner" data-banner-preset="obsidian"></div>
+      <div class="uc-card-body">
+        <div class="profile-header-box">
+          <div id="ucAvatar" class="profile-big-avatar">🦊</div>
+          <div class="profile-meta-col">
+            <h3 id="ucDisplayName" style="margin:0;">Имя</h3>
+            <div id="ucUsername" class="profile-username">@user</div>
+            <div id="ucMoodBadge" class="profile-mood-badge hidden"></div>
+          </div>
         </div>
+        <p id="ucBio" class="uc-bio"></p>
+        <div id="ucFavGenres" class="uc-fav-genres hidden"></div>
+        <div id="ucTasteMatchBox" class="taste-match-box hidden"></div>
+        <div class="profile-stats-grid" id="ucStatsGrid"></div>
       </div>
-      <p id="ucBio" class="uc-bio"></p>
-      <div id="ucTasteMatchBox" class="taste-match-box hidden"></div>
-      <div class="profile-stats-grid" id="ucStatsGrid"></div>
     </div>
   </div>
 
@@ -2175,7 +2460,7 @@
           typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.closest === 'function' &&
           typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
-      var v = '20261216_oulo_161';
+      var v = '20261216_oulo_163';
       function loadSeq(src) {
         var el = document.createElement('script');
         el.src = src;

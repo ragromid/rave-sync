@@ -615,6 +615,17 @@
     return esc((u && u.avatar) || fallbackEmoji);
   }
 
+  const AVATAR_FRAME_KEYS = ['none', 'emerald', 'gold', 'neon', 'holo', 'cinema'];
+
+  function applyAvatarFrame(el, frame) {
+    if (!el || !el.classList) return;
+    AVATAR_FRAME_KEYS.forEach((f) => el.classList.remove(`avatar-frame-${f}`));
+    const valid = AVATAR_FRAME_KEYS.includes(frame) ? frame : 'none';
+    if (valid !== 'none') {
+      el.classList.add(`avatar-frame-${valid}`);
+    }
+  }
+
   function setAvatarElement(el, u, fallbackEmoji = '🦊') {
     if (!el) return;
     el.style.background = safeColor(u && u.color, '#22c55e');
@@ -623,6 +634,7 @@
     } else {
       el.textContent = (u && u.avatar) || fallbackEmoji;
     }
+    applyAvatarFrame(el, u && u.avatarFrame ? u.avatarFrame : 'none');
   }
 
   function formatWatchTime(seconds) {
@@ -1136,12 +1148,16 @@
     return p;
   }
 
-  // Bind topbar RU / TR / DE / EN language switcher (preserves current view / room code)
+  // Bind ALL RU / TR / DE / EN language switchers (Settings cards, Guest modal bar, etc.)
   (function initLangSwitcher() {
-    const sw = $('langSwitcher');
-    if (!sw) return;
-    sw.querySelectorAll('.lang-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.lang === OULO_LANG);
+    if ($('navLangBtn')) {
+      $('navLangBtn').textContent = OULO_LANG.toUpperCase();
+    }
+    const allBtns = document.querySelectorAll('.lang-btn[data-lang]');
+    allBtns.forEach(btn => {
+      const isAct = String(btn.dataset.lang || '').toLowerCase() === OULO_LANG;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-pressed', isAct ? 'true' : 'false');
       btn.addEventListener('click', () => {
         const rawTarget = String(btn.dataset.lang || 'ru').toLowerCase();
         const targetLang = (rawTarget === 'tr' || rawTarget === 'de' || rawTarget === 'en') ? rawTarget : 'ru';
@@ -1152,6 +1168,10 @@
           : (basePath === '/' ? `/${targetLang}/` : `/${targetLang}${basePath}`);
         window.location.href = nextPath + (window.location.search || '') + (window.location.hash || '');
       });
+    });
+    $('navQuickSettingsBtn')?.addEventListener('click', () => {
+      if (state.user) openAuthModal('settings');
+      else openAuthModal('profile');
     });
   })();
 
@@ -1690,6 +1710,183 @@
   // ================= AUTH & PROFILE =================
   let authMode = 'login';
   let pendingAvatarUrl = null; // null = unchanged, '' = removed, 'data:image/...' = new photo
+  let pendingBannerUrl = null; // null = unchanged, '' = removed, 'data:image/...' = new banner
+
+  const PROFILE_PREFS_KEY = 'oulo_profile_prefs';
+  const ACCENT_THEME_KEY = 'oulo_accent_theme';
+  const CUSTOM_CURSOR_KEY = 'oulo_custom_cursor';
+
+  const ACCENT_THEMES = {
+    emerald: { accent: '#22C55E', hover: '#16A34A', on: '#052E16', rgb: '34, 197, 94', focus: '#34D399' },
+    crimson: { accent: '#EF4444', hover: '#DC2626', on: '#FFFFFF', rgb: '239, 68, 68', focus: '#F87171' },
+    amber:   { accent: '#F59E0B', hover: '#D97706', on: '#1C1104', rgb: '245, 158, 11', focus: '#FBBF24' },
+    cyan:    { accent: '#38BDF8', hover: '#0EA5E9', on: '#041C2C', rgb: '56, 189, 248', focus: '#7DD3FC' },
+    violet:  { accent: '#A855F7', hover: '#9333EA', on: '#FFFFFF', rgb: '168, 85, 247', focus: '#C084FC' },
+    rose:    { accent: '#F43F5E', hover: '#E11D48', on: '#FFFFFF', rgb: '244, 63, 94', focus: '#FB7185' }
+  };
+
+  const BANNER_PRESET_KEYS = ['obsidian', 'emerald', 'crimson', 'cyber', 'gold', 'aurora', 'midnight', 'custom'];
+
+  const MOOD_META = {
+    watching: { emoji: '🎬', label: 'Смотрю кино' },
+    open:     { emoji: '🍿', label: 'Жду компанию' },
+    chill:    { emoji: '🌙', label: 'На чиле' },
+    popcorn:  { emoji: '🔥', label: 'Марафон' },
+    dnd:      { emoji: '🔕', label: 'Не беспокоить' }
+  };
+
+  function loadLocalProfilePrefs() {
+    try {
+      const raw = localStorage.getItem(PROFILE_PREFS_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveLocalProfilePrefs(patch) {
+    try {
+      const next = { ...loadLocalProfilePrefs(), ...(patch || {}) };
+      localStorage.setItem(PROFILE_PREFS_KEY, JSON.stringify(next));
+      return next;
+    } catch {
+      return patch || {};
+    }
+  }
+
+  function getMergedUserPrefs(u) {
+    const local = loadLocalProfilePrefs();
+    const src = u || {};
+    return {
+      bannerPreset: BANNER_PRESET_KEYS.includes(src.bannerPreset) ? src.bannerPreset : (BANNER_PRESET_KEYS.includes(local.bannerPreset) ? local.bannerPreset : 'obsidian'),
+      bannerUrl: typeof src.bannerUrl === 'string' ? src.bannerUrl : (typeof local.bannerUrl === 'string' ? local.bannerUrl : ''),
+      avatarFrame: AVATAR_FRAME_KEYS.includes(src.avatarFrame) ? src.avatarFrame : (AVATAR_FRAME_KEYS.includes(local.avatarFrame) ? local.avatarFrame : 'none'),
+      moodStatus: (src.moodStatus !== undefined && src.moodStatus !== null) ? String(src.moodStatus) : (local.moodStatus || ''),
+      statusText: (src.statusText !== undefined && src.statusText !== null) ? String(src.statusText) : (local.statusText || ''),
+      accentTheme: ACCENT_THEMES[src.accentTheme] ? src.accentTheme : (ACCENT_THEMES[local.accentTheme] ? local.accentTheme : (localStorage.getItem(ACCENT_THEME_KEY) || 'emerald')),
+      favoriteGenres: Array.isArray(src.favoriteGenres) ? src.favoriteGenres.slice(0, 5) : (Array.isArray(local.favoriteGenres) ? local.favoriteGenres.slice(0, 5) : []),
+      showcasePrivacy: ['everyone', 'friends', 'private'].includes(src.showcasePrivacy) ? src.showcasePrivacy : (['everyone', 'friends', 'private'].includes(local.showcasePrivacy) ? local.showcasePrivacy : 'everyone')
+    };
+  }
+
+  function applyAccentTheme(themeKey, { saveLocal = true } = {}) {
+    const key = ACCENT_THEMES[themeKey] ? themeKey : 'emerald';
+    const pal = ACCENT_THEMES[key];
+    const root = document.documentElement;
+    root.style.setProperty('--accent', pal.accent);
+    root.style.setProperty('--accent-hover', pal.hover);
+    root.style.setProperty('--accent-on', pal.on);
+    root.style.setProperty('--accent-pink', pal.accent);
+    root.style.setProperty('--accent-rgb', pal.rgb);
+    root.style.setProperty('--border-focus', pal.focus);
+    root.dataset.accentTheme = key;
+    if (saveLocal) {
+      try { localStorage.setItem(ACCENT_THEME_KEY, key); } catch {}
+      saveLocalProfilePrefs({ accentTheme: key });
+    }
+    const picker = $('profileAccentPicker');
+    if (picker) {
+      picker.querySelectorAll('[data-accent-theme]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.accentTheme === key);
+      });
+    }
+    return key;
+  }
+
+  // Hydrate saved accent theme immediately on startup
+  try {
+    const bootAccent = localStorage.getItem(ACCENT_THEME_KEY) || loadLocalProfilePrefs().accentTheme || 'emerald';
+    applyAccentTheme(bootAccent, { saveLocal: false });
+  } catch {}
+
+  function applyBannerElement(el, preset, bannerUrl) {
+    if (!el) return;
+    const validPreset = BANNER_PRESET_KEYS.includes(preset) && preset !== 'custom' ? preset : 'obsidian';
+    el.dataset.bannerPreset = validPreset;
+    const urlStr = typeof bannerUrl === 'string' ? bannerUrl.trim() : '';
+    const safeUrl = urlStr && (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,/i.test(urlStr) || /^https?:\/\//i.test(urlStr) || urlStr.startsWith('/')) ? urlStr : '';
+    if (safeUrl) {
+      el.style.backgroundImage = `url("${safeUrl.replace(/"/g, '%22')}")`;
+      el.classList.add('has-custom-banner');
+    } else {
+      el.style.backgroundImage = '';
+      el.classList.remove('has-custom-banner');
+    }
+  }
+
+  function formatMoodBadgeText(moodStatus, statusText) {
+    const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
+    const meta = MOOD_META[moodStatus] || null;
+    const cleanText = String(statusText || '').trim().slice(0, 48);
+    if (meta && cleanText) return `${meta.emoji} ${cleanText}`;
+    if (meta) return `${meta.emoji} ${tr(meta.label)}`;
+    if (cleanText) return cleanText;
+    return '';
+  }
+
+  function updateProfileMoodBadgeEl(el, moodStatus, statusText) {
+    if (!el) return;
+    const text = formatMoodBadgeText(moodStatus, statusText);
+    if (text) {
+      el.textContent = text;
+      el.classList.remove('hidden');
+    } else {
+      el.textContent = '';
+      el.classList.add('hidden');
+    }
+  }
+
+  function updateHeaderStatusDot(moodStatus, statusText) {
+    const dot = $('headerUserStatusDot');
+    if (!dot) return;
+    const hasMood = Boolean(MOOD_META[moodStatus] || String(statusText || '').trim());
+    if (state.user && hasMood) {
+      dot.dataset.mood = MOOD_META[moodStatus] ? moodStatus : 'watching';
+      dot.classList.remove('hidden');
+    } else {
+      delete dot.dataset.mood;
+      dot.classList.add('hidden');
+    }
+  }
+
+  function applyCustomCursorPreference(enabled) {
+    const on = enabled !== false;
+    try { localStorage.setItem(CUSTOM_CURSOR_KEY, on ? 'true' : 'false'); } catch {}
+    document.body.classList.toggle('custom-cursor-disabled', !on);
+    const toggle = $('profileCustomCursorToggle');
+    if (toggle) toggle.checked = on;
+  }
+
+  try {
+    if (localStorage.getItem(CUSTOM_CURSOR_KEY) === 'false') {
+      document.body.classList.add('custom-cursor-disabled');
+    }
+  } catch {}
+
+  let profilePatchTimer = null;
+  function persistProfilePatch(patch, toastMsg) {
+    saveLocalProfilePrefs(patch);
+    if (state.user) {
+      state.user = { ...state.user, ...patch };
+    }
+    if (!state.user) return;
+    clearTimeout(profilePatchTimer);
+    profilePatchTimer = setTimeout(async () => {
+      try {
+        const data = await api('/api/auth/profile', {
+          method: 'PUT',
+          body: JSON.stringify(patch)
+        });
+        if (data?.user) {
+          state.user = { ...state.user, ...data.user };
+          updateHeaderUser();
+        }
+        if (toastMsg) showToast(toastMsg);
+      } catch {}
+    }, 260);
+  }
 
   function isUserPremium() {
     if (!state.user) return false;
@@ -1751,12 +1948,16 @@
 
   function updateHeaderUser() {
     if (state.user) {
-      setAvatarElement($('headerUserAvatar'), state.user, '🦊');
+      const prefs = getMergedUserPrefs(state.user);
+      setAvatarElement($('headerUserAvatar'), { ...state.user, avatarFrame: prefs.avatarFrame }, '🦊');
       $('headerUserName').textContent = state.user.displayName;
+      updateHeaderStatusDot(prefs.moodStatus, prefs.statusText);
     } else {
       $('headerUserAvatar').textContent = '👤';
-      $('headerUserAvatar').style.background = '#00e676';
+      $('headerUserAvatar').style.background = 'var(--accent)';
+      applyAvatarFrame($('headerUserAvatar'), 'none');
       $('headerUserName').textContent = 'Войти';
+      updateHeaderStatusDot('', '');
     }
     updatePremiumUi();
   }
@@ -1768,6 +1969,20 @@
     state.history = data.history || [];
     state.progress = data.progress || {};
     state.ratings = data.ratings || {};
+    if (state.user) {
+      const prefs = getMergedUserPrefs(state.user);
+      applyAccentTheme(prefs.accentTheme, { saveLocal: true });
+      saveLocalProfilePrefs({
+        bannerPreset: prefs.bannerPreset,
+        bannerUrl: prefs.bannerUrl,
+        avatarFrame: prefs.avatarFrame,
+        moodStatus: prefs.moodStatus,
+        statusText: prefs.statusText,
+        accentTheme: prefs.accentTheme,
+        favoriteGenres: prefs.favoriteGenres,
+        showcasePrivacy: prefs.showcasePrivacy
+      });
+    }
     if (state.user?.easterUnlocked || localStorage.getItem('oulo_easter_unlocked') === '1') {
       $('secretCollectionPill')?.classList.remove('hidden');
     }
@@ -1920,6 +2135,21 @@
     if (syncToggle) syncToggle.checked = state.autoSync !== false;
     const tvToggle = $('profileTvModeToggle');
     if (tvToggle) tvToggle.checked = !!state.tvMode;
+    const cursorToggle = $('profileCustomCursorToggle');
+    if (cursorToggle) cursorToggle.checked = localStorage.getItem(CUSTOM_CURSOR_KEY) !== 'false';
+    const prefs = getMergedUserPrefs(state.user);
+    const privGrid = $('profilePrivacyGrid');
+    if (privGrid) {
+      privGrid.querySelectorAll('[data-privacy]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.privacy === prefs.showcasePrivacy);
+      });
+    }
+    const accentGrid = $('profileAccentPicker');
+    if (accentGrid) {
+      accentGrid.querySelectorAll('[data-accent-theme]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.accentTheme === prefs.accentTheme);
+      });
+    }
 
     document.querySelectorAll('.audio-boost-btn').forEach(btn => {
       const val = parseFloat(btn.dataset.boost);
@@ -1983,7 +2213,9 @@
       $('authProfileView').classList.remove('hidden');
       switchProfileFolder(defaultTab);
       pendingAvatarUrl = null;
-      setAvatarElement($('profileBigAvatar'), state.user, '🦊');
+      pendingBannerUrl = null;
+      const prefs = getMergedUserPrefs(state.user);
+      setAvatarElement($('profileBigAvatar'), { ...state.user, avatarFrame: prefs.avatarFrame }, '🦊');
       $('removePhotoBtn').classList.toggle('hidden', !state.user.avatarUrl);
       $('profileUsernameTag').textContent = `@${state.user.username}`;
       if ($('profileDisplayPreview')) {
@@ -1991,6 +2223,24 @@
       }
       $('profileDisplayName').value = state.user.displayName || '';
       $('profileBio').value = state.user.bio || '';
+
+      // Hydrate Cover Banner, Avatar Frame, Mood & Status
+      applyBannerElement($('profileCoverBanner'), prefs.bannerPreset, prefs.bannerUrl);
+      $('removeBannerBtn')?.classList.toggle('hidden', !prefs.bannerUrl);
+      document.querySelectorAll('#profileBannerPicker .banner-preset-swatch').forEach(b => {
+        b.classList.toggle('selected', !prefs.bannerUrl && b.dataset.bannerPreset === prefs.bannerPreset);
+      });
+      document.querySelectorAll('#profileFramePicker .frame-opt-btn').forEach(b => {
+        b.classList.toggle('selected', b.dataset.avatarFrame === prefs.avatarFrame);
+      });
+      document.querySelectorAll('#profileMoodPicker .mood-pill').forEach(b => {
+        b.classList.toggle('active', (b.dataset.mood || '') === (prefs.moodStatus || ''));
+      });
+      if ($('profileStatusText')) $('profileStatusText').value = prefs.statusText || '';
+      updateProfileMoodBadgeEl($('profileMoodBadge'), prefs.moodStatus, prefs.statusText);
+
+      // Hydrate Favorite Genres chips
+      syncFavoriteGenresUI(prefs.favoriteGenres);
 
       const activeColor = state.user.color || '#00e676';
       const heroCard = document.querySelector('#ptab-profile .profile-hero-card');
@@ -2020,6 +2270,8 @@
         if (fresh.user) {
           state.user = fresh.user;
           populateProfileStats(state.user);
+          const freshPrefs = getMergedUserPrefs(state.user);
+          syncFavoriteGenresUI(freshPrefs.favoriteGenres);
         }
       } catch {}
     } else {
@@ -2027,6 +2279,150 @@
       $('authProfileView').classList.add('hidden');
     }
   }
+
+  function syncFavoriteGenresUI(genres) {
+    const list = Array.isArray(genres) ? genres.slice(0, 5) : [];
+    const set = new Set(list);
+    document.querySelectorAll('#favoriteGenresPicker .genre-chip-btn').forEach(btn => {
+      btn.classList.toggle('selected', set.has(btn.dataset.genre));
+    });
+    if ($('favGenresCounter')) {
+      $('favGenresCounter').textContent = `${list.length} / 5`;
+    }
+  }
+
+  function getSelectedFavoriteGenres() {
+    return Array.from(document.querySelectorAll('#favoriteGenresPicker .genre-chip-btn.selected'))
+      .map(b => b.dataset.genre)
+      .filter(Boolean)
+      .slice(0, 5);
+  }
+
+  // Banner Upload, Preset Picker, Avatar Frame Picker, Mood Picker, Settings Studio Pickers
+  $('uploadBannerBtn')?.addEventListener('click', () => {
+    $('profileBannerInput')?.click();
+  });
+
+  $('profileBannerInput')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const targetW = 960;
+        const targetH = 320;
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        const targetRatio = targetW / targetH;
+        const srcRatio = img.width / img.height;
+        let sx = 0, sy = 0, sw = img.width, sh = img.height;
+        if (srcRatio > targetRatio) {
+          sw = img.height * targetRatio;
+          sx = (img.width - sw) / 2;
+        } else {
+          sh = img.width / targetRatio;
+          sy = (img.height - sh) / 2;
+        }
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+        pendingBannerUrl = dataUrl;
+        applyBannerElement($('profileCoverBanner'), 'custom', dataUrl);
+        $('removeBannerBtn')?.classList.remove('hidden');
+        document.querySelectorAll('#profileBannerPicker .banner-preset-swatch').forEach(b => b.classList.remove('selected'));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  });
+
+  $('removeBannerBtn')?.addEventListener('click', () => {
+    pendingBannerUrl = '';
+    const activePreset = document.querySelector('#profileBannerPicker .banner-preset-swatch.selected')?.dataset.bannerPreset || 'obsidian';
+    applyBannerElement($('profileCoverBanner'), activePreset, '');
+    $('removeBannerBtn')?.classList.add('hidden');
+    document.querySelectorAll('#profileBannerPicker .banner-preset-swatch').forEach(b => {
+      b.classList.toggle('selected', b.dataset.bannerPreset === activePreset);
+    });
+  });
+
+  $('profileBannerPicker')?.addEventListener('click', (e) => {
+    const sw = e.target.closest('.banner-preset-swatch');
+    if (!sw) return;
+    const preset = sw.dataset.bannerPreset || 'obsidian';
+    document.querySelectorAll('#profileBannerPicker .banner-preset-swatch').forEach(b => b.classList.toggle('selected', b === sw));
+    pendingBannerUrl = '';
+    applyBannerElement($('profileCoverBanner'), preset, '');
+    $('removeBannerBtn')?.classList.add('hidden');
+  });
+
+  $('profileFramePicker')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.frame-opt-btn');
+    if (!btn) return;
+    const frame = btn.dataset.avatarFrame || 'none';
+    document.querySelectorAll('#profileFramePicker .frame-opt-btn').forEach(b => b.classList.toggle('selected', b === btn));
+    applyAvatarFrame($('profileBigAvatar'), frame);
+    applyAvatarFrame($('headerUserAvatar'), frame);
+  });
+
+  $('profileMoodPicker')?.addEventListener('click', (e) => {
+    const pill = e.target.closest('.mood-pill');
+    if (!pill) return;
+    document.querySelectorAll('#profileMoodPicker .mood-pill').forEach(b => b.classList.toggle('active', b === pill));
+    const mood = pill.dataset.mood || '';
+    const statusText = ($('profileStatusText')?.value || '').trim();
+    updateProfileMoodBadgeEl($('profileMoodBadge'), mood, statusText);
+    updateHeaderStatusDot(mood, statusText);
+  });
+
+  $('profileStatusText')?.addEventListener('input', (e) => {
+    const mood = document.querySelector('#profileMoodPicker .mood-pill.active')?.dataset.mood || '';
+    const statusText = (e.target.value || '').trim();
+    updateProfileMoodBadgeEl($('profileMoodBadge'), mood, statusText);
+    updateHeaderStatusDot(mood, statusText);
+  });
+
+  $('favoriteGenresPicker')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('.genre-chip-btn');
+    if (!chip) return;
+    const isSelected = chip.classList.contains('selected');
+    const current = getSelectedFavoriteGenres();
+    if (!isSelected && current.length >= 5) {
+      showToast('Можно выбрать не более 5 любимых жанров');
+      return;
+    }
+    chip.classList.toggle('selected', !isSelected);
+    const updated = getSelectedFavoriteGenres();
+    if ($('favGenresCounter')) $('favGenresCounter').textContent = `${updated.length} / 5`;
+    persistProfilePatch({ favoriteGenres: updated });
+  });
+
+  $('profileAccentPicker')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-accent-theme]');
+    if (!btn) return;
+    const key = applyAccentTheme(btn.dataset.accentTheme, { saveLocal: true });
+    persistProfilePatch({ accentTheme: key });
+    showToast(`Акцентная тема: ${btn.textContent.trim()}`);
+  });
+
+  $('profilePrivacyGrid')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-privacy]');
+    if (!btn) return;
+    const val = btn.dataset.privacy || 'everyone';
+    document.querySelectorAll('#profilePrivacyGrid [data-privacy]').forEach(b => b.classList.toggle('active', b === btn));
+    persistProfilePatch({ showcasePrivacy: val });
+    const labels = { everyone: 'Всем', friends: 'Только друзьям', private: 'Скрыто' };
+    showToast(`Витрина профиля: ${labels[val] || val}`);
+  });
+
+  $('profileCustomCursorToggle')?.addEventListener('change', (e) => {
+    const on = !!e.target.checked;
+    applyCustomCursorPreference(on);
+    showToast(on ? 'Кастомный курсор включён' : 'Кастомный курсор выключен');
+  });
 
   $('userMenuBtn')?.addEventListener('click', () => openAuthModal('profile'));
 
@@ -2172,18 +2568,56 @@
     const bio = $('profileBio').value.trim();
     const avatar = document.querySelector('#profileAvatarPicker .av-pick.selected')?.dataset.av || state.user.avatar;
     const color = document.querySelector('#profileColorPicker .color-swatch.selected')?.dataset.color || state.user.color || '#22c55e';
-    const payload = { displayName, bio, avatar, color };
+    const selectedBannerPreset = document.querySelector('#profileBannerPicker .banner-preset-swatch.selected')?.dataset.bannerPreset || (pendingBannerUrl ? 'custom' : (state.user?.bannerPreset || 'obsidian'));
+    const avatarFrame = document.querySelector('#profileFramePicker .frame-opt-btn.selected')?.dataset.avatarFrame || 'none';
+    const moodStatus = document.querySelector('#profileMoodPicker .mood-pill.active')?.dataset.mood || '';
+    const statusText = ($('profileStatusText')?.value || '').trim().slice(0, 48);
+    const accentTheme = document.querySelector('#profileAccentPicker .accent-theme-btn.active')?.dataset.accentTheme || localStorage.getItem(ACCENT_THEME_KEY) || 'emerald';
+    const favoriteGenres = getSelectedFavoriteGenres();
+    const showcasePrivacy = document.querySelector('#profilePrivacyGrid .proxy-opt-btn.active')?.dataset.privacy || 'everyone';
+
+    const payload = {
+      displayName,
+      bio,
+      avatar,
+      color,
+      bannerPreset: pendingBannerUrl ? 'custom' : selectedBannerPreset,
+      avatarFrame,
+      moodStatus,
+      statusText,
+      accentTheme,
+      favoriteGenres,
+      showcasePrivacy
+    };
     if (pendingAvatarUrl !== null) {
       payload.avatarUrl = pendingAvatarUrl;
     }
+    if (pendingBannerUrl !== null) {
+      payload.bannerUrl = pendingBannerUrl;
+    }
+
+    // Immediate local cache fallback so customizations stick cleanly even before reload
+    saveLocalProfilePrefs({
+      bannerPreset: payload.bannerPreset,
+      bannerUrl: pendingBannerUrl !== null ? pendingBannerUrl : (state.user?.bannerUrl || ''),
+      avatarFrame,
+      moodStatus,
+      statusText,
+      accentTheme,
+      favoriteGenres,
+      showcasePrivacy
+    });
+
     try {
       const data = await api('/api/auth/profile', {
         method: 'PUT',
         body: JSON.stringify(payload)
       });
-      state.user = data.user;
+      state.user = { ...state.user, ...payload, ...(data.user || {}) };
       if (data.token) state.token = data.token;
       pendingAvatarUrl = null;
+      pendingBannerUrl = null;
+      applyAccentTheme(state.user.accentTheme || accentTheme, { saveLocal: true });
       updateHeaderUser();
       if (state.token) socket.emit('auth:identify', { token: state.token, visible: !document.hidden, isTv: !!state.tvMode });
       closeModal('authModal');
@@ -2207,10 +2641,23 @@
       const data = await api(`/api/users/${encodeURIComponent(userId)}`);
       const u = data.user;
       if (!u) return;
+      applyBannerElement($('ucCoverBanner'), u.bannerPreset || 'obsidian', u.bannerUrl || '');
       setAvatarElement($('ucAvatar'), u, '🦊');
       $('ucDisplayName').textContent = u.displayName;
       $('ucUsername').textContent = `@${u.username}`;
+      updateProfileMoodBadgeEl($('ucMoodBadge'), u.moodStatus || '', u.statusText || '');
       $('ucBio').textContent = u.bio || 'Участник oulo';
+      const fgEl = $('ucFavGenres');
+      if (fgEl) {
+        const genres = Array.isArray(u.favoriteGenres) ? u.favoriteGenres.filter(Boolean) : [];
+        if (genres.length > 0) {
+          fgEl.innerHTML = genres.map(g => `<span class="uc-genre-tag">${esc(g)}</span>`).join('');
+          fgEl.classList.remove('hidden');
+        } else {
+          fgEl.innerHTML = '';
+          fgEl.classList.add('hidden');
+        }
+      }
       const st = u.stats || {};
 
       const tmBox = $('ucTasteMatchBox');
@@ -3203,6 +3650,7 @@
 
   searchInput.addEventListener('input', (e) => {
     const val = e.target.value.trim();
+    $('globalSearchForm')?.classList.toggle('has-query', Boolean(val));
     clearSearchBtn.classList.toggle('hidden', !val && document.activeElement !== searchInput);
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
@@ -3216,6 +3664,7 @@
     e.preventDefault();
     clearTimeout(searchTimer);
     const val = searchInput.value.trim();
+    $('globalSearchForm')?.classList.toggle('has-query', Boolean(val));
     state.searchQuery = val;
     if (state.currentView !== 'explore') switchView('explore');
     loadCatalog(true);
@@ -3225,6 +3674,7 @@
   clearSearchBtn.addEventListener('click', (e) => {
     e.preventDefault();
     searchInput.value = '';
+    $('globalSearchForm')?.classList.remove('has-query');
     mainTopbar.classList.remove('search-focused');
     clearSearchBtn.classList.add('hidden');
     if (state.searchQuery) {
@@ -12273,27 +12723,29 @@
     document.body.classList.remove('perf-tier-tv', 'perf-tier-low', 'perf-tier-mid', 'perf-tier-high');
     document.body.classList.add(`perf-tier-${profile.tier}`);
 
-    const grp = $('roomPerfTierGroup');
-    if (grp) {
+    ['roomPerfTierGroup', 'profilePerfTierGroup'].forEach((id) => {
+      const grp = $(id);
+      if (!grp) return;
       grp.querySelectorAll('[data-perf-tier]').forEach((b) => {
         b.classList.toggle('active', b.dataset.perfTier === mode);
       });
-    }
-    const sub = $('roomPerfTierSub');
-    if (sub) {
-      const hw = detectedDeviceTierInfo.reason ? ` (${detectedDeviceTierInfo.reason})` : '';
-      sub.textContent = mode === 'auto'
-        ? `Авто: ${profile.label}${hw}`
-        : `Вручную: ${profile.label} · для этого устройства`;
-    }
+    });
+    const hw = detectedDeviceTierInfo.reason ? ` (${detectedDeviceTierInfo.reason})` : '';
+    const subText = mode === 'auto'
+      ? `Авто: ${profile.label}${hw}`
+      : `Вручную: ${profile.label} · для этого устройства`;
+    if ($('roomPerfTierSub')) $('roomPerfTierSub').textContent = subText;
+    if ($('profilePerfTierSub')) $('profilePerfTierSub').textContent = subText;
     window.dispatchEvent(new CustomEvent('oulo:perf-tier-change', { detail: window.__ouloQualityProfile }));
   }
 
   applyDeviceQualityProfile();
-  $('roomPerfTierGroup')?.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-perf-tier]');
-    if (!btn) return;
-    applyDeviceQualityProfile(btn.dataset.perfTier);
+  ['roomPerfTierGroup', 'profilePerfTierGroup'].forEach((id) => {
+    $(id)?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-perf-tier]');
+      if (!btn) return;
+      applyDeviceQualityProfile(btn.dataset.perfTier);
+    });
   });
 
   // ================= FULL-VIEWPORT SEAMLESS AMBIENT LIGHTING (DEVICE-ADAPTIVE EMA CANVAS) =================
@@ -15005,7 +15457,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261216_oulo_161')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261216_oulo_163')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
@@ -15308,7 +15760,7 @@
       }
       // Ignore synthetic mouse events emitted by mobile browsers right after touch
       if (lastTouchAt && Date.now() - lastTouchAt < 1000) return;
-      if (state.tvMode) return;
+      if (state.tvMode || document.body.classList.contains('custom-cursor-disabled')) return;
       if (document.body.classList.contains('touch-device')) {
         document.body.classList.remove('touch-device');
         cursorEl.style.display = '';
@@ -15951,8 +16403,79 @@
   }
 
   // Cinema Profile Tab Loader
+  function renderCinemaRankProgress(stats) {
+    const totalItems = (stats?.moviesWatched || 0) + (stats?.episodesWatched || 0);
+    const watchHours = (stats?.watchSeconds || 0) / 3600;
+    const tiers = [
+      { name: 'Зритель', next: 'Любитель кино', items: 3, hours: 2 },
+      { name: 'Любитель кино', next: 'Киноман', items: 10, hours: 12 },
+      { name: 'Киноман', next: 'Режиссёр', items: 25, hours: 35 },
+      { name: 'Режиссёр', next: 'Легенда IMAX', items: 50, hours: 80 }
+    ];
+    let pct = 100;
+    let hint = 'Максимальный ранг достигнут';
+    if (totalItems < 50 && watchHours < 80) {
+      let cur = tiers[0];
+      if (totalItems >= 25 || watchHours >= 35) cur = tiers[3];
+      else if (totalItems >= 10 || watchHours >= 12) cur = tiers[2];
+      else if (totalItems >= 3 || watchHours >= 2) cur = tiers[1];
+      const itemPct = Math.min(100, Math.round((totalItems / cur.items) * 100));
+      const hourPct = Math.min(100, Math.round((watchHours / cur.hours) * 100));
+      pct = Math.max(4, Math.max(itemPct, hourPct));
+      const remain = Math.max(1, cur.items - totalItems);
+      hint = `До «${cur.next}»: ещё ${remain}`;
+    }
+    if ($('cinemaRankProgressFill')) $('cinemaRankProgressFill').style.width = `${pct}%`;
+    if ($('cinemaRankPct')) $('cinemaRankPct').textContent = `${pct}%`;
+    if ($('cinemaRankNextHint')) $('cinemaRankNextHint').textContent = hint;
+  }
+
+  function renderCinemaAchievements(stats) {
+    const grid = $('cinemaAchievementsGrid');
+    if (!grid) return;
+    const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
+    const watchedTotal = Math.max(
+      (stats?.moviesWatched || 0) + (stats?.episodesWatched || 0),
+      state.history?.length || 0
+    );
+    const watchSeconds = Number(stats?.watchSeconds || 0);
+    const bookmarksCount = Math.max(Number(stats?.bookmarksCount || 0), state.bookmarks?.length || 0);
+    const friendsCount = Math.max(Number(stats?.friendsCount || 0), state.friends?.length || 0);
+    const hasNightWatch = (state.history || []).some((h) => {
+      const ts = h?.watchedAt || h?.updatedAt || 0;
+      if (!ts) return false;
+      const hr = new Date(ts).getHours();
+      return hr >= 23 || hr < 5;
+    }) || new Date().getHours() >= 23 || new Date().getHours() < 5 && watchedTotal >= 1;
+
+    const badges = [
+      { ico: '🎬', title: 'Первый сеанс', sub: 'Посмотреть первый фильм или серию', unlocked: watchedTotal >= 1 },
+      { ico: '🍿', title: 'Киноман', sub: '10+ просмотренных тайтлов', unlocked: watchedTotal >= 10 },
+      { ico: '⏱️', title: 'Марафонец', sub: '5+ часов совместного просмотра', unlocked: watchSeconds >= 18000 },
+      { ico: '🔖', title: 'Коллекционер', sub: '5+ фильмов в закладках', unlocked: bookmarksCount >= 5 },
+      { ico: '🤝', title: 'Душа компании', sub: '3+ друзей в oulo', unlocked: friendsCount >= 3 },
+      { ico: '🌙', title: 'Ночной зритель', sub: 'Ночной сеанс (23:00–05:00)', unlocked: hasNightWatch || watchSeconds >= 72000 }
+    ];
+
+    const unlockedCount = badges.filter(b => b.unlocked).length;
+    if ($('achievementsCounter')) $('achievementsCounter').textContent = `${unlockedCount} / ${badges.length}`;
+    grid.innerHTML = badges.map(b => `
+      <div class="achievement-card${b.unlocked ? ' is-unlocked' : ''}">
+        <span class="achievement-ico" aria-hidden="true">${b.ico}</span>
+        <div class="achievement-info">
+          <div class="achievement-title">${esc(tr(b.title))}</div>
+          <div class="achievement-sub">${esc(tr(b.sub))}</div>
+        </div>
+      </div>
+    `).join('');
+  }
+
   async function loadCinemaProfile() {
     if (!state.user) return;
+    const prefs = getMergedUserPrefs(state.user);
+    syncFavoriteGenresUI(prefs.favoriteGenres);
+    renderCinemaRankProgress(state.user?.stats || {});
+    renderCinemaAchievements(state.user?.stats || {});
     try {
       const data = await api('/api/user/cinema-profile');
       const cp = data?.profile;
@@ -15963,6 +16486,8 @@
       if ($('cpEpisodesCount')) $('cpEpisodesCount').textContent = String(cp.stats?.episodesWatched || 0);
       if ($('cpWatchHours')) $('cpWatchHours').textContent = formatWatchTime(cp.stats?.watchSeconds || 0);
       if ($('cpAvgRating')) $('cpAvgRating').textContent = cp.avgRating ? `★ ${cp.avgRating}` : '—';
+      renderCinemaRankProgress(cp.stats || state.user?.stats || {});
+      renderCinemaAchievements(cp.stats || state.user?.stats || {});
 
       const gList = $('cpGenresList');
       if (gList) {
