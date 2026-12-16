@@ -393,33 +393,63 @@ function fetchWithPinnedIp(urlObj, ipRec, fetchOptions = {}) {
   });
 }
 
+// Short-lived redirect cache (5 min) so repeated MP4 Range requests skip slow 302 redirectors (e.g. stream.voidboost.one)
+const streamRedirectCache = new Map();
+const STREAM_REDIRECT_TTL = 5 * 60 * 1000;
+
 /**
  * High-throughput Keep-Alive streaming HTTP(S) client with SSRF validation on every redirect hop.
  * Returns a native Node IncomingMessage stream (no WebStream conversion, no memory buffering).
  */
 async function safeStreamPublic(rawUrl, fetchOptions = {}, { allowHttp = true, allowedHosts = null, maxRedirects = 5 } = {}) {
-  let currentUrl = String(rawUrl || '');
-  for (let hop = 0; hop <= maxRedirects; hop++) {
-    const parsedUrl = await assertSafePublicUrl(currentUrl, { allowHttp, allowedHosts: hop === 0 ? allowedHosts : null });
-    const host = parsedUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-    const cached = dnsSafetyCache.get(host);
-    const ipRec = net.isIP(host)
-      ? { address: host, family: net.isIP(host) }
-      : (cached && cached.ips && cached.ips[0] ? cached.ips[0] : null);
+  const origUrl = String(rawUrl || '');
+  const cachedRedir = streamRedirectCache.get(origUrl);
+  const usingCached = !!(cachedRedir && (Date.now() - cachedRedir.at) < STREAM_REDIRECT_TTL);
 
-    const res = await openPinnedStreamRequest(parsedUrl, ipRec, fetchOptions);
+  const runAttempt = async (startUrl) => {
+    let currentUrl = startUrl;
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+      const parsedUrl = await assertSafePublicUrl(currentUrl, { allowHttp, allowedHosts: hop === 0 ? allowedHosts : null });
+      const host = parsedUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      const cached = dnsSafetyCache.get(host);
+      const ipRec = net.isIP(host)
+        ? { address: host, family: net.isIP(host) }
+        : (cached && cached.ips && cached.ips[0] ? cached.ips[0] : null);
 
-    if (res.status >= 300 && res.status < 400) {
-      const loc = res.headers.get('location');
-      if (!loc) return { ...res, finalUrl: currentUrl };
-      // Drain small redirect body so Keep-Alive socket is cleanly returned to pool
-      if (res.stream) res.stream.resume();
-      currentUrl = new URL(loc, currentUrl).toString();
-      continue;
+      const res = await openPinnedStreamRequest(parsedUrl, ipRec, fetchOptions);
+
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location');
+        if (!loc) return { ...res, finalUrl: currentUrl, hops: hop };
+        // Drain small redirect body so Keep-Alive socket is cleanly returned to pool
+        if (res.stream) res.stream.resume();
+        currentUrl = new URL(loc, currentUrl).toString();
+        continue;
+      }
+      return { ...res, finalUrl: currentUrl, hops: hop };
     }
-    return { ...res, finalUrl: currentUrl };
+    throw new Error('Слишком много перенаправлений');
+  };
+
+  if (usingCached) {
+    try {
+      const res = await runAttempt(cachedRedir.url);
+      if (res.status >= 200 && res.status < 300) {
+        return res;
+      }
+      if (res.stream) res.stream.resume();
+    } catch {}
+    streamRedirectCache.delete(origUrl);
   }
-  throw new Error('Слишком много перенаправлений');
+
+  const res = await runAttempt(origUrl);
+  if (res.hops > 0 && res.status >= 200 && res.status < 300 && res.finalUrl && res.finalUrl !== origUrl) {
+    if (streamRedirectCache.size >= 500) {
+      streamRedirectCache.delete(streamRedirectCache.keys().next().value);
+    }
+    streamRedirectCache.set(origUrl, { url: res.finalUrl, at: Date.now() });
+  }
+  return res;
 }
 
 /**

@@ -29,10 +29,12 @@
   --danger-bg: rgba(239, 68, 68, 0.14);
   --info: #38BDF8;
 
-  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-6: 24px; --sp-8: 32px;
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-8: 32px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+  --radius-pill: 999px;
   --topbar-h: 60px;
   --nav-w: 88px;
   --mobile-nav-h: 64px;
@@ -542,7 +544,7 @@ button {
 }
 .badge.accent {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-on, #052e16);
 }
 .badge.star {
   background: rgba(255, 190, 61, 0.2);
@@ -772,7 +774,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.22s ease;
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
   border-radius: var(--radius-md);
   outline: none;
   -webkit-tap-highlight-color: transparent;
@@ -789,11 +791,9 @@ button {
 @media (hover: hover) and (pointer: fine) {
   .poster-card:hover {
     transform: translateY(-4px);
-    z-index: 4;
   }
-  .poster-card:hover .poster-art {
-    border-color: var(--accent);
-    box-shadow: 0 10px 20px rgba(0, 0, 0, 0.55);
+  .poster-card:hover .poster-art::before {
+    opacity: 1;
   }
 }
 .poster-card:active {
@@ -815,7 +815,18 @@ button {
   background: var(--bg-card);
   border: 2px solid var(--border-subtle);
   contain: layout paint;
-  transition: border-color 0.16s ease;
+}
+.poster-art::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1.5px solid rgba(34, 197, 94, 0.82);
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0;
+  will-change: opacity;
+  transition: opacity 0.16s ease;
 }
 .poster-art img {
   width: 100%;
@@ -1540,7 +1551,7 @@ button {
   flex-direction: column;
   gap: 2px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 .z01-opt:hover {
   background: rgba(255, 255, 255, 0.08);
@@ -1583,7 +1594,7 @@ button {
   gap: 2px;
   flex-shrink: 0;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
 }
 .ep-btn:hover {
   background: rgba(255, 255, 255, 0.08);
@@ -2572,7 +2583,7 @@ body.keyboard-open .chat-input-row {
   border: 1px solid var(--border-subtle);
   color: var(--text-main);
   white-space: nowrap;
-  transition: all 0.15s;
+  transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 .composer-viewonce-btn.active {
   background: var(--accent);
@@ -3330,7 +3341,7 @@ body.keyboard-open .chat-input-row {
   white-space: nowrap;
   background: transparent;
   cursor: pointer;
-  transition: all 0.16s ease;
+  transition: transform 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
   border: none;
 }
 .pfolder-tab:hover {
@@ -4033,7 +4044,10 @@ body.keyboard-open .chat-input-row {
     overflow: hidden !important;
   }
   .room-topbar {
-    display: none !important;
+    display: flex !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 8px !important;
   }
   .player-wrapper {
     flex: 1 !important;
@@ -4147,7 +4161,10 @@ body.mobile-landscape .room-stage {
   overflow: hidden !important;
 }
 body.mobile-landscape .room-topbar {
-  display: none !important;
+  display: flex !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 0 8px !important;
 }
 body.mobile-landscape .player-wrapper {
   flex: 1 !important;
@@ -6423,7 +6440,8 @@ body {
   pointer-events: none;
   background: linear-gradient(0deg, rgba(6, 7, 10, 0.72) 0%, transparent 100%);
   opacity: 0.7;
-  transition: opacity 0.25s ease;
+  will-change: opacity;
+  transition: opacity 0.22s ease;
 }
 .poster-rating {
   background: rgba(7, 9, 14, 0.88);
@@ -6453,15 +6471,11 @@ body {
   .poster-card:hover {
     transform: translateY(-5px);
   }
-  .poster-card:hover .poster-art {
-    border-color: rgba(34, 197, 94, 0.78);
-    box-shadow: 0 10px 22px rgba(0, 0, 0, 0.6);
+  .poster-card:hover .poster-art::before {
+    opacity: 1;
   }
   .poster-card:hover .poster-art::after {
     opacity: 0.35;
-  }
-  .poster-card:hover .poster-title {
-    color: #ffffff;
   }
 }
 
@@ -7110,7 +7124,7 @@ body.in-room-view.ambient-on .room-sidebar {
   body.tv-cinema-mode.in-room-view .topbar {
     display: none !important;
   }
-  body.tv-cinema-mode.in-room-view .app-body {
+  body.tv-cinema-mode.in-room-view .main-body {
     height: 100vh;
     height: 100dvh;
   }
@@ -8396,8 +8410,6 @@ body.in-room-view.ambient-on.edge-blend-on .yt-cinematics-canvas-full.active {
 /* ================= CUSTOM MORPHING CINEMA CURSOR (0MS DIRECT GPU COMPOSITOR, ZERO REFLOWS) ================= */
 @media (hover: hover) and (pointer: fine) {
   body.custom-cursor-active,
-  body.custom-cursor-active .brand,
-  body.custom-cursor-active .brand *,
   body.custom-cursor-active a,
   body.custom-cursor-active button,
   body.custom-cursor-active input,
@@ -8407,35 +8419,16 @@ body.in-room-view.ambient-on.edge-blend-on .yt-cinematics-canvas-full.active {
   body.custom-cursor-active video,
   body.custom-cursor-active [role="button"],
   body.custom-cursor-active [role="slider"],
-  body.custom-cursor-active .switch-slider,
-  body.custom-cursor-active .tv-volume-control,
-  body.custom-cursor-active .tv-vol-slider-wrap,
-  body.custom-cursor-active .tv-timeline-bar,
-  body.custom-cursor-active .oulo-hscroll-bar,
-  body.custom-cursor-active .oulo-hscroll-track,
-  body.custom-cursor-active .oulo-hscroll-thumb,
-  body.custom-cursor-active .continue-watching-strip,
-  body.custom-cursor-active .modal-similar-grid,
-  body.custom-cursor-active .rooms-horizontal,
-  body.custom-cursor-active .category-bar,
-  body.custom-cursor-active .taste-shared-strip,
-  body.custom-cursor-active .cw-card,
-  body.custom-cursor-active .modal-sim-card,
-  body.custom-cursor-active .hero-peek,
   body.custom-cursor-active .poster-card,
   body.custom-cursor-active .room-card,
+  body.custom-cursor-active .hero-peek,
+  body.custom-cursor-active .tv-timeline-bar,
+  body.custom-cursor-active .tv-vol-slider-wrap,
   body.custom-cursor-active .z01-seg,
   body.custom-cursor-active .z01-opt,
   body.custom-cursor-active .ep-btn,
-  body.custom-cursor-active .user-row,
-  body.custom-cursor-active .user-row-left,
-  body.custom-cursor-active .dm-friend-meta,
-  body.custom-cursor-active .chat-bubble,
-  body.custom-cursor-active .chat-img,
-  body.custom-cursor-active .chat-reply-quote,
-  body.custom-cursor-active .taste-shared-chip,
-  body.custom-cursor-active .cinema-preset-pill,
-  body.custom-cursor-active [style*="cursor"] {
+  body.custom-cursor-active .switch-slider,
+  body.custom-cursor-active .brand {
     cursor: none !important;
   }
 }
@@ -8584,17 +8577,19 @@ body.in-room-view.dynamic-accent-on .oulo-cursor[data-mode="video-pause"] .oulo-
   transform: scale(0.2);
 }
 
-/* STATE: Timeline Scrub Bar -> Precision Playhead Pill (pure GPU scale, zero reflow!) */
+/* STATE: Timeline Scrub Bar -> Clean Circular Precision Ring + Pinpoint Dot (pure GPU scale, zero oval distortion!) */
 .oulo-cursor[data-mode="timeline"] .oulo-cursor-ring {
-  transform: scale(0.14, 0.52);
-  border-color: transparent;
-  background: var(--accent);
+  transform: scale(0.56);
+  border-color: var(--accent);
+  background: rgba(34, 197, 94, 0.14);
 }
 body.in-room-view.dynamic-accent-on .oulo-cursor[data-mode="timeline"] .oulo-cursor-ring {
-  background: var(--scene-accent);
+  border-color: var(--scene-accent);
+  background: rgba(var(--scene-accent-rgb), 0.16);
 }
 .oulo-cursor[data-mode="timeline"] .oulo-cursor-dot {
-  opacity: 0;
+  opacity: 1;
+  transform: scale(0.85);
 }
 
 /* STATE: Text Input / Search / Chat -> Crisp Minimal Caret I-Beam (pure GPU scale!) */
@@ -8633,7 +8628,7 @@ body.in-room-view.dynamic-accent-on .oulo-cursor[data-mode="text"] .oulo-cursor-
   transform: scale(0.8);
 }
 .oulo-cursor.is-pressing[data-mode="timeline"] .oulo-cursor-ring {
-  transform: scale(0.18, 0.56);
+  transform: scale(0.46);
 }
 .oulo-cursor.is-pressing[data-mode="text"] .oulo-cursor-ring {
   transform: scale(0.05, 0.36);
@@ -10814,9 +10809,7 @@ body.tv-mode select.tv-focused {
 
 /* ================= OBSIDIAN CINEMA PROFILE & AUTH MODAL ================= */
 #authModal.modal-backdrop {
-  background: rgba(4, 6, 10, 0.8);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(4, 6, 10, 0.88);
 }
 
 .modal-card.auth-modal-card {
@@ -12228,3 +12221,273 @@ body.tv-mode select.tv-focused {
 }
 
 
+
+/* ================= MULTI-ASPECT-RATIO, ROOM TABS & MICRO-POLISH (oulo_159) ================= */
+.saved-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.room-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.room-top-actions .icon-btn.voice-active {
+  color: var(--accent);
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.14);
+}
+.room-settings-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin: 0 20px 12px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.room-settings-tab-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 7px 8px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.room-settings-tab-btn:hover {
+  color: var(--text-primary);
+}
+.room-settings-tab-btn.active {
+  background: rgba(255, 255, 255, 0.11);
+  color: #ffffff;
+}
+.room-settings-tab-pane {
+  display: none;
+}
+.room-settings-tab-pane.active {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.room-settings-content,
+.profile-modal-scroll {
+  scrollbar-gutter: stable;
+}
+.room-settings-card,
+.modal-card.auth-modal-card {
+  max-height: min(88dvh, 780px);
+  padding-bottom: max(18px, env(safe-area-inset-bottom));
+}
+.z01-seg:focus-visible,
+.side-tab:focus-visible,
+.m-rtab:focus-visible,
+.cat-pill:focus-visible,
+.lang-btn:focus-visible,
+.room-settings-tab-btn:focus-visible {
+  box-shadow: 0 0 0 2px var(--border-focus, rgba(34, 197, 94, 0.72));
+}
+
+/* Ultrawide 21:9 & 32:9 (>= 1800px) */
+@media (min-width: 1800px) {
+  .hero-carousel-stage {
+    max-width: 1920px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .hero-peek {
+    max-width: 440px;
+  }
+  .explore-body,
+  #view-rooms,
+  #view-saved {
+    max-width: 1840px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .poster-grid {
+    grid-template-columns: repeat(auto-fill, minmax(184px, 1fr));
+  }
+  .room-sidebar {
+    width: clamp(350px, 22vw, 440px);
+  }
+}
+
+/* Short Desktop 1280x720 / 1366x768 */
+@media (min-width: 901px) and (max-height: 820px) {
+  .hero-banner {
+    --hero-h: clamp(320px, 50vh, 500px);
+  }
+  .room-stage .player-wrapper {
+    max-height: min(72vh, calc(100dvh - 205px));
+  }
+}
+
+/* Mid-Desktop / 4:3 / 3:2 / Half-Screen Split (901px - 1180px) */
+@media (min-width: 901px) and (max-width: 1180px) {
+  .nav-rail {
+    width: 68px;
+  }
+  .room-sidebar {
+    width: 290px;
+  }
+  .friends-list-pane {
+    width: clamp(270px, 32vw, 360px);
+  }
+  .tv-vol-pct,
+  .tv-ctrl-lbl {
+    display: none;
+  }
+  .tv-vol-slider-wrap {
+    width: 56px;
+  }
+  .tv-controls-row {
+    gap: 6px;
+    padding: 0 10px 8px;
+  }
+}
+
+/* Narrow Mobile Portrait (<= 480px): prevent topbar search crushing */
+@media (max-width: 480px) {
+  .lang-switch {
+    gap: 2px;
+    padding: 2px;
+  }
+  .lang-btn {
+    padding: 3px 5px;
+    font-size: 0.68rem;
+  }
+  .hero-banner {
+    --hero-h: clamp(330px, 50vh, 440px);
+  }
+}
+
+/* Mobile Landscape (e.g. 844x390): keep compact topbar so Back & Settings stay accessible */
+@media (max-width: 900px) and (max-height: 500px) and (orientation: landscape) {
+  .room-topbar {
+    display: flex !important;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 8px;
+  }
+}
+
+/* ================= UNIFIED DESIGN SYSTEM, BUTTON STATES, SKELETON LOADERS & TOUCH CURSOR GUARD ================= */
+.btn,
+.pill-btn,
+.icon-btn,
+.cat-pill,
+.saved-tab-btn,
+.room-settings-tab-btn,
+.cinema-preset-pill {
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+              background-color 0.15s ease,
+              border-color 0.15s ease,
+              color 0.15s ease,
+              opacity 0.15s ease;
+}
+.btn:active:not(:disabled),
+.pill-btn:active:not(:disabled),
+.icon-btn:active:not(:disabled),
+.cat-pill:active:not(:disabled),
+.saved-tab-btn:active:not(:disabled),
+.room-settings-tab-btn:active:not(:disabled),
+.cinema-preset-pill:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.btn:disabled,
+.pill-btn:disabled,
+.icon-btn:disabled,
+.cat-pill:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.btn:focus-visible,
+.pill-btn:focus-visible,
+.icon-btn:focus-visible,
+.saved-tab-btn:focus-visible,
+.cinema-preset-pill:focus-visible {
+  box-shadow: 0 0 0 2px var(--border-focus, #34D399);
+}
+
+/* GPU-composited Shimmer Skeleton Loaders (transform-only animation = 0 repaints!) */
+@keyframes ouloSkelSweep {
+  0%   { transform: translate3d(-100%, 0, 0); }
+  100% { transform: translate3d(100%, 0, 0); }
+}
+.oulo-skel {
+  position: relative;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.055);
+  contain: layout paint;
+}
+.oulo-skel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.085) 50%, transparent 100%);
+  transform: translate3d(-100%, 0, 0);
+  will-change: transform;
+  animation: ouloSkelSweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.oulo-skel-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.oulo-skel-poster {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-hair);
+}
+.oulo-skel-line {
+  height: 13px;
+  width: 82%;
+  border-radius: var(--radius-sm);
+}
+.oulo-skel-line.short {
+  height: 10px;
+  width: 46%;
+}
+.oulo-skel-room {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hair);
+}
+.oulo-skel-room-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-md);
+}
+@media (prefers-reduced-motion: reduce) {
+  .oulo-skel::after {
+    animation: none;
+  }
+}
+
+/* Strict Custom Cursor Disable on ALL Touch Devices */
+body.touch-device #ouloCursor,
+body.touch-device .oulo-cursor {
+  display: none !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
+body.touch-device,
+body.touch-device * {
+  cursor: auto !important;
+}

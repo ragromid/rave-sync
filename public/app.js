@@ -134,22 +134,25 @@
     }
   }
 
-  // Lazy HLS.js loader (0 KB on homepage; skipped completely on Safari/iOS with native HLS)
+  // Lazy HLS.js loader (loads instant local /vendor/hls.min.js first; falls back to CDN only if needed)
   let hlsLoadPromise = null;
   function ensureHlsLoaded() {
     if (window.Hls) return Promise.resolve(window.Hls);
     if (hlsLoadPromise) return hlsLoadPromise;
-    hlsLoadPromise = new Promise((resolve, reject) => {
+    const loadScript = (src) => new Promise((resolve, reject) => {
       const sc = document.createElement('script');
-      sc.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';
+      sc.src = src;
       sc.async = true;
-      sc.onload = () => resolve(window.Hls || null);
-      sc.onerror = () => {
-        hlsLoadPromise = null;
-        reject(new Error('Не удалось загрузить HLS-плеер'));
-      };
+      sc.onload = () => (window.Hls ? resolve(window.Hls) : reject(new Error('Hls missing')));
+      sc.onerror = () => reject(new Error('Script load failed: ' + src));
       document.head.appendChild(sc);
     });
+    hlsLoadPromise = loadScript('/vendor/hls.min.js')
+      .catch(() => loadScript('https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js'))
+      .catch(() => {
+        hlsLoadPromise = null;
+        throw new Error('Не удалось загрузить HLS-плеер');
+      });
     return hlsLoadPromise;
   }
 
@@ -2464,7 +2467,12 @@
       }
 
       if (!instantData) {
-        $('catalogGrid').innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--text-muted);">Загрузка каталога...</div>';
+        const skelCount = window.innerWidth <= 600 ? 6 : 12;
+        let skelHtml = '';
+        for (let i = 0; i < skelCount; i++) {
+          skelHtml += '<div class="oulo-skel-card" aria-hidden="true"><div class="oulo-skel-poster oulo-skel"></div><div class="oulo-skel-line oulo-skel"></div><div class="oulo-skel-line short oulo-skel"></div></div>';
+        }
+        $('catalogGrid').innerHTML = skelHtml;
       }
       if (loaderEl) loaderEl.classList.add('hidden');
     } else if (loaderEl) {
@@ -3715,6 +3723,12 @@
 
   // ================= ROOMS & WATCH PARTY ENGINE =================
   async function loadPublicRooms() {
+    const roomsGrid = $('publicRoomsGrid');
+    if (roomsGrid && !roomsGrid.children.length) {
+      roomsGrid.innerHTML = Array.from({ length: 4 }, () =>
+        '<div class="oulo-skel-room" aria-hidden="true"><div class="oulo-skel-room-thumb oulo-skel"></div><div class="oulo-skel-line oulo-skel"></div><div class="oulo-skel-line short oulo-skel"></div></div>'
+      ).join('');
+    }
     try {
       const data = await api('/api/rooms');
       renderPublicRooms(data.rooms || []);
@@ -6134,7 +6148,10 @@
       }, 12000);
     };
 
-    const canNativeHls = Boolean(video.canPlayType && video.canPlayType('application/vnd.apple.mpegurl'));
+    // Only use native HLS on Apple Safari / iOS where MSE isn't preferred; always use Hls.js on Chrome/Edge/WebView2/Firefox!
+    const hasMse = typeof window !== 'undefined' && Boolean(window.MediaSource || window.ManagedMediaSource);
+    const isAppleSafari = /Safari/i.test(navigator.userAgent || '') && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(navigator.userAgent || '');
+    const canNativeHls = Boolean(video.canPlayType && video.canPlayType('application/vnd.apple.mpegurl')) && (!hasMse || isAppleSafari);
 
     if (isHls && !canNativeHls) {
       const loadKeyAtStart = state.loadedStreamKey;
@@ -8617,6 +8634,34 @@
 
     const anyModalOpen = document.querySelectorAll('.modal-backdrop:not(.hidden)').length > 0;
 
+    // Global Keyboard Navigation (desktop): '/' or Ctrl+K -> Search, Alt+1..5 -> Views, '?' -> Shortcuts help
+    if (!state.tvMode && !anyModalOpen) {
+      if ((key === '/' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) ||
+          ((e.ctrlKey || e.metaKey) && (e.code === 'KeyK' || key.toLowerCase() === 'k'))) {
+        const searchEl = $('globalSearchInput') || $('searchInput');
+        if (searchEl) {
+          e.preventDefault();
+          searchEl.focus();
+          try { searchEl.select(); } catch {}
+          return;
+        }
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        const viewByDigit = { Digit1: 'explore', Digit2: 'rooms', Digit3: 'friends', Digit4: 'saved', Digit5: 'notifications' };
+        const targetView = viewByDigit[e.code];
+        if (targetView) {
+          e.preventDefault();
+          switchView(targetView);
+          return;
+        }
+      }
+      if (key === '?' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        showToast('Клавиши: Space/K пауза · ←/→/J/L ±10с · ↑/↓ звук · 0-9 перемотка · F экран · M звук · C субтитры · / поиск · Alt+1-5 разделы');
+        return;
+      }
+    }
+
     // Full-window Movie Showcase horizontal flip (ArrowLeft / ArrowRight)
     if (!state.tvMode && !$('movieModal')?.classList.contains('hidden')) {
       if (key === 'ArrowRight' || kc === 39) {
@@ -8836,7 +8881,7 @@
           return;
         }
         e.preventDefault();
-        seekTvRelative(-10);
+        seekTvRelative(e.shiftKey ? -30 : -10);
         return;
       }
 
@@ -8860,7 +8905,7 @@
           return;
         }
         e.preventDefault();
-        seekTvRelative(10);
+        seekTvRelative(e.shiftKey ? 30 : 10);
         return;
       }
 
@@ -8930,26 +8975,68 @@
         return;
       }
 
-      // Quick keys: F (Fullscreen), M (Mute), N (Next ep), P (Prev ep), D (Cinema Theater lights)
-      if (key.toLowerCase() === 'f') {
-        e.preventDefault();
-        toggleTvFullscreen();
-        return;
-      }
-      if (key.toLowerCase() === 'm') {
-        e.preventDefault();
-        toggleTvMute();
-        return;
-      }
-      if (key.toLowerCase() === 'n') {
-        e.preventDefault();
-        switchTvEpisode(1);
-        return;
-      }
-      if (key.toLowerCase() === 'p') {
-        e.preventDefault();
-        switchTvEpisode(-1);
-        return;
+      // Quick keys (work on both EN & RU layouts via e.code):
+      // F (Fullscreen), M (Mute), J/L (-10s/+10s), C (Subtitles), T (Cinema), 0-9 (0%..90%), ,/. (frame step), N/P (episodes), D (Theater lights)
+      const kCode = e.code || '';
+      const kLow = key.toLowerCase();
+      if (!e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (kCode === 'KeyF' || kLow === 'f') {
+          e.preventDefault();
+          toggleTvFullscreen();
+          return;
+        }
+        if (kCode === 'KeyM' || kLow === 'm') {
+          e.preventDefault();
+          toggleTvMute();
+          return;
+        }
+        if (kCode === 'KeyJ') {
+          e.preventDefault();
+          seekTvRelative(-10);
+          return;
+        }
+        if (kCode === 'KeyL') {
+          e.preventDefault();
+          seekTvRelative(10);
+          return;
+        }
+        if (kCode === 'KeyC') {
+          e.preventDefault();
+          $('tvSubtitlesBtn')?.click();
+          return;
+        }
+        if (kCode === 'KeyT') {
+          e.preventDefault();
+          toggleTvCinemaMode();
+          return;
+        }
+        if (kCode === 'KeyN' || kLow === 'n') {
+          e.preventDefault();
+          switchTvEpisode(1);
+          return;
+        }
+        if (kCode === 'KeyP' || kLow === 'p') {
+          e.preventDefault();
+          switchTvEpisode(-1);
+          return;
+        }
+        if (/^Digit[0-9]$/.test(kCode) && !e.shiftKey && mainVideo && Number.isFinite(mainVideo.duration) && mainVideo.duration > 10) {
+          e.preventDefault();
+          const pct = parseInt(kCode.slice(5), 10) / 10;
+          const targetSec = Math.max(0, Math.min(mainVideo.duration - 1, mainVideo.duration * pct));
+          mainVideo.currentTime = targetSec;
+          emitPlayerSync('seek', { currentTime: targetSec, playing: !mainVideo.paused });
+          wakeTvOsd(false);
+          return;
+        }
+        if ((kCode === 'Comma' || kCode === 'Period') && mainVideo && mainVideo.paused && Number.isFinite(mainVideo.duration)) {
+          e.preventDefault();
+          const step = kCode === 'Period' ? 0.04 : -0.04;
+          const targetSec = Math.max(0, Math.min(mainVideo.duration, mainVideo.currentTime + step));
+          mainVideo.currentTime = targetSec;
+          wakeTvOsd(false);
+          return;
+        }
       }
       if ((e.code === 'KeyD' || key.toLowerCase() === 'd' || key.toLowerCase() === 'в') && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
         e.preventDefault();
@@ -10127,10 +10214,15 @@
     if (voiceToggleBtn) voiceToggleBtn.classList.toggle('active', active);
 
     const voiceBtn = $('settingsVoiceToggleBtn');
+    const quickVoiceBtn = $('roomQuickVoiceBtn');
     const voiceSub = $('settingsVoiceSub');
     const voiceBadge = $('settingsVoiceBadge');
 
     if (voiceBtn) voiceBtn.classList.toggle('active', active);
+    if (quickVoiceBtn) {
+      quickVoiceBtn.classList.toggle('voice-active', active);
+      quickVoiceBtn.title = active ? 'Отключить микрофон' : 'Голосовой чат';
+    }
     if (voiceSub) voiceSub.textContent = active ? 'Микрофон включен' : 'Микрофон отключен';
     if (voiceBadge) voiceBadge.textContent = active ? 'Отключить' : 'Включить';
   }
@@ -10235,6 +10327,25 @@
   }
 
   $('roomSettingsBtn')?.addEventListener('click', openRoomSettingsModal);
+  $('roomQuickInviteBtn')?.addEventListener('click', () => $('inviteFriendsModalBtn')?.click());
+  $('roomQuickVoiceBtn')?.addEventListener('click', () => {
+    toggleVoiceChat();
+    updateVoiceSettingsUi();
+  });
+  document.querySelectorAll('.room-settings-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetTab = btn.dataset.rsetTab;
+      if (!targetTab) return;
+      document.querySelectorAll('.room-settings-tab-btn').forEach((b) => {
+        const isActive = b.dataset.rsetTab === targetTab;
+        b.classList.toggle('active', isActive);
+        b.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      });
+      document.querySelectorAll('.room-settings-tab-pane').forEach((p) => {
+        p.classList.toggle('active', p.dataset.rsetPane === targetTab);
+      });
+    });
+  });
   $('viewersInviteBtn')?.addEventListener('click', () => $('inviteFriendsModalBtn')?.click());
   $('settingsInviteFriendsBtn')?.addEventListener('click', () => {
     closeModal('roomSettingsModal');
@@ -12099,7 +12210,93 @@
     }
   });
 
-  // ================= FULL-VIEWPORT SEAMLESS AMBIENT LIGHTING (SINGLE EMA BLURRED 160x90 CANVAS) =================
+  // ================= DEVICE-ADAPTIVE QUALITY ENGINE (AUTO-TUNED PER DEVICE) =================
+  const DEVICE_QUALITY_PROFILES = {
+    tv:   { tier: 'tv',   label: 'Smart TV', ambientW: 160, ambientH: 90,  ambientMs: 90, particleDpr: 0.85, particleMs: 55, particleDensity: 0.40, imaxMaxW: 420, imaxMaxH: 236, imaxFrameMs: 55, imaxProbeMs: 360 },
+    low:  { tier: 'low',  label: 'Эконом',   ambientW: 160, ambientH: 90,  ambientMs: 72, particleDpr: 1.00, particleMs: 48, particleDensity: 0.55, imaxMaxW: 480, imaxMaxH: 270, imaxFrameMs: 48, imaxProbeMs: 300 },
+    mid:  { tier: 'mid',  label: 'Баланс',   ambientW: 240, ambientH: 135, ambientMs: 50, particleDpr: 1.15, particleMs: 33, particleDensity: 0.85, imaxMaxW: 640, imaxMaxH: 360, imaxFrameMs: 36, imaxProbeMs: 220 },
+    high: { tier: 'high', label: 'Ультра',   ambientW: 320, ambientH: 180, ambientMs: 40, particleDpr: 1.35, particleMs: 26, particleDensity: 1.00, imaxMaxW: 800, imaxMaxH: 450, imaxFrameMs: 30, imaxProbeMs: 180 }
+  };
+
+  function detectDeviceHardwareTier() {
+    if (state.tvMode) return { tier: 'tv', reason: 'Smart TV' };
+    const cores = Number(navigator.hardwareConcurrency || 4);
+    const mem = Number(navigator.deviceMemory || 0);
+    const reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const isSmallScreen = window.innerWidth <= 900;
+
+    let gpuName = '';
+    try {
+      const c = document.createElement('canvas');
+      const gl = c.getContext('webgl', { powerPreference: 'high-performance' }) || c.getContext('experimental-webgl');
+      if (gl) {
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        if (ext) gpuName = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
+        const lose = gl.getExtension('WEBGL_lose_context');
+        if (lose) lose.loseContext();
+      }
+    } catch {}
+
+    const lowGpu = /swiftshader|llvmpipe|software|microsoft basic|basic render|warp|mesa|intel\(r\) hd graphics|intel hd |uhd graphics 6[012]|mali-4|mali-t|adreno \(tm\) [234]|powervr/i.test(gpuName);
+    const strongGpu = /rtx|gtx|radeon rx|radeon pro|apple m[1-9]|apple gpu|intel\(r\) arc|geforce|quadro/i.test(gpuName);
+
+    let tier = 'mid';
+    if (reducedMotion || lowGpu || cores <= 4 || (mem > 0 && mem <= 4)) {
+      tier = 'low';
+    } else if (!isSmallScreen && (strongGpu || (cores >= 10 && (!mem || mem >= 8)))) {
+      tier = 'high';
+    } else if (isSmallScreen && cores <= 6) {
+      tier = 'low';
+    }
+
+    const gpuShort = gpuName
+      ? gpuName.replace(/ANGLE \(|Direct3D.*|\)|OpenGL.*|Metal.*/gi, '').replace(/NVIDIA |AMD |Intel\(R\) /i, '').trim().slice(0, 26)
+      : '';
+    const reason = [gpuShort, cores ? `${cores} потоков` : '', mem ? `${mem} ГБ` : ''].filter(Boolean).join(' · ');
+    return { tier, reason };
+  }
+
+  const detectedDeviceTierInfo = detectDeviceHardwareTier();
+
+  function applyDeviceQualityProfile(modeOverride) {
+    const saved = modeOverride || localStorage.getItem('oulo_perf_tier') || 'auto';
+    const mode = ['auto', 'low', 'mid', 'high'].includes(saved) ? saved : 'auto';
+    const effectiveKey = mode === 'auto' ? detectedDeviceTierInfo.tier : mode;
+    const profile = DEVICE_QUALITY_PROFILES[effectiveKey] || DEVICE_QUALITY_PROFILES.mid;
+    if (modeOverride) {
+      try { localStorage.setItem('oulo_perf_tier', mode); } catch {}
+      const fps = Math.round(1000 / profile.ambientMs);
+      showToast(`Качество эффектов: ${profile.label} (${profile.ambientW}×${profile.ambientH} · ${fps} FPS)`);
+    }
+    window.__ouloQualityProfile = { ...profile, mode, detectedTier: detectedDeviceTierInfo.tier };
+
+    document.body.classList.remove('perf-tier-tv', 'perf-tier-low', 'perf-tier-mid', 'perf-tier-high');
+    document.body.classList.add(`perf-tier-${profile.tier}`);
+
+    const grp = $('roomPerfTierGroup');
+    if (grp) {
+      grp.querySelectorAll('[data-perf-tier]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.perfTier === mode);
+      });
+    }
+    const sub = $('roomPerfTierSub');
+    if (sub) {
+      const hw = detectedDeviceTierInfo.reason ? ` (${detectedDeviceTierInfo.reason})` : '';
+      sub.textContent = mode === 'auto'
+        ? `Авто: ${profile.label}${hw}`
+        : `Вручную: ${profile.label} · для этого устройства`;
+    }
+    window.dispatchEvent(new CustomEvent('oulo:perf-tier-change', { detail: window.__ouloQualityProfile }));
+  }
+
+  applyDeviceQualityProfile();
+  $('roomPerfTierGroup')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-perf-tier]');
+    if (!btn) return;
+    applyDeviceQualityProfile(btn.dataset.perfTier);
+  });
+
+  // ================= FULL-VIEWPORT SEAMLESS AMBIENT LIGHTING (DEVICE-ADAPTIVE EMA CANVAS) =================
   (function initYouTubeCinematicsAmbient() {
     const stageEl = $('roomStage');
     const canvas = $('ytCinematicsCanvas');
@@ -12119,16 +12316,33 @@
       || canvas.getContext('2d');
     if (!ctx) return;
 
-    // Use higher-precision 320x180 Ambilight canvas on desktop for silky-smooth shadow gradients (160x90 on TV/mobile)
-    if (!state.tvMode && !shouldUseCssBlurAmbient()) {
-      canvas.width = 320;
-      canvas.height = 180;
-    }
-
     // Offscreen scratch buffer so each frame is blurred into a clean dark background BEFORE EMA blending
+    let hasPaintedFrame = false;
     const buf = document.createElement('canvas');
-    buf.width = canvas.width;
-    buf.height = canvas.height;
+    const syncAmbientResolution = (repaintNow = false) => {
+      const qp = window.__ouloQualityProfile || DEVICE_QUALITY_PROFILES.mid;
+      const targetW = (state.tvMode || shouldUseCssBlurAmbient()) ? 160 : qp.ambientW;
+      const targetH = (state.tvMode || shouldUseCssBlurAmbient()) ? 90 : qp.ambientH;
+      let resized = false;
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+        resized = true;
+      }
+      if (buf.width !== targetW || buf.height !== targetH) {
+        buf.width = targetW;
+        buf.height = targetH;
+        resized = true;
+      }
+      if (resized && repaintNow) {
+        hasPaintedFrame = false;
+        if (typeof paintAmbientFrame === 'function' && mainVideo && mainVideo.readyState >= 2) {
+          paintAmbientFrame(true, 1);
+        }
+      }
+    };
+    syncAmbientResolution(false);
+    window.addEventListener('oulo:perf-tier-change', () => syncAmbientResolution(true));
     const bctx = buf.getContext('2d', { alpha: false }) || buf.getContext('2d');
     if (!bctx) return;
 
@@ -12139,7 +12353,6 @@
     const mctx = miniBuf.getContext('2d', { alpha: false }) || miniBuf.getContext('2d');
 
     let ambientTimer = null;
-    let hasPaintedFrame = false;
     let ambientEnabled = localStorage.getItem('oulo_ambient_mode') !== '0';
     let edgeBlendEnabled = localStorage.getItem('oulo_edge_blend') !== '0';
     let cachedWrapRect = null;
@@ -12663,8 +12876,9 @@
         return;
       }
       ambientRaf = requestAnimationFrame(runAmbientRafTick);
-      // Smooth EMA-synced refresh: ~18fps (55ms) on desktop, ~15fps (66ms) on mobile, ~11fps (90ms) on Smart TV
-      const intervalMs = state.tvMode ? 90 : (shouldUseCssBlurAmbient() ? 66 : 55);
+      // Device-adaptive EMA-synced refresh (tv: 90ms, low: 72ms, mid: 50ms, high: 40ms)
+      const qp = window.__ouloQualityProfile;
+      const intervalMs = state.tvMode ? 90 : (shouldUseCssBlurAmbient() ? 66 : (qp ? qp.ambientMs : 55));
       if (now - lastAmbientFrameAt < intervalMs) return;
       lastAmbientFrameAt = now;
       // Snappier EMA alpha at high fps so fast camera movement & Edge-Blend stay tightly locked with zero lag
@@ -13492,7 +13706,9 @@
 
     function resizeParticlesCanvas() {
       if (!particlesCanvas) return;
-      const dpr = Math.min(1.25, window.devicePixelRatio || 1);
+      const qp = window.__ouloQualityProfile;
+      const maxDpr = qp ? qp.particleDpr : 1.25;
+      const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
       const w = Math.max(1, Math.round(window.innerWidth * dpr));
       const h = Math.max(1, Math.round(window.innerHeight * dpr));
       if (particlesCanvas.width !== w || particlesCanvas.height !== h) {
@@ -13501,6 +13717,9 @@
       }
       if (pCtx) pCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
+    window.addEventListener('oulo:perf-tier-change', () => {
+      if (particleRaf) resizeParticlesCanvas();
+    });
 
     function getExcludeRect(now) {
       if (!playerWrapEl) return null;
@@ -13726,8 +13945,11 @@
       const colStr = `${rgb[0]},${rgb[1]},${rgb[2]}`;
       const isWarm = rgb[0] > rgb[2] + 35;
       const hotCol = isWarm ? '255,232,162' : '212,246,255';
-      for (let i = 0; i < count; i++) {
-        const ang = ((Math.PI * 2 * i) / Math.max(1, count)) + (Math.random() - 0.5) * 0.34;
+      const qp = window.__ouloQualityProfile;
+      const density = qp ? qp.particleDensity : 1;
+      const effCount = Math.max(6, Math.round(count * density));
+      for (let i = 0; i < effCount; i++) {
+        const ang = ((Math.PI * 2 * i) / Math.max(1, effCount)) + (Math.random() - 0.5) * 0.34;
         const cos = Math.cos(ang);
         const sin = Math.sin(ang);
         // Project neatly onto the rounded rectangular border of the video screen
@@ -13766,7 +13988,8 @@
         stopParticlesLoop();
         return;
       }
-      if (lastParticleTick && ts - lastParticleTick < 32) {
+      const pInterval = (window.__ouloQualityProfile && window.__ouloQualityProfile.particleMs) || 32;
+      if (lastParticleTick && ts - lastParticleTick < pInterval) {
         particleRaf = requestAnimationFrame(tickParticles);
         return;
       }
@@ -14782,7 +15005,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261215_oulo_156')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261216_oulo_161')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
@@ -14997,21 +15220,61 @@
     if (!cursorEl || !moverEl) return;
 
     const finePointerMq = window.matchMedia ? window.matchMedia('(hover: hover) and (pointer: fine)') : null;
-    if (finePointerMq && !finePointerMq.matches) return;
+    const coarsePointerMq = window.matchMedia ? window.matchMedia('(pointer: coarse)') : null;
+    const isTouchPrimary = (coarsePointerMq && coarsePointerMq.matches) ||
+      (finePointerMq && !finePointerMq.matches) ||
+      (('ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0) && window.innerWidth <= 1024 && !(finePointerMq && finePointerMq.matches));
+
+    if (isTouchPrimary) {
+      document.body.classList.add('touch-device');
+      document.body.classList.remove('custom-cursor-active');
+      cursorEl.classList.remove('is-visible');
+      cursorEl.style.display = 'none';
+      return;
+    }
 
     let active = false;
     let visible = false;
     let currentMode = 'default';
     let lastHoverTarget = null;
+    let lastTouchAt = 0;
+
+    function disableCursorForTouch() {
+      lastTouchAt = Date.now();
+      active = false;
+      visible = false;
+      document.body.classList.add('touch-device');
+      document.body.classList.remove('custom-cursor-active');
+      cursorEl.classList.remove('is-visible');
+      cursorEl.style.display = 'none';
+    }
+
+    window.addEventListener('touchstart', disableCursorForTouch, { passive: true, capture: true });
+    if (coarsePointerMq && typeof coarsePointerMq.addEventListener === 'function') {
+      coarsePointerMq.addEventListener('change', (ev) => {
+        if (ev.matches) disableCursorForTouch();
+      });
+    }
+
+    // Activate custom cursor class once at boot on fine-pointer desktop so first mouse move never triggers a full-DOM style recalc
+    if (!state.tvMode) {
+      active = true;
+      document.body.classList.add('custom-cursor-active');
+    }
 
     function resolveCursorMode(el) {
       if (!el || el.nodeType !== 1) return 'default';
+      // O(1) fast-paths for home catalog sweeping (zero expensive closest() DOM walks between poster cards!)
+      const cl = el.classList;
+      if (cl.contains('poster-card') || cl.contains('room-card')) {
+        return cl.contains('upcoming-locked') ? 'disabled' : 'card';
+      }
+      if (cl.contains('poster-grid') || cl.contains('explore-body') || el.id === 'catalogGrid') return 'default';
       if (el.closest(':disabled, .upcoming-locked, [aria-disabled="true"]')) return 'disabled';
       if (el.closest('#tvTimelineBar, .tv-timeline-bar, #tvVolumeSlider, .tv-vol-slider-wrap, .oulo-hscroll-bar, .oulo-hscroll-track, .oulo-hscroll-thumb')) return 'timeline';
       if (el.closest('input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]), textarea, [contenteditable="true"]')) return 'text';
-      if (el.closest('.hero-peek')) return 'card';
+      if (el.closest('.hero-peek, .poster-card, .room-card')) return 'card';
       if (el.closest('button, a, .brand, label.switch-ui, .switch-slider, select, [role="button"], .z01-seg, .z01-opt, .ep-btn, .side-tab, .m-rtab, .cat-pill, .nav-item, .user-chip, .cinema-preset-pill, .dm-friend-meta, .user-row, .cw-card, .modal-sim-card')) return 'pointer';
-      if (el.closest('.poster-card, .room-card')) return 'card';
       if (el.closest('#playerWrapper') && !el.closest('.tv-player-osd, .player-overlay, .next-ep-prompt, .unmute-sync-btn') && state.loadedStreamKey) {
         return mainVideo && mainVideo.paused ? 'video-play' : 'video-pause';
       }
@@ -15039,16 +15302,17 @@
     }
 
     function onMove(e) {
-      if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') {
-        if (active) {
-          active = false;
-          visible = false;
-          document.body.classList.remove('custom-cursor-active');
-          cursorEl.classList.remove('is-visible');
-        }
+      if (e.pointerType === 'touch' || (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen')) {
+        disableCursorForTouch();
         return;
       }
+      // Ignore synthetic mouse events emitted by mobile browsers right after touch
+      if (lastTouchAt && Date.now() - lastTouchAt < 1000) return;
       if (state.tvMode) return;
+      if (document.body.classList.contains('touch-device')) {
+        document.body.classList.remove('touch-device');
+        cursorEl.style.display = '';
+      }
 
       pendingX = e.clientX;
       pendingY = e.clientY;
@@ -15455,15 +15719,7 @@
     let startX = 0;
     let startScroll = 0;
 
-    el.addEventListener('pointerdown', (e) => {
-      if (e.pointerType !== 'mouse' || e.button !== 0 || el.scrollWidth <= el.clientWidth) return;
-      pointerDown = true;
-      dragged = false;
-      startX = e.clientX;
-      startScroll = el.scrollLeft;
-    });
-
-    window.addEventListener('pointermove', (e) => {
+    const onDragMove = (e) => {
       if (!pointerDown) return;
       const dx = e.clientX - startX;
       if (!dragged && Math.abs(dx) > 6) {
@@ -15473,18 +15729,30 @@
       if (dragged) {
         el.scrollLeft = startScroll - dx;
       }
-    }, { passive: true });
+    };
 
     const endDrag = () => {
       if (!pointerDown) return;
       pointerDown = false;
       el.classList.remove('is-dragging');
+      window.removeEventListener('pointermove', onDragMove);
+      window.removeEventListener('pointerup', endDrag);
+      window.removeEventListener('pointercancel', endDrag);
       if (dragged) {
         setTimeout(() => { dragged = false; }, 0);
       }
     };
-    window.addEventListener('pointerup', endDrag, { passive: true });
-    window.addEventListener('pointercancel', endDrag, { passive: true });
+
+    el.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0 || el.scrollWidth <= el.clientWidth) return;
+      pointerDown = true;
+      dragged = false;
+      startX = e.clientX;
+      startScroll = el.scrollLeft;
+      window.addEventListener('pointermove', onDragMove, { passive: true });
+      window.addEventListener('pointerup', endDrag, { passive: true });
+      window.addEventListener('pointercancel', endDrag, { passive: true });
+    });
 
     el.addEventListener('click', (e) => {
       if (dragged) {

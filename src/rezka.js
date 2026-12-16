@@ -568,9 +568,9 @@ function scoreMatch(item, movie) {
 
   if (exactRu || exactEn) {
     score += 100;
-  } else if (itemTitleRu.startsWith(targetTitleRu) || (targetTitleEn && itemTitleEn.startsWith(targetTitleEn))) {
+  } else if ((targetTitleRu && itemTitleRu.startsWith(targetTitleRu)) || (targetTitleEn && itemTitleEn.startsWith(targetTitleEn))) {
     score += 40;
-  } else if (itemTitleRu.includes(targetTitleRu) || (targetTitleEn && itemTitleEn.includes(targetTitleEn))) {
+  } else if ((targetTitleRu && itemTitleRu.includes(targetTitleRu)) || (targetTitleEn && itemTitleEn.includes(targetTitleEn))) {
     score += 20;
   }
 
@@ -581,7 +581,20 @@ function findBestMatch(items, movie) {
   if (!Array.isArray(items) || !items.length) return null;
   if (!movie) return items[0];
 
-  const scored = items.map(item => ({ item, score: scoreMatch(item, movie) }));
+  const { verifyTitleMatch } = require('./verify');
+  const scored = items
+    .map(item => ({
+      item,
+      score: scoreMatch(item, movie),
+      verified: verifyTitleMatch({
+        title: item.title || '',
+        origTitle: item.origTitle || '',
+        year: item.year || '',
+        isSeries: Boolean(item.isSeries)
+      }, movie)
+    }))
+    .filter(x => x.verified.ok && x.score >= 20);
+  if (!scored.length) return null;
   scored.sort((a, b) => b.score - a.score);
   return scored[0].item;
 }

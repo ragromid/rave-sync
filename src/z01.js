@@ -1796,7 +1796,7 @@ async function getZ01Sources(movie, lang = 'ru') {
     };
     const trSources = isTrOrigin
       ? [yerliSource, fcSource, origSource]
-      : [fcSource, yerliSource, origSource];
+      : [fcSource, origSource];
     return setCached(z01Cache, cacheKey, {
       movie: enrichedMovie,
       uid,
@@ -3502,8 +3502,13 @@ async function queryZ01Balancer({ url, movie, uid, depth = 0, prevSeasons = [], 
   if (items.length > 0) {
     if (similar.length > 0) {
       const ranked = rankSimilars(similar, movie);
-      // Automatically open the best matching similar item if we haven't recursed deeply yet
-      if (ranked.best && ranked.best.url && depth < 2) {
+      // Strictly verify the best similar item matches the requested title/year/type before auto-opening
+      const { verifyTitleMatch } = require('./verify');
+      const bestVerified = ranked.best && (ranked.likely || verifyTitleMatch({
+        title: ranked.best.title || ranked.best.name || '',
+        year: ranked.best.year || ''
+      }, movie, { ignoreType: true }).ok);
+      if (bestVerified && ranked.best.url && depth < 2) {
         const subResult = await queryZ01Balancer({
           url: ranked.best.url,
           movie,

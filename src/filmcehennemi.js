@@ -213,15 +213,16 @@ function scoreCandidate(cand, movie) {
  */
 async function findFilmcehennemiItem(movie) {
   if (!movie) return null;
+  const { verifyTitleMatch } = require('./verify');
   const imdbId = String(movie.imdb_id || '').trim();
-  const wantSeries = !!(movie.serial === 1 || movie.type === 'tv' || movie.name);
+  const wantSeries = !!(movie.serial === 1 || movie.type === 'tv' || movie.media_type === 'tv');
 
-  // 1. Direct exact IMDb ID search (works even when Turkish title differs completely from Russian/English!)
+  // 1. Direct exact IMDb ID search — strictly verify media type (never return a movie for a series or vice versa!)
   if (/^tt\d{6,}$/i.test(imdbId)) {
     const imdbResults = await searchFilmcehennemi(imdbId);
     if (imdbResults.length > 0) {
-      const exactType = imdbResults.find(r => r.isSeries === wantSeries) || imdbResults[0];
-      return exactType;
+      const exactType = imdbResults.find(r => r.isSeries === wantSeries);
+      if (exactType) return exactType;
     }
   }
 
@@ -242,12 +243,17 @@ async function findFilmcehennemiItem(movie) {
         allCandidates.push(item);
       }
     }
-    if (allCandidates.length > 0) break;
+    // Only stop early if we already found a strictly verified match
+    if (allCandidates.some(c => verifyTitleMatch(c, movie).ok)) break;
   }
 
   if (allCandidates.length === 0) return null;
-  allCandidates.sort((a, b) => scoreCandidate(b, movie) - scoreCandidate(a, movie));
-  return allCandidates[0];
+  const verified = allCandidates
+    .map(c => ({ item: c, check: verifyTitleMatch(c, movie), legacy: scoreCandidate(c, movie) }))
+    .filter(x => x.check.ok);
+  if (verified.length === 0) return null;
+  verified.sort((a, b) => (b.check.score + b.legacy) - (a.check.score + a.legacy));
+  return verified[0].item;
 }
 
 /**

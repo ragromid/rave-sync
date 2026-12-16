@@ -16,11 +16,11 @@
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="style" href="/styles.min.css?v=20261215_oulo_158" />
+  <link rel="preload" as="style" href="/styles.min.css?v=20261216_oulo_161" />
   <link rel="preload" as="script" href="/socket.io/socket.io.js" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/styles.min.css?v=20261215_oulo_158" />
+  <link rel="stylesheet" href="/styles.min.css?v=20261216_oulo_161" />
 </head>
 <body>
   <!-- Full-Viewport Seamless Ambient Lighting Canvas (EMA low-pass blurred 160x90 — zero clipping edges) -->
@@ -375,18 +375,20 @@
         <section id="view-saved" class="view-page">
           <div class="page-header saved-page-header">
             <h2>Моё</h2>
-            <div class="saved-tabs-switch">
-              <button type="button" class="saved-tab-btn active" data-saved-tab="bookmarks" id="tabBookmarksBtn">
-                <svg class="saved-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
-                <span>Закладки</span>
-                <span class="saved-count-pill" id="savedBookmarksCount">0</span>
-              </button>
-              <button type="button" class="saved-tab-btn" data-saved-tab="history" id="tabHistoryBtn">
-                <svg class="saved-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                <span>История</span>
-                <span class="saved-count-pill" id="savedHistoryCount">0</span>
-              </button>
-              <button type="button" class="saved-tab-btn my-video-launch-btn" id="openMyVideoBtn">
+            <div class="saved-header-controls">
+              <div class="saved-tabs-switch">
+                <button type="button" class="saved-tab-btn active" data-saved-tab="bookmarks" id="tabBookmarksBtn">
+                  <svg class="saved-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+                  <span>Закладки</span>
+                  <span class="saved-count-pill" id="savedBookmarksCount">0</span>
+                </button>
+                <button type="button" class="saved-tab-btn" data-saved-tab="history" id="tabHistoryBtn">
+                  <svg class="saved-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                  <span>История</span>
+                  <span class="saved-count-pill" id="savedHistoryCount">0</span>
+                </button>
+              </div>
+              <button type="button" class="pill-btn subtle my-video-launch-btn" id="openMyVideoBtn">
                 <svg class="saved-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                 <span>Своё видео</span>
               </button>
@@ -460,7 +462,13 @@
                   <div id="roomSubText" class="room-sub-text">Выберите фильм или источник</div>
                 </div>
                 <div class="room-top-actions">
-                  <button id="roomSettingsBtn" class="icon-btn" title="Настройки комнаты">
+                  <button id="roomQuickInviteBtn" class="icon-btn" title="Пригласить друзей" aria-label="Пригласить друзей">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+                  </button>
+                  <button id="roomQuickVoiceBtn" class="icon-btn" title="Голосовой чат" aria-label="Голосовой чат">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+                  </button>
+                  <button id="roomSettingsBtn" class="icon-btn" title="Настройки комнаты" aria-label="Настройки комнаты">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
                   </button>
                   <!-- Hidden hooks to preserve legacy listener compatibility -->
@@ -1432,7 +1440,14 @@
         <button class="modal-close" data-close="roomSettingsModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
 
+      <div class="room-settings-tabs" role="tablist" aria-label="Разделы настроек комнаты">
+        <button type="button" class="room-settings-tab-btn active" role="tab" aria-selected="true" data-rset-tab="room">Комната</button>
+        <button type="button" class="room-settings-tab-btn" role="tab" aria-selected="false" data-rset-tab="media">Экран и звук</button>
+        <button type="button" class="room-settings-tab-btn" role="tab" aria-selected="false" data-rset-tab="fx">4D FX</button>
+      </div>
+
       <div class="room-settings-content">
+        <div class="room-settings-tab-pane active" data-rset-pane="room">
         <!-- Section: Friends & Communication -->
         <div class="settings-group">
           <div class="settings-group-label">Связь и друзья</div>
@@ -1511,6 +1526,15 @@
           </div>
         </div>
 
+        <!-- Section: Leave Room -->
+        <div class="settings-group" style="margin-top:4px;">
+          <button type="button" id="settingsLeaveRoomBtn" class="btn danger full-w">
+            <span>Выйти из комнаты</span>
+          </button>
+        </div>
+        </div>
+
+        <div class="room-settings-tab-pane" data-rset-pane="media">
         <!-- Section: Stream & Tools -->
         <div class="settings-group">
           <div class="settings-group-label">Плеер и поток</div>
@@ -1619,6 +1643,68 @@
             </div>
           </div>
 
+          <div class="settings-item settings-item-col">
+            <div class="settings-item-top">
+              <div class="settings-item-left">
+                <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/><path d="M4.93 19.07l2.83-2.83"/><path d="M16.24 7.76l2.83-2.83"/></svg></span>
+                <div class="settings-item-info">
+                  <span class="settings-item-title">Качество эффектов</span>
+                  <span class="settings-item-sub" id="roomPerfTierSub">Автоподбор под мощность устройства</span>
+                </div>
+              </div>
+            </div>
+            <div class="cinema-preset-pills" id="roomPerfTierGroup" role="radiogroup" aria-label="Качество эффектов">
+              <button type="button" class="cinema-preset-pill active" data-perf-tier="auto">Авто</button>
+              <button type="button" class="cinema-preset-pill" data-perf-tier="low">Эконом</button>
+              <button type="button" class="cinema-preset-pill" data-perf-tier="mid">Баланс</button>
+              <button type="button" class="cinema-preset-pill" data-perf-tier="high">Ультра</button>
+            </div>
+          </div>
+
+          <div class="settings-item">
+            <div class="settings-item-left">
+              <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></span>
+              <div class="settings-item-info">
+                <span class="settings-item-title">Своё видео / Ссылка</span>
+                <span class="settings-item-sub">Включить свой файл с устройства или ссылку</span>
+              </div>
+            </div>
+            <button type="button" id="settingsCustomVideoBtn" class="pill-btn tiny">
+              <span>Открыть</span>
+            </button>
+          </div>
+
+          <div class="settings-item">
+            <div class="settings-item-left">
+              <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg></span>
+              <div class="settings-item-info">
+                <span class="settings-item-title">Синхронизация</span>
+                <span class="settings-item-sub">Выровнять таймкод с комнатой</span>
+              </div>
+            </div>
+            <button type="button" id="settingsResyncBtn" class="pill-btn tiny">
+              <span>Выровнять</span>
+            </button>
+          </div>
+
+          <div class="settings-item">
+            <div class="settings-item-left">
+              <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="15" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/></svg></span>
+              <div class="settings-item-info">
+                <span class="settings-item-title">Пульт Smart TV</span>
+                <span class="settings-item-sub">Управление на телевизоре</span>
+              </div>
+            </div>
+            <button type="button" id="settingsTvRemoteBtn" class="pill-btn tiny">
+              <span>Открыть пульт</span>
+            </button>
+          </div>
+        </div>
+        </div>
+
+        <div class="room-settings-tab-pane" data-rset-pane="fx">
+        <div class="settings-group">
+          <div class="settings-group-label">4D Эффекты и умный дом</div>
           <!-- 4D Effects: AI YAMNet + CLIP Vision WebVTT sync, 8 Cinema Effects, Smartphone Haptics, WLED & Home Assistant -->
           <div class="settings-item settings-item-col" id="roomFxEngineCard">
             <div class="settings-item-top">
@@ -1784,52 +1870,7 @@
               </div>
             </div>
           </div>
-
-          <div class="settings-item">
-            <div class="settings-item-left">
-              <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></span>
-              <div class="settings-item-info">
-                <span class="settings-item-title">Своё видео / Ссылка</span>
-                <span class="settings-item-sub">Включить свой файл с устройства или ссылку</span>
-              </div>
-            </div>
-            <button type="button" id="settingsCustomVideoBtn" class="pill-btn tiny">
-              <span>Открыть</span>
-            </button>
-          </div>
-
-          <div class="settings-item">
-            <div class="settings-item-left">
-              <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg></span>
-              <div class="settings-item-info">
-                <span class="settings-item-title">Синхронизация</span>
-                <span class="settings-item-sub">Выровнять таймкод с комнатой</span>
-              </div>
-            </div>
-            <button type="button" id="settingsResyncBtn" class="pill-btn tiny">
-              <span>Выровнять</span>
-            </button>
-          </div>
-
-          <div class="settings-item">
-            <div class="settings-item-left">
-              <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="15" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/></svg></span>
-              <div class="settings-item-info">
-                <span class="settings-item-title">Пульт Smart TV</span>
-                <span class="settings-item-sub">Управление на телевизоре</span>
-              </div>
-            </div>
-            <button type="button" id="settingsTvRemoteBtn" class="pill-btn tiny">
-              <span>Открыть пульт</span>
-            </button>
-          </div>
         </div>
-
-        <!-- Section: Leave Room -->
-        <div class="settings-group" style="margin-top:4px;">
-          <button type="button" id="settingsLeaveRoomBtn" class="btn danger full-w">
-            <span>Выйти из комнаты</span>
-          </button>
         </div>
       </div>
     </div>
@@ -2134,7 +2175,7 @@
           typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.closest === 'function' &&
           typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
-      var v = '20261215_oulo_158';
+      var v = '20261216_oulo_161';
       function loadSeq(src) {
         var el = document.createElement('script');
         el.src = src;

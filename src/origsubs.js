@@ -390,12 +390,12 @@ async function discoverOriginalSource(movie, prefLang = 'ru') {
     const year = String(movie?.year || movie?.release_date || movie?.first_air_date || '').slice(0, 4);
     const searchRes = await rezka.search(qTitle || qOrig, rezka.DEFAULT_MIRROR, year || null);
     let match = rezka.findBestMatch
-      ? rezka.findBestMatch(searchRes, qTitle, qOrig, year, isTv)
+      ? rezka.findBestMatch(searchRes, movie)
       : (searchRes && searchRes[0]);
     if (!match && qOrig && qOrig !== qTitle) {
       const searchOrig = await rezka.search(qOrig, rezka.DEFAULT_MIRROR, year || null);
       match = rezka.findBestMatch
-        ? rezka.findBestMatch(searchOrig, qTitle, qOrig, year, isTv)
+        ? rezka.findBestMatch(searchOrig, movie)
         : (searchOrig && searchOrig[0]);
     }
     if (match && match.url) {
@@ -439,7 +439,8 @@ async function discoverOriginalSource(movie, prefLang = 'ru') {
             isMovie: true,
             refererUrl: match.url
           });
-          if (st && st.url) {
+          const stUrl = st && (st.primaryUrl || st.url);
+          if (stUrl) {
             const extSubs = imdbId ? await fetchExternalSubtitles(imdbId, 0, 0, normPref) : [];
             const nativeSubs = Array.isArray(st.subtitles)
               ? st.subtitles.map(s => ({ label: s.label || s.lang || 'Субтитры', url: s.url }))
@@ -449,8 +450,8 @@ async function discoverOriginalSource(movie, prefLang = 'ru') {
               isSeries: false,
               imdbId,
               stream: {
-                url: st.url,
-                streamType: /\.m3u8(\?|$)/i.test(st.url) ? 'hls' : 'mp4',
+                url: stUrl,
+                streamType: /\.m3u8(\?|$)/i.test(stUrl) ? 'hls' : 'mp4',
                 headers: st.headers || null,
                 qualitiesMap: st.qualities || {},
                 qualities: Object.keys(st.qualities || {}),
@@ -598,13 +599,14 @@ async function resolveOriginalEpisode({ provider, tmdbId, pageUrl, audioIdx, rez
       }),
       extSubsPromise
     ]);
-    if (!st || !st.url) throw new Error('Не удалось загрузить оригинальный поток серии');
+    const stUrl = st && (st.primaryUrl || st.url);
+    if (!stUrl) throw new Error('Не удалось загрузить оригинальный поток серии');
     const nativeSubs = Array.isArray(st.subtitles)
       ? st.subtitles.map(s => ({ label: s.label || s.lang || 'Субтитры', url: s.url }))
       : [];
     return {
-      url: st.url,
-      streamType: /\.m3u8(\?|$)/i.test(st.url) ? 'hls' : 'mp4',
+      url: stUrl,
+      streamType: /\.m3u8(\?|$)/i.test(stUrl) ? 'hls' : 'mp4',
       defaultSubtitle: subPref,
       headers: st.headers || null,
       qualities: st.qualities || {},

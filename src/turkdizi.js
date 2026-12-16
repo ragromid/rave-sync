@@ -232,14 +232,15 @@ function scoreEpisodeCandidate(candTitle, targetTitle, targetBolum, altEpInSeaso
   const nq = normTr(targetTitle);
   if (!nt || !nq) return -999;
 
-  // Check title word overlap
+  // Check whole-word title overlap (prevents substring false positives like "ask" matching "baska")
   const qWords = nq.split(' ').filter(w => w.length >= 2);
+  const candWordSet = new Set(nt.split(' ').filter(Boolean));
   let matchedWords = 0;
   for (const w of qWords) {
-    if (nt.includes(w)) matchedWords++;
+    if (candWordSet.has(w)) matchedWords++;
   }
   const wordRatio = qWords.length ? (matchedWords / qWords.length) : 0;
-  if (wordRatio < 0.6) return -200;
+  if (wordRatio < 0.75) return -200;
 
   let score = Math.round(wordRatio * 80);
 
@@ -275,7 +276,8 @@ function scoreEpisodeCandidate(candTitle, targetTitle, targetBolum, altEpInSeaso
     // Explicitly a different episode!
     score -= 180;
   } else {
-    score -= 40;
+    // Series candidate without any explicit episode number is too risky (compilations/wrong clips)
+    return -200;
   }
 
   // Penalize multi-part splits slightly vs full single-video episodes
@@ -362,7 +364,7 @@ async function resolveYouTubeEpisode(trTitle, season, epInSeason, absBolum, isMo
     if (best && bestScore >= 165) break;
   }
 
-  if (!best || bestScore < 65) return null;
+  if (!best || bestScore < 95) return null;
 
   return setCached(cacheKey, {
     url: `https://www.youtube.com/watch?v=${best.videoId}`,
@@ -410,7 +412,7 @@ async function resolveDailymotionEpisode(trTitle, season, epInSeason, absBolum, 
     } catch {}
   }
 
-  if (!best || !best.id || bestScore < 60) return null;
+  if (!best || !best.id || bestScore < 90) return null;
 
   // Fetch Dailymotion HLS manifest
   try {

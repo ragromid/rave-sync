@@ -565,11 +565,17 @@ async function getKinogoDetails(movie) {
   if (noYo && noYo !== titleRu) queries.push(noYo);
   if (titleEn && normTitle(titleEn) !== normTitle(titleRu)) queries.push(titleEn);
 
+  const { verifyTitleMatch } = require('./verify');
   for (const mirror of KINOGO_MIRRORS) {
     for (const q of queries) {
       try {
         const results = await searchKinogoOnMirror(mirror, q, movie);
-        const top = results.filter(r => r.score >= 30).slice(0, 2);
+        const top = results
+          .filter(r => r.score >= 30 && verifyTitleMatch({
+            title: r.title || '',
+            year: r.year || ''
+          }, movie, { ignoreType: true }).ok)
+          .slice(0, 2);
         for (const cand of top) {
           const embedUrl = await extractEmbedUrlFromPage(cand.url, mirror);
           if (!embedUrl) continue;

@@ -139,9 +139,12 @@ class OuloImaxOpticsEngine {
     if (!this.canvas || !this.wrapper) return;
     const rect = this.wrapper.getBoundingClientRect();
     if (rect.width < 40 || rect.height < 40) return;
-    // Canvas uses CSS blur(8px): 640x360 looks 100% identical to 1280x720 at 4x lower GPU fill-rate!
-    const outW = Math.min(640, Math.max(320, Math.round(rect.width * 0.45)));
-    const outH = Math.min(360, Math.max(180, Math.round(rect.height * 0.45)));
+    const qp = typeof window !== 'undefined' ? window.__ouloQualityProfile : null;
+    const maxW = (qp && qp.imaxMaxW) || 640;
+    const maxH = (qp && qp.imaxMaxH) || 360;
+    // Device-adaptive flare buffer: 480x270 on weak laptops, 640x360 mid, 800x450 high!
+    const outW = Math.min(maxW, Math.max(320, Math.round(rect.width * 0.45)));
+    const outH = Math.min(maxH, Math.max(180, Math.round(rect.height * 0.45)));
     if (this.canvas.width !== outW || this.canvas.height !== outH) {
       this.canvas.width = outW;
       this.canvas.height = outH;
@@ -211,9 +214,11 @@ class OuloImaxOpticsEngine {
       this.stopLoop();
       this.clearVisuals();
       window.removeEventListener('resize', this.onResizeBound);
+      window.removeEventListener('oulo:perf-tier-change', this.onResizeBound);
       return;
     }
     window.addEventListener('resize', this.onResizeBound, { passive: true });
+    window.addEventListener('oulo:perf-tier-change', this.onResizeBound, { passive: true });
     this.syncCanvasSize();
     this.startLoop();
   }
@@ -504,7 +509,8 @@ class OuloImaxOpticsEngine {
       this.corsBlocked = false;
     }
     if (this.corsBlocked) return;
-    if (now - this.lastProbeTs < PROBE_INTERVAL_MS) return;
+    const probeMs = (typeof window !== 'undefined' && window.__ouloQualityProfile && window.__ouloQualityProfile.imaxProbeMs) || PROBE_INTERVAL_MS;
+    if (now - this.lastProbeTs < probeMs) return;
     this.lastProbeTs = now;
 
     try {
@@ -838,11 +844,6 @@ class OuloImaxOpticsEngine {
     this.rafId = 0;
     if (!this.enabled) return;
 
-    const dtMs = this.lastFrameTs ? clamp(now - this.lastFrameTs, 8, 50) : 16.6;
-    const dt = dtMs / 1000;
-    const nowSec = now * 0.001;
-    this.lastFrameTs = now;
-
     const inRoom = !document.hidden && document.body.classList.contains('in-room-view');
     const playing = !!(this.video && !this.video.paused && !this.video.ended && this.video.readyState >= 2);
 
@@ -861,11 +862,18 @@ class OuloImaxOpticsEngine {
       return;
     }
 
-    // Cap IMAX optics loop to ~30fps (32ms) instead of 144fps on 144Hz monitors!
-    if (this.lastFrameTs && (now - this.lastFrameTs) < 30) {
+    // Device-adaptive IMAX optics frame cap (low: 48ms ~20fps, mid: 36ms ~28fps, high: 30ms ~33fps)
+    const qp = typeof window !== 'undefined' ? window.__ouloQualityProfile : null;
+    const frameInterval = (qp && qp.imaxFrameMs) || 32;
+    if (this.lastFrameTs && (now - this.lastFrameTs) < frameInterval) {
       this.rafId = requestAnimationFrame(this.tickBound);
       return;
     }
+
+    const dtMs = this.lastFrameTs ? clamp(now - this.lastFrameTs, 8, 50) : 16.6;
+    const dt = dtMs / 1000;
+    const nowSec = now * 0.001;
+    this.lastFrameTs = now;
 
     if (playing) {
       this.scanVideoHighlights(now);
