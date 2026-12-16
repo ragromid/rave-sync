@@ -12119,6 +12119,12 @@
       || canvas.getContext('2d');
     if (!ctx) return;
 
+    // Use higher-precision 320x180 Ambilight canvas on desktop for silky-smooth shadow gradients (160x90 on TV/mobile)
+    if (!state.tvMode && !shouldUseCssBlurAmbient()) {
+      canvas.width = 320;
+      canvas.height = 180;
+    }
+
     // Offscreen scratch buffer so each frame is blurred into a clean dark background BEFORE EMA blending
     const buf = document.createElement('canvas');
     buf.width = canvas.width;
@@ -12126,15 +12132,11 @@
     const bctx = buf.getContext('2d', { alpha: false }) || buf.getContext('2d');
     if (!bctx) return;
 
-    // Ultra-tiny 24x14 & 48x27 pre-blur buffers (hardware bilinear downscale/upscale replaces slow Skia ctx.filter blur(16px)!)
+    // Ultra-tiny 24x14 pre-blur buffer for iOS/mobile (WebKit ignores/breaks ctx.filter on video draws)
     const miniBuf = document.createElement('canvas');
     miniBuf.width = 24;
     miniBuf.height = 14;
     const mctx = miniBuf.getContext('2d', { alpha: false }) || miniBuf.getContext('2d');
-    const edgeBuf = document.createElement('canvas');
-    edgeBuf.width = 48;
-    edgeBuf.height = 27;
-    const ectxEdge = edgeBuf.getContext('2d', { alpha: false }) || edgeBuf.getContext('2d');
 
     let ambientTimer = null;
     let hasPaintedFrame = false;
@@ -12598,27 +12600,29 @@
           bctx.imageSmoothingEnabled = true;
           bctx.imageSmoothingQuality = 'high';
           bctx.drawImage(miniBuf, 0, 0, miniBuf.width, miniBuf.height, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
-        } else if (edgeBlendEnabled && mctx && ectxEdge) {
-          // 2-layer hardware bilinear Edge-Blend (ZERO slow Skia ctx.filter=blur(16px) shader pass -> 5x lower GPU process CPU!)
-          mctx.drawImage(mainVideo, cropX, cropY, sw, sh, 0, 0, miniBuf.width, miniBuf.height);
-          const padX = Math.max(8, Math.min(16, dw * 0.09));
-          const padY = Math.max(8, Math.min(16, dh * 0.11));
+        } else if (edgeBlendEnabled) {
+          // 2-layer optically matched Edge-Blend scaled cleanly to canvas resolution (320x180 desktop = 4x smoother shadow falloff!)
+          const resScale = cw / 160;
+          const padX = Math.max(7 * resScale, Math.min(14 * resScale, dw * 0.08));
+          const padY = Math.max(7 * resScale, Math.min(14 * resScale, dh * 0.10));
           bctx.imageSmoothingEnabled = true;
           bctx.imageSmoothingQuality = 'high';
-          bctx.drawImage(miniBuf, 0, 0, miniBuf.width, miniBuf.height, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
-          // Layer B: crisp edge-matched inner halo
+          bctx.filter = `blur(${Math.round(16 * resScale)}px) saturate(1.48) brightness(1.04)`;
+          bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
+          // Layer B: exact 1:1 edge-color match directly underneath #mainVideo's feathered zone
           const exactCropY = detectedLetterboxFrac > 0.04 ? Math.round(vh * detectedLetterboxFrac) : 0;
           const exactSh = Math.max(1, vh - exactCropY * 2);
-          ectxEdge.drawImage(mainVideo, 0, exactCropY, vw, exactSh, 0, 0, edgeBuf.width, edgeBuf.height);
-          bctx.drawImage(edgeBuf, 0, 0, edgeBuf.width, edgeBuf.height, dx, dy, dw, dh);
-        } else if (mctx) {
-          // Standard Ambilight desktop path via fast hardware bilinear downscale (zero Skia Gaussian blur!)
-          mctx.drawImage(mainVideo, cropX, cropY, sw, sh, 0, 0, miniBuf.width, miniBuf.height);
-          const padX = Math.max(4, Math.min(10, dw * 0.06));
-          const padY = Math.max(4, Math.min(10, dh * 0.08));
+          bctx.filter = `blur(${Math.round(5 * resScale)}px) saturate(1.06) brightness(1.01)`;
+          bctx.drawImage(mainVideo, 0, exactCropY, vw, exactSh, dx, dy, dw, dh);
+        } else {
+          // Standard Ambilight desktop path (hard video border)
+          const resScale = cw / 160;
+          const padX = Math.max(3 * resScale, Math.min(8 * resScale, dw * 0.05));
+          const padY = Math.max(3 * resScale, Math.min(8 * resScale, dh * 0.07));
           bctx.imageSmoothingEnabled = true;
           bctx.imageSmoothingQuality = 'high';
-          bctx.drawImage(miniBuf, 0, 0, miniBuf.width, miniBuf.height, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
+          bctx.filter = `blur(${Math.round(13 * resScale)}px) saturate(1.75) brightness(1.12)`;
+          bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
         }
       } catch {
         bctx.restore();
@@ -12659,8 +12663,8 @@
         return;
       }
       ambientRaf = requestAnimationFrame(runAmbientRafTick);
-      // High refresh rate synced to vsync: ~25fps (40ms) on desktop, ~15fps (66ms) on mobile, ~11fps (90ms) on Smart TV
-      const intervalMs = state.tvMode ? 90 : (shouldUseCssBlurAmbient() ? 66 : 40);
+      // Smooth EMA-synced refresh: ~18fps (55ms) on desktop, ~15fps (66ms) on mobile, ~11fps (90ms) on Smart TV
+      const intervalMs = state.tvMode ? 90 : (shouldUseCssBlurAmbient() ? 66 : 55);
       if (now - lastAmbientFrameAt < intervalMs) return;
       lastAmbientFrameAt = now;
       // Snappier EMA alpha at high fps so fast camera movement & Edge-Blend stay tightly locked with zero lag
