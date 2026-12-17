@@ -455,3 +455,129 @@ test('backwards compatibility with legacy database.json users, corrupted records
     ctx.cleanup();
   }
 });
+
+
+test('extended profile studio fields, username change, socialLink validation, and password change', () => {
+  const ctx = loadIsolatedDb();
+  try {
+    const { user: u1 } = ctx.db.registerUser({ username: 'editor_one', password: 'oldpassword' });
+    const { user: u2 } = ctx.db.registerUser({ username: 'taken_nick', password: 'secret2' });
+
+    const { user: updated } = ctx.db.updateUserProfile(u1.id, {
+      username: 'cinema_boss',
+      nameStyle: 'gradient',
+      cardStyle: 'neon',
+      bannerPosition: 'top',
+      bannerOverlay: 'dark',
+      location: 'Москва',
+      socialLink: '@cinema_boss',
+      favoriteTitle: 'Интерстеллар',
+      favoriteQuote: 'Не уходи смиренно в сумрак вечной тьмы'
+    });
+    assert.equal(updated.username, 'cinema_boss');
+    assert.equal(updated.nameStyle, 'gradient');
+    assert.equal(updated.cardStyle, 'neon');
+    assert.equal(updated.bannerPosition, 'top');
+    assert.equal(updated.bannerOverlay, 'dark');
+    assert.equal(updated.location, 'Москва');
+    assert.equal(updated.socialLink, '@cinema_boss');
+    assert.equal(updated.favoriteTitle, 'Интерстеллар');
+    assert.equal(updated.favoriteQuote, 'Не уходи смиренно в сумрак вечной тьмы');
+
+    // Duplicate username rejected
+    assert.throws(() => {
+      ctx.db.updateUserProfile(u1.id, { username: u2.username });
+    }, /занят/i);
+
+    // XSS / unsafe socialLink rejected
+    assert.throws(() => {
+      ctx.db.updateUserProfile(u1.id, { socialLink: 'javascript:alert(1)' });
+    });
+
+    // Valid HTTPS socialLink accepted
+    const { user: withUrl } = ctx.db.updateUserProfile(u1.id, { socialLink: 'https://t.me/cinema_boss' });
+    assert.equal(withUrl.socialLink, 'https://t.me/cinema_boss');
+
+    // Password change requires correct current password
+    assert.throws(() => {
+      ctx.db.changeUserPassword(u1.id, 'wrongpass', 'newpass123');
+    });
+    const res = ctx.db.changeUserPassword(u1.id, 'oldpassword', 'newpass123');
+    assert.equal(res.ok, true);
+    const logged = ctx.db.loginUser({ username: 'cinema_boss', password: 'newpass123' });
+    assert.equal(logged.user.id, u1.id);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+
+test('favoriteMovie poster/backdrop sanitization, cinemaTag, and adaptive banner preset persist safely', () => {
+  const ctx = loadIsolatedDb();
+  try {
+    const { user: u } = ctx.db.registerUser({ username: 'director_pass', password: 'secret123' });
+    const { user: updated } = ctx.db.updateUserProfile(u.id, {
+      bannerPreset: 'adaptive',
+      cinemaTag: 'Эстет кадра',
+      favoriteMovie: {
+        id: '157336',
+        type: 'movie',
+        title: 'Интерстеллар',
+        year: '2014',
+        rating: '8.6',
+        poster: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+        backdrop: 'https://image.tmdb.org/t/p/w1280/backdrop.jpg'
+      }
+    });
+    assert.equal(updated.bannerPreset, 'adaptive');
+    assert.equal(updated.cinemaTag, 'Эстет кадра');
+    assert.equal(updated.favoriteTitle, 'Интерстеллар');
+    assert.deepEqual(updated.favoriteMovie, {
+      id: '157336',
+      type: 'movie',
+      title: 'Интерстеллар',
+      year: '2014',
+      rating: '8.6',
+      poster: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+      backdrop: 'https://image.tmdb.org/t/p/w1280/backdrop.jpg'
+    });
+
+    // Unsafe poster/backdrop schemes are stripped while keeping clean metadata
+    const { user: safe } = ctx.db.updateUserProfile(u.id, {
+      favoriteMovie: {
+        id: '1',
+        type: 'movie',
+        title: 'Дюна',
+        year: '2021',
+        rating: '8.1',
+        poster: 'javascript:alert(1)',
+        backdrop: 'data:text/html,<script>1</script>'
+      }
+    });
+    assert.equal(safe.favoriteMovie.poster, '');
+    assert.equal(safe.favoriteMovie.backdrop, '');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+
+test('all 9 collector card styles and deterministic unique passCode persist cleanly', () => {
+  const ctx = loadIsolatedDb();
+  try {
+    const { user: u1 } = ctx.db.registerUser({ username: 'foil_collector', password: 'secret123' });
+    const { user: u2 } = ctx.db.registerUser({ username: 'holo_collector', password: 'secret123' });
+
+    assert.match(u1.passCode, /^OULO-[0-9A-F]{4}-[0-9A-F]{4}$/);
+    assert.match(u2.passCode, /^OULO-[0-9A-F]{4}-[0-9A-F]{4}$/);
+    assert.notEqual(u1.passCode, u2.passCode);
+
+    for (const style of ['obsidian', 'holo', 'foil', 'liquid', 'pearl', 'cosmos', 'gold', 'aurora', 'minimal']) {
+      const { user: updated } = ctx.db.updateUserProfile(u1.id, { cardStyle: style });
+      assert.equal(updated.cardStyle, style);
+      assert.equal(updated.passCode, u1.passCode);
+    }
+  } finally {
+    ctx.cleanup();
+  }
+});

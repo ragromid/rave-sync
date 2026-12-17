@@ -18,16 +18,70 @@ const DB_FILE = process.env.OULO_DB_FILE
 const JWT_SECRET = APP_SECRET;
 
 // Profile customization schema constants
-const PROFILE_BANNER_PRESETS = ['obsidian', 'emerald', 'crimson', 'cyber', 'gold', 'aurora', 'midnight', 'custom'];
+const PROFILE_BANNER_PRESETS = ['adaptive', 'obsidian', 'emerald', 'crimson', 'cyber', 'gold', 'aurora', 'midnight', 'custom'];
 const PROFILE_AVATAR_FRAMES = ['none', 'emerald', 'gold', 'neon', 'holo', 'cinema'];
 const PROFILE_MOOD_STATUSES = ['', 'watching', 'open', 'chill', 'dnd', 'popcorn'];
 const PROFILE_ACCENT_THEMES = ['emerald', 'crimson', 'amber', 'cyan', 'violet', 'rose'];
 const PROFILE_SHOWCASE_PRIVACY = ['everyone', 'friends', 'private'];
+const PROFILE_NAME_STYLES = ['default', 'gradient', 'glow', 'gold', 'mono'];
+const PROFILE_CARD_STYLES = ['obsidian', 'holo', 'foil', 'liquid', 'pearl', 'cosmos', 'gold', 'aurora', 'minimal', 'prism', 'neon', 'cinema', 'glass'];
+const PROFILE_BANNER_POSITIONS = ['top', 'center', 'bottom'];
+const PROFILE_BANNER_OVERLAYS = ['soft', 'medium', 'dark'];
 
 const MAX_STATUS_TEXT_LEN = 48;
 const MAX_FAVORITE_GENRES = 5;
 const MAX_GENRE_LEN = 24;
 const MAX_BANNER_URL_LEN = 2500000;
+const MAX_LOCATION_LEN = 36;
+const MAX_SOCIAL_LINK_LEN = 80;
+const MAX_FAVORITE_TITLE_LEN = 60;
+const MAX_FAVORITE_QUOTE_LEN = 110;
+const MAX_CINEMA_TAG_LEN = 32;
+
+function sanitizeFavoriteMovie(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const title = sanitizeStatusText(raw.title, MAX_FAVORITE_TITLE_LEN);
+  if (!title) return null;
+  const id = String(raw.id || '').trim().slice(0, 40);
+  const type = raw.type === 'tv' ? 'tv' : 'movie';
+  const year = String(raw.year || '').replace(/[^0-9]/g, '').slice(0, 4);
+  const ratingNum = Number(raw.rating);
+  const rating = Number.isFinite(ratingNum) && ratingNum > 0 && ratingNum <= 10
+    ? ratingNum.toFixed(1)
+    : '';
+  const cleanImg = (val) => {
+    if (typeof val !== 'string') return '';
+    const s = val.trim();
+    if (!s || s.length > 512) return '';
+    if (s.startsWith('/') && !s.startsWith('//')) return s;
+    return isSafeImageUrl(s, 512) ? s : '';
+  };
+  return {
+    id,
+    type,
+    title,
+    year,
+    rating,
+    poster: cleanImg(raw.poster),
+    backdrop: cleanImg(raw.backdrop)
+  };
+}
+
+function sanitizeSocialLink(value) {
+  if (value === null || value === undefined) return '';
+  const cleaned = String(value)
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, MAX_SOCIAL_LINK_LEN);
+  if (!cleaned) return '';
+  // Reject dangerous URI schemes (javascript:, data:, vbscript:, file:)
+  if (/^(?:javascript|data|vbscript|file):/i.test(cleaned)) return '';
+  // Allow @handle, t.me/..., instagram.com/..., or https://... / http://...
+  if (/^@[a-zA-Z0-9_.-]{2,32}$/.test(cleaned)) return cleaned;
+  if (/^https?:\/\/[^\s<>"{}|\\^`[\]]+$/i.test(cleaned)) return cleaned;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(?:\/[^\s<>"{}|\\^`[\]]*)?$/i.test(cleaned)) return cleaned;
+  return '';
+}
 
 function sanitizeProfileEnum(value, allowed, fallback) {
   if (typeof value !== 'string') return fallback;
@@ -173,9 +227,19 @@ function mergeUserRecord(a, b) {
     bio: newer.bio !== undefined ? newer.bio : (older.bio || ''),
     bannerPreset: newer.bannerPreset !== undefined ? newer.bannerPreset : (older.bannerPreset || 'obsidian'),
     bannerUrl: newer.bannerUrl !== undefined ? newer.bannerUrl : (older.bannerUrl || ''),
+    bannerPosition: newer.bannerPosition !== undefined ? newer.bannerPosition : (older.bannerPosition || 'center'),
+    bannerOverlay: newer.bannerOverlay !== undefined ? newer.bannerOverlay : (older.bannerOverlay || 'medium'),
     avatarFrame: newer.avatarFrame !== undefined ? newer.avatarFrame : (older.avatarFrame || 'none'),
+    nameStyle: newer.nameStyle !== undefined ? newer.nameStyle : (older.nameStyle || 'default'),
+    cardStyle: newer.cardStyle !== undefined ? newer.cardStyle : (older.cardStyle || 'obsidian'),
     moodStatus: newer.moodStatus !== undefined ? newer.moodStatus : (older.moodStatus || ''),
     statusText: newer.statusText !== undefined ? newer.statusText : (older.statusText || ''),
+    location: newer.location !== undefined ? newer.location : (older.location || ''),
+    socialLink: newer.socialLink !== undefined ? newer.socialLink : (older.socialLink || ''),
+    favoriteTitle: newer.favoriteTitle !== undefined ? newer.favoriteTitle : (older.favoriteTitle || ''),
+    favoriteQuote: newer.favoriteQuote !== undefined ? newer.favoriteQuote : (older.favoriteQuote || ''),
+    favoriteMovie: newer.favoriteMovie !== undefined ? newer.favoriteMovie : (older.favoriteMovie || null),
+    cinemaTag: newer.cinemaTag !== undefined ? newer.cinemaTag : (older.cinemaTag || ''),
     accentTheme: newer.accentTheme !== undefined ? newer.accentTheme : (older.accentTheme || 'emerald'),
     favoriteGenres: Array.isArray(newer.favoriteGenres)
       ? newer.favoriteGenres
@@ -871,6 +935,11 @@ function isUserPremium(u) {
   return false;
 }
 
+function computeUserPassCode(userId) {
+  const hash = crypto.createHash('sha256').update(`oulo-pass:${String(userId || 'guest')}`).digest('hex').toUpperCase();
+  return `OULO-${hash.slice(0, 4)}-${hash.slice(4, 8)}`;
+}
+
 function publicUser(u) {
   if (!u) return null;
   const historyList = db.history[u.id] || [];
@@ -883,17 +952,28 @@ function publicUser(u) {
   const stats = { ...DEFAULT_STATS, ...(u.stats || {}) };
   return {
     id: u.id,
+    passCode: computeUserPassCode(u.id),
     username: u.username,
     displayName: u.displayName || u.username,
-    avatar: u.avatar || '🎬',
+    avatar: u.avatar || '◆',
     avatarUrl: u.avatarUrl || '',
     color: u.color || '#7c5cff',
     bio: u.bio || '',
     bannerPreset: sanitizeProfileEnum(u.bannerPreset, PROFILE_BANNER_PRESETS, 'obsidian'),
     bannerUrl: sanitizeBannerUrl(u.bannerUrl),
+    bannerPosition: sanitizeProfileEnum(u.bannerPosition, PROFILE_BANNER_POSITIONS, 'center'),
+    bannerOverlay: sanitizeProfileEnum(u.bannerOverlay, PROFILE_BANNER_OVERLAYS, 'medium'),
     avatarFrame: sanitizeProfileEnum(u.avatarFrame, PROFILE_AVATAR_FRAMES, 'none'),
+    nameStyle: sanitizeProfileEnum(u.nameStyle, PROFILE_NAME_STYLES, 'default'),
+    cardStyle: sanitizeProfileEnum(u.cardStyle, PROFILE_CARD_STYLES, 'obsidian'),
     moodStatus: sanitizeProfileEnum(u.moodStatus, PROFILE_MOOD_STATUSES, ''),
     statusText: sanitizeStatusText(u.statusText),
+    location: sanitizeStatusText(u.location, MAX_LOCATION_LEN),
+    socialLink: sanitizeSocialLink(u.socialLink),
+    favoriteTitle: sanitizeStatusText(u.favoriteTitle, MAX_FAVORITE_TITLE_LEN),
+    favoriteQuote: sanitizeStatusText(u.favoriteQuote, MAX_FAVORITE_QUOTE_LEN),
+    favoriteMovie: sanitizeFavoriteMovie(u.favoriteMovie),
+    cinemaTag: sanitizeStatusText(u.cinemaTag, MAX_CINEMA_TAG_LEN),
     accentTheme: sanitizeProfileEnum(u.accentTheme, PROFILE_ACCENT_THEMES, 'emerald'),
     favoriteGenres: sanitizeFavoriteGenres(u.favoriteGenres),
     showcasePrivacy: sanitizeProfileEnum(u.showcasePrivacy, PROFILE_SHOWCASE_PRIVACY, 'everyone'),
@@ -914,10 +994,10 @@ function publicUser(u) {
 
 const sanitizeUser = publicUser;
 
-const AVATARS = ['🦊', '🐱', '🐼', '🐯', '🦁', '🐸', '🐵', '🦄', '🐲', '👾', '🤖', '🎃', '👻', '⚡', '🔥', '🎬'];
+const AVATARS = ['◆', '▲', '●', '✦', '◈', '◉', '◎', '◇'];
 const COLORS = ['#7c5cff', '#ff4d79', '#00d2ff', '#00e676', '#ffab00', '#ff6d00', '#e040fb', '#1de9b6'];
 
-function registerUser({ username, password, displayName, avatar, color }, deviceMeta = null) {
+function registerUser({ username, password, displayName, avatar, avatarUrl, color }, deviceMeta = null) {
   const cleanUser = String(username || '').trim().toLowerCase();
   if (!/^[a-z0-9_.-]{3,24}$/.test(cleanUser)) {
     throw new Error('Логин должен быть от 3 до 24 символов (латиница, цифры, _ . -)');
@@ -930,13 +1010,28 @@ function registerUser({ username, password, displayName, avatar, color }, device
     throw new Error('Этот логин уже занят');
   }
 
+  let safeAvatarUrl = '';
+  if (avatarUrl !== undefined && avatarUrl !== null) {
+    const cleanUrl = String(avatarUrl).trim();
+    if (cleanUrl) {
+      if (isSafeImageUrl(cleanUrl, 250000)) {
+        safeAvatarUrl = cleanUrl;
+      } else {
+        throw new Error('Неподдерживаемый формат аватара (допустимы JPEG/PNG/WebP)');
+      }
+    }
+  }
+
   const fallbackColor = COLORS[Math.floor(Math.random() * COLORS.length)];
   const safeColor = color ? sanitizeHexColor(color, fallbackColor) : fallbackColor;
+  const cleanDisplayName = String(displayName || username).trim().slice(0, 30) || cleanUser;
+  const defaultInitial = cleanDisplayName.charAt(0).toUpperCase() || 'U';
   let user;
   if (existing && !existing.passwordHash) {
     existing.passwordHash = hashPassword(String(password));
-    existing.displayName = String(displayName || username).trim().slice(0, 30) || cleanUser;
-    if (avatar) existing.avatar = String(avatar).slice(0, 8);
+    existing.displayName = cleanDisplayName;
+    existing.avatar = avatar ? String(avatar).slice(0, 8) : defaultInitial;
+    if (safeAvatarUrl) existing.avatarUrl = safeAvatarUrl;
     if (color) existing.color = safeColor;
     existing.updatedAt = Date.now();
     user = existing;
@@ -944,17 +1039,27 @@ function registerUser({ username, password, displayName, avatar, color }, device
     user = {
       id: 'u_' + crypto.randomBytes(6).toString('hex'),
       username: cleanUser,
-      displayName: String(displayName || username).trim().slice(0, 30) || cleanUser,
+      displayName: cleanDisplayName,
       passwordHash: hashPassword(String(password)),
-      avatar: avatar ? String(avatar).slice(0, 8) : AVATARS[Math.floor(Math.random() * AVATARS.length)],
-      avatarUrl: '',
+      avatar: avatar ? String(avatar).slice(0, 8) : defaultInitial,
+      avatarUrl: safeAvatarUrl,
       color: safeColor,
       bio: '',
       bannerPreset: 'obsidian',
       bannerUrl: '',
+      bannerPosition: 'center',
+      bannerOverlay: 'medium',
       avatarFrame: 'none',
+      nameStyle: 'default',
+      cardStyle: 'obsidian',
       moodStatus: '',
       statusText: '',
+      location: '',
+      socialLink: '',
+      favoriteTitle: '',
+      favoriteQuote: '',
+      favoriteMovie: null,
+      cinemaTag: '',
       accentTheme: 'emerald',
       favoriteGenres: [],
       showcasePrivacy: 'everyone',
@@ -1015,6 +1120,7 @@ function sanitizeUserSettings(raw, prev = {}) {
 
 function updateUserProfile(userId, payload = {}, currentSid = null) {
   const {
+    username,
     displayName,
     avatar,
     avatarUrl,
@@ -1023,15 +1129,38 @@ function updateUserProfile(userId, payload = {}, currentSid = null) {
     settings,
     bannerPreset,
     bannerUrl,
+    bannerPosition,
+    bannerOverlay,
     avatarFrame,
+    nameStyle,
+    cardStyle,
     moodStatus,
     statusText,
+    location,
+    socialLink,
+    favoriteTitle,
+    favoriteQuote,
+    favoriteMovie,
+    cinemaTag,
     accentTheme,
     favoriteGenres,
     showcasePrivacy
   } = payload || {};
   const u = db.users.find(x => x.id === userId);
   if (!u) throw new Error('Пользователь не найден');
+  if (username !== undefined) {
+    const cleanUser = String(username || '').trim().toLowerCase();
+    if (cleanUser && cleanUser !== u.username) {
+      if (!/^[a-z0-9_.-]{3,24}$/.test(cleanUser)) {
+        throw new Error('Логин должен быть от 3 до 24 символов (латиница, цифры, _ . -)');
+      }
+      const conflict = db.users.find(x => x.id !== u.id && String(x.username || '').toLowerCase() === cleanUser);
+      if (conflict) {
+        throw new Error('Этот логин уже занят');
+      }
+      u.username = cleanUser;
+    }
+  }
   if (displayName !== undefined) u.displayName = String(displayName).trim().slice(0, 30) || u.username;
   if (avatar !== undefined) u.avatar = String(avatar).slice(0, 8);
   if (avatarUrl !== undefined) {
@@ -1066,9 +1195,62 @@ function updateUserProfile(userId, payload = {}, currentSid = null) {
       }
     }
   }
+  if (bannerPosition !== undefined) {
+    const prevPos = sanitizeProfileEnum(u.bannerPosition, PROFILE_BANNER_POSITIONS, 'center');
+    u.bannerPosition = sanitizeProfileEnum(bannerPosition, PROFILE_BANNER_POSITIONS, prevPos);
+  }
+  if (bannerOverlay !== undefined) {
+    const prevOv = sanitizeProfileEnum(u.bannerOverlay, PROFILE_BANNER_OVERLAYS, 'medium');
+    u.bannerOverlay = sanitizeProfileEnum(bannerOverlay, PROFILE_BANNER_OVERLAYS, prevOv);
+  }
   if (avatarFrame !== undefined) {
     const prevFrame = sanitizeProfileEnum(u.avatarFrame, PROFILE_AVATAR_FRAMES, 'none');
     u.avatarFrame = sanitizeProfileEnum(avatarFrame, PROFILE_AVATAR_FRAMES, prevFrame);
+  }
+  if (nameStyle !== undefined) {
+    const prevStyle = sanitizeProfileEnum(u.nameStyle, PROFILE_NAME_STYLES, 'default');
+    u.nameStyle = sanitizeProfileEnum(nameStyle, PROFILE_NAME_STYLES, prevStyle);
+  }
+  if (cardStyle !== undefined) {
+    const prevCard = sanitizeProfileEnum(u.cardStyle, PROFILE_CARD_STYLES, 'obsidian');
+    u.cardStyle = sanitizeProfileEnum(cardStyle, PROFILE_CARD_STYLES, prevCard);
+  }
+  if (location !== undefined) {
+    u.location = sanitizeStatusText(location, MAX_LOCATION_LEN);
+  }
+  if (socialLink !== undefined) {
+    const rawSocial = String(socialLink ?? '').trim();
+    if (!rawSocial) {
+      u.socialLink = '';
+    } else {
+      const safeSocial = sanitizeSocialLink(rawSocial);
+      if (!safeSocial) {
+        throw new Error('Некорректная ссылка или @ник для соцсети');
+      }
+      u.socialLink = safeSocial;
+    }
+  }
+  if (favoriteMovie !== undefined) {
+    if (favoriteMovie === null || favoriteMovie === '') {
+      u.favoriteMovie = null;
+    } else {
+      u.favoriteMovie = sanitizeFavoriteMovie(favoriteMovie);
+      if (u.favoriteMovie && favoriteTitle === undefined) {
+        u.favoriteTitle = u.favoriteMovie.title;
+      }
+    }
+  }
+  if (favoriteTitle !== undefined) {
+    u.favoriteTitle = sanitizeStatusText(favoriteTitle, MAX_FAVORITE_TITLE_LEN);
+    if (!u.favoriteTitle && favoriteMovie === undefined) {
+      u.favoriteMovie = null;
+    }
+  }
+  if (favoriteQuote !== undefined) {
+    u.favoriteQuote = sanitizeStatusText(favoriteQuote, MAX_FAVORITE_QUOTE_LEN);
+  }
+  if (cinemaTag !== undefined) {
+    u.cinemaTag = sanitizeStatusText(cinemaTag, MAX_CINEMA_TAG_LEN);
   }
   if (moodStatus !== undefined) {
     if (moodStatus === null) {
@@ -1099,6 +1281,25 @@ function updateUserProfile(userId, payload = {}, currentSid = null) {
   u.updatedAt = Date.now();
   saveDb(true);
   return { user: publicUser(u), token: signToken(u, currentSid) };
+}
+
+function changeUserPassword(userId, currentPassword, newPassword) {
+  const u = db.users.find(x => x.id === userId);
+  if (!u || !u.passwordHash) throw new Error('Пользователь не найден');
+  if (!verifyPassword(String(currentPassword || ''), u.passwordHash)) {
+    throw new Error('Текущий пароль указан неверно');
+  }
+  const cleanNew = String(newPassword || '');
+  if (cleanNew.length < 4) {
+    throw new Error('Новый пароль должен быть не менее 4 символов');
+  }
+  if (cleanNew.length > 128) {
+    throw new Error('Пароль слишком длинный');
+  }
+  u.passwordHash = hashPassword(cleanNew);
+  u.updatedAt = Date.now();
+  saveDb(true);
+  return { ok: true };
 }
 
 function incrementUserStat(userId, field, amount = 1) {
@@ -1184,8 +1385,8 @@ function getDmPairKey(userA, userB) {
 
 function formatDmPreview(m) {
   if (!m) return '';
-  if (m.viewOnce) return m.viewed ? '💨 Фото просмотрено' : '💣 Одноразовое фото';
-  if (m.imageUrl || m.hasImage) return m.text ? `📷 ${m.text}` : '📷 Фотография';
+  if (m.viewOnce) return m.viewed ? 'Фото просмотрено' : 'Одноразовое фото';
+  if (m.imageUrl || m.hasImage) return m.text ? `${m.text}` : 'Фотография';
   return m.text || '';
 }
 
@@ -1871,7 +2072,7 @@ function addInboxNotification(toUserId, notif) {
       id: clean.from.id,
       username: clean.from.username || '',
       displayName: clean.from.displayName || clean.from.username || 'Пользователь',
-      avatar: clean.from.avatar || '🦊',
+      avatar: clean.from.avatar || '◆',
       avatarUrl: clean.from.avatarUrl || '',
       avatarFrame: sanitizeProfileEnum(clean.from.avatarFrame, PROFILE_AVATAR_FRAMES, 'none'),
       color: clean.from.color || '#22c55e'
@@ -2062,16 +2263,25 @@ module.exports = {
   mergeUserRecord,
   PROFILE_SCHEMA: {
     bannerPresets: PROFILE_BANNER_PRESETS,
+    bannerPositions: PROFILE_BANNER_POSITIONS,
+    bannerOverlays: PROFILE_BANNER_OVERLAYS,
     avatarFrames: PROFILE_AVATAR_FRAMES,
+    nameStyles: PROFILE_NAME_STYLES,
+    cardStyles: PROFILE_CARD_STYLES,
     moodStatuses: PROFILE_MOOD_STATUSES,
     accentThemes: PROFILE_ACCENT_THEMES,
     showcasePrivacy: PROFILE_SHOWCASE_PRIVACY,
     maxStatusTextLen: MAX_STATUS_TEXT_LEN,
+    maxLocationLen: MAX_LOCATION_LEN,
+    maxSocialLinkLen: MAX_SOCIAL_LINK_LEN,
+    maxFavoriteTitleLen: MAX_FAVORITE_TITLE_LEN,
+    maxFavoriteQuoteLen: MAX_FAVORITE_QUOTE_LEN,
     maxFavoriteGenres: MAX_FAVORITE_GENRES,
     maxGenreLen: MAX_GENRE_LEN,
     maxBannerUrlLen: MAX_BANNER_URL_LEN
   },
   updateUserProfile,
+  changeUserPassword,
   incrementUserStat,
   searchUsers,
   areFriends,

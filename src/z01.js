@@ -1557,14 +1557,26 @@ async function resolveExternalIds(movie) {
 
 function pickBestYouTubeTrailer(videosObj) {
   const list = Array.isArray(videosObj?.results) ? videosObj.results : [];
-  const yt = list.filter(v => v && v.site === 'YouTube' && typeof v.key === 'string' && /^[a-zA-Z0-9_-]{6,20}$/.test(v.key));
+  const fanNoiseRe = /\b(fan[\s-]?made|concept|parody|reaction|breakdown|ending explained|review|interview|behind the scenes|featurette|blooper|обзор|разбор|фанатск|реакция)\b/i;
+  // Strictly accept ONLY TMDB-verified official YouTube Trailers / Teasers
+  const yt = list.filter(v => (
+    v &&
+    v.site === 'YouTube' &&
+    v.official === true &&
+    (v.type === 'Trailer' || v.type === 'Teaser') &&
+    typeof v.key === 'string' &&
+    /^[a-zA-Z0-9_-]{6,20}$/.test(v.key) &&
+    !fanNoiseRe.test(String(v.name || ''))
+  ));
   if (!yt.length) return '';
   const score = (v) => {
     let s = 0;
-    if (v.official) s += 30;
-    if (v.type === 'Teaser') s += 26; // Prefer punchy shorter Teasers when available
-    else if (v.type === 'Trailer') s += 22;
-    else if (v.type === 'Clip') s += 10;
+    if (v.type === 'Trailer') s += 30;
+    else if (v.type === 'Teaser') s += 20;
+    if (/\b(official\s+(?:final\s+|main\s+)?trailer|официальный\s+трейлер|resmi\s+fragman|offizieller\s+trailer)\b/i.test(String(v.name || ''))) {
+      s += 15;
+    }
+    if (Number(v.size || 0) >= 1080) s += 5;
     return s;
   };
   yt.sort((a, b) => score(b) - score(a));
@@ -3659,5 +3671,6 @@ module.exports = {
   getMovieLogo,
   getZ01Sources,
   queryZ01Balancer,
-  resolveZ01Stream
+  resolveZ01Stream,
+  pickBestYouTubeTrailer
 };

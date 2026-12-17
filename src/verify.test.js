@@ -45,3 +45,25 @@ test('accepts exact Turkish series with diacritic differences', () => {
   const res = verifyTitleMatch({ title: 'Esref Ruya', year: '2025', isSeries: true }, tv);
   assert.equal(res.ok, true);
 });
+
+const { pickBestYouTubeTrailer } = require('./z01');
+
+test('pickBestYouTubeTrailer rejects unofficial, fan-made, and non-trailer clips', () => {
+  assert.equal(pickBestYouTubeTrailer({
+    results: [
+      { site: 'YouTube', key: 'abc12345678', official: false, type: 'Trailer', name: 'Fan Made Trailer' },
+      { site: 'YouTube', key: 'def12345678', official: true, type: 'Clip', name: 'Official Clip' },
+      { site: 'YouTube', key: 'ghi12345678', official: true, type: 'Featurette', name: 'Behind the Scenes' }
+    ]
+  }), '');
+});
+
+test('pickBestYouTubeTrailer selects official Trailer over official Teaser and ignores unofficial entries', () => {
+  assert.equal(pickBestYouTubeTrailer({
+    results: [
+      { site: 'YouTube', key: 'unoff123456', official: false, type: 'Trailer', name: 'Official Trailer (Unofficial Upload)' },
+      { site: 'YouTube', key: 'teas1234567', official: true, type: 'Teaser', name: 'Official Teaser', size: 1080 },
+      { site: 'YouTube', key: 'trai1234567', official: true, type: 'Trailer', name: 'Official Trailer', size: 1080 }
+    ]
+  }), 'trai1234567');
+});

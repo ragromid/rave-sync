@@ -608,11 +608,22 @@
       .replace(/'/g, '&#39;');
   }
 
-  function avatarInnerHtml(u, fallbackEmoji = '🦊') {
+  const DEFAULT_USER_SVG = '<svg class="avatar-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
+  const EMOJI_CHAR_RE = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
+
+  function resolveAvatarBadgeHtml(u, fallbackChar = '') {
     if (u && u.avatarUrl) {
       return `<img class="avatar-img" src="${esc(u.avatarUrl)}" alt="" />`;
     }
-    return esc((u && u.avatar) || fallbackEmoji);
+    const nameInitial = (u && (u.displayName || u.username)) ? String(u.displayName || u.username).trim().charAt(0).toUpperCase() : '';
+    if (nameInitial && !EMOJI_CHAR_RE.test(nameInitial)) return esc(nameInitial);
+    const fb = String(fallbackChar || '').trim();
+    if (fb && !EMOJI_CHAR_RE.test(fb)) return esc(fb);
+    return DEFAULT_USER_SVG;
+  }
+
+  function avatarInnerHtml(u, fallbackChar = '') {
+    return resolveAvatarBadgeHtml(u, fallbackChar);
   }
 
   const AVATAR_FRAME_KEYS = ['none', 'emerald', 'gold', 'neon', 'holo', 'cinema'];
@@ -626,14 +637,10 @@
     }
   }
 
-  function setAvatarElement(el, u, fallbackEmoji = '🦊') {
+  function setAvatarElement(el, u, fallbackChar = '') {
     if (!el) return;
     el.style.background = safeColor(u && u.color, '#22c55e');
-    if (u && u.avatarUrl) {
-      el.innerHTML = `<img class="avatar-img" src="${esc(u.avatarUrl)}" alt="" />`;
-    } else {
-      el.textContent = (u && u.avatar) || fallbackEmoji;
-    }
+    el.innerHTML = resolveAvatarBadgeHtml(u, fallbackChar);
     applyAvatarFrame(el, u && u.avatarFrame ? u.avatarFrame : 'none');
   }
 
@@ -944,10 +951,10 @@
 
     if (bellIcon && bellBtn) {
       if (perm === 'granted' || inAppSoundUnlocked) {
-        bellIcon.textContent = '🔔';
+        bellIcon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;display:block;"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
         bellBtn.title = 'Уведомления включены (нажмите для проверки)';
       } else {
-        bellIcon.textContent = '🔕';
+        bellIcon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;display:block;"><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
         bellBtn.title = 'Нажмите, чтобы разрешить уведомления';
       }
     }
@@ -984,15 +991,15 @@
       updateNotificationBellUi();
       if (isIosSafariTab()) {
         triggerAppNotification({
-          title: 'Звук и уведомления в Safari включены! 🔔',
-          body: 'На iPhone системные уведомления на экран блокировки работают, если нажать «Поделиться ⬆️ → На экран Домой 📲»',
-          user: state.user || { avatar: '🍏', color: '#00e676' }
+          title: 'Звук и уведомления в Safari включены',
+          body: 'На iPhone системные уведомления на экран блокировки работают, если нажать «Поделиться → На экран Домой»',
+          user: state.user || { avatar: '◆', color: '#00e676' }
         });
       } else {
         triggerAppNotification({
-          title: 'Встроенные уведомления включены! 🔔',
+          title: 'Встроенные уведомления включены',
           body: 'Вы будете получать всплывающие карточки и звуковой сигнал при новых сообщениях.',
-          user: state.user || { avatar: '🔔', color: '#00e676' }
+          user: state.user || { avatar: '◆', color: '#00e676' }
         });
       }
       return;
@@ -1004,9 +1011,9 @@
       if (perm === 'granted') {
         ensureWebPushSubscribed();
         triggerAppNotification({
-          title: 'Уведомления включены! 🔔',
-          body: 'Теперь вы будете получать сообщения от друзей и приглашения в комнаты как в Telegram.',
-          user: state.user || { avatar: '🔔', color: '#00e676' },
+          title: 'Уведомления включены',
+          body: 'Теперь вы будете получать сообщения от друзей и приглашения в комнаты.',
+          user: state.user || { avatar: '◆', color: '#00e676' },
           forceSystem: true
         });
       } else if (perm === 'denied') {
@@ -1026,9 +1033,9 @@
       requestBrowserNotificationPermission();
     } else {
       triggerAppNotification({
-        title: 'Проверка уведомлений 🔔',
+        title: 'Проверка уведомлений',
         body: 'Уведомления и звук oulo работают отлично!',
-        user: state.user || { avatar: '🔔', color: '#00e676' },
+        user: state.user || { avatar: '◆', color: '#00e676' },
         forceSystem: true
       });
     }
@@ -1041,7 +1048,7 @@
     if (!container) return;
     const card = document.createElement('div');
     card.className = 'tg-notif-card';
-    const avHtml = avatarInnerHtml(user, '🔔');
+    const avHtml = avatarInnerHtml(user, '');
     const avBg = (user && user.color) || '#00e676';
     card.innerHTML = `
       <div class="avatar-circle" style="background:${esc(avBg)};width:38px;height:38px;font-size:1.1rem;flex-shrink:0;">${avHtml}</div>
@@ -1071,7 +1078,7 @@
   let titleFlashTimer = null;
   function flashTabTitle(text) {
     clearTimeout(titleFlashTimer);
-    document.title = `💬 ${text} — oulo`;
+    document.title = `${text} — oulo`;
     titleFlashTimer = setTimeout(() => {
       document.title = 'oulo — совместный просмотр';
     }, 5000);
@@ -1463,10 +1470,10 @@
   let brandClickCombo = 0;
   let brandComboResetTimer = null;
   const easterSecretQuotes = [
-    '🎬 Секретный режим oulo активирован — запущен рандомный топ-фильм!',
-    '🍿 Пасхалка найдена! Включаем случайный шедевр на вечер...',
-    '⚡ oulo OVERDRIVE: выбираем для вас лучший фильм из каталога!',
-    '✨ Магия кино активирована — ловите случайную рекомендацию!'
+    'Секретный режим oulo активирован — запущен рандомный топ-фильм!',
+    'Пасхалка найдена! Включаем случайный шедевр на вечер...',
+    'oulo OVERDRIVE: выбираем для вас лучший фильм из каталога!',
+    'Магия кино активирована — ловите случайную рекомендацию!'
   ];
 
   function playBrandEasterSound(stage = 1) {
@@ -1568,7 +1575,7 @@
       spawnBrandParticles(icon, 12 + brandClickCombo * 4, 55 + brandClickCombo * 12);
       playBrandEasterSound(brandClickCombo);
       if (brandClickCombo === 3) {
-        showToast('👀 Ещё 2 нажатия до секретной пасхалки oulo...');
+        showToast('Ещё 2 нажатия до секретной пасхалки oulo...');
       }
     }
   });
@@ -1725,14 +1732,14 @@
     rose:    { accent: '#F43F5E', hover: '#E11D48', on: '#FFFFFF', rgb: '244, 63, 94', focus: '#FB7185' }
   };
 
-  const BANNER_PRESET_KEYS = ['obsidian', 'emerald', 'crimson', 'cyber', 'gold', 'aurora', 'midnight', 'custom'];
+  const BANNER_PRESET_KEYS = ['adaptive', 'obsidian', 'emerald', 'crimson', 'cyber', 'gold', 'aurora', 'midnight', 'custom'];
 
   const MOOD_META = {
-    watching: { emoji: '🎬', label: 'Смотрю кино' },
-    open:     { emoji: '🍿', label: 'Жду компанию' },
-    chill:    { emoji: '🌙', label: 'На чиле' },
-    popcorn:  { emoji: '🔥', label: 'Марафон' },
-    dnd:      { emoji: '🔕', label: 'Не беспокоить' }
+    watching: { emoji: '', label: 'Смотрю кино' },
+    open:     { emoji: '', label: 'Жду компанию' },
+    chill:    { emoji: '', label: 'На чиле' },
+    popcorn:  { emoji: '', label: 'Марафон' },
+    dnd:      { emoji: '', label: 'Не беспокоить' }
   };
 
   function loadLocalProfilePrefs() {
@@ -1756,15 +1763,364 @@
     }
   }
 
+  const NAME_STYLE_KEYS = ['default', 'gradient', 'glow', 'gold', 'mono'];
+  const CARD_STYLE_KEYS = ['obsidian', 'holo', 'foil', 'liquid', 'pearl', 'cosmos', 'gold', 'aurora', 'minimal', 'prism', 'neon', 'cinema', 'glass'];
+  const CARD_MATERIAL_LABELS = {
+    obsidian: 'Обсидиан',
+    holo: 'Голограмма',
+    foil: 'Фольга',
+    liquid: 'Жидкий хром',
+    pearl: 'Перламутр',
+    cosmos: 'Космос',
+    gold: 'Золото',
+    aurora: 'Аврора',
+    minimal: 'Монолит'
+  };
+  const BANNER_POS_KEYS = ['top', 'center', 'bottom'];
+  const BANNER_OVERLAY_KEYS = ['soft', 'medium', 'dark'];
+
+  function hashString32(str) {
+    let h = 2166136261 >>> 0;
+    const s = String(str || 'oulo');
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h >>> 0;
+  }
+
+  function resolveUserPassCode(u) {
+    if (u && typeof u.passCode === 'string' && /^OULO-[0-9A-F]{4}-[0-9A-F]{4}$/i.test(u.passCode)) {
+      return u.passCode.toUpperCase();
+    }
+    const seed = String((u && (u.id || u.username)) || 'guest');
+    const h1 = hashString32(`oulo-a:${seed}`).toString(16).toUpperCase().padStart(8, '0');
+    return `OULO-${h1.slice(0, 4)}-${h1.slice(4, 8)}`;
+  }
+
+  function buildUniqueSigilSvg(seed) {
+    const h1 = hashString32(`sig1:${seed}`);
+    const h2 = hashString32(`sig2:${seed}`);
+    const rects = [];
+    for (let y = 0; y < 5; y++) {
+      for (let x = 0; x < 3; x++) {
+        const bit = ((y * 3 + x) < 16) ? ((h1 >>> (y * 3 + x)) & 1) : ((h2 >>> ((y * 3 + x) - 16)) & 1);
+        const on = bit === 1 || (x === 2 && y === 2);
+        if (!on) continue;
+        const opacity = (x === 2 && y === 2) ? '1' : (((h2 >>> (y + x)) & 1) ? '0.92' : '0.6');
+        rects.push(`<rect x="${x * 12 + 2}" y="${y * 12 + 2}" width="9" height="9" rx="2.2" fill="currentColor" opacity="${opacity}"/>`);
+        if (x < 2) {
+          rects.push(`<rect x="${(4 - x) * 12 + 2}" y="${y * 12 + 2}" width="9" height="9" rx="2.2" fill="currentColor" opacity="${opacity}"/>`);
+        }
+      }
+    }
+    return `<svg viewBox="0 0 62 62" fill="none" xmlns="http://www.w3.org/2000/svg">${rects.join('')}</svg>`;
+  }
+
+  function buildUniqueBarcodeSvg(seed) {
+    let stateHash = hashString32(`bar:${seed}`);
+    const bars = [];
+    let x = 2;
+    while (x < 296) {
+      stateHash = (Math.imul(stateHash, 1664525) + 1013904223) >>> 0;
+      const w = (stateHash % 3) + 1.5;
+      const gap = ((stateHash >>> 4) % 3) + 2;
+      const op = ((stateHash >>> 8) % 2 === 0) ? '0.9' : '0.52';
+      bars.push(`<rect x="${x.toFixed(1)}" y="1" width="${w.toFixed(1)}" height="22" rx="0.6" fill="currentColor" opacity="${op}"/>`);
+      x += w + gap;
+    }
+    return `<svg viewBox="0 0 300 24" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">${bars.join('')}</svg>`;
+  }
+
+  function populatePassBack(prefix, u, cardStyle, cinemaTag = '') {
+    const isUc = prefix === 'uc';
+    const code = resolveUserPassCode(u);
+    const seed = String((u && (u.id || u.username)) || code);
+    const codeEl = $(isUc ? 'ucPassCode' : 'profilePassCode');
+    const matEl = $(isUc ? 'ucBackMaterialTag' : 'profileBackMaterialTag');
+    const idEl = $(isUc ? 'ucBackIdentity' : 'profileBackIdentity');
+    const yearEl = $(isUc ? 'ucBackSerialYear' : 'profileBackSerialYear');
+    const sigilEl = $(isUc ? 'ucPassSigil' : 'profilePassSigil');
+    const barEl = $(isUc ? 'ucPassBarcode' : 'profilePassBarcode');
+    if (codeEl) codeEl.textContent = code;
+    if (matEl) matEl.textContent = (CARD_MATERIAL_LABELS[cardStyle] || 'Обсидиан').toUpperCase();
+    if (idEl) {
+      const handle = `@${(u && u.username) || 'user'}`;
+      idEl.textContent = cinemaTag ? `${handle} · ${cinemaTag}` : handle;
+    }
+    if (yearEl) {
+      const yr = u && u.createdAt ? new Date(u.createdAt).getFullYear() : new Date().getFullYear();
+      yearEl.textContent = `EST. ${yr || 2026}`;
+    }
+    if (sigilEl && sigilEl.dataset.seed !== seed) {
+      sigilEl.dataset.seed = seed;
+      sigilEl.innerHTML = buildUniqueSigilSvg(seed);
+    }
+    if (barEl && barEl.dataset.seed !== seed) {
+      barEl.dataset.seed = seed;
+      barEl.innerHTML = buildUniqueBarcodeSvg(seed);
+    }
+  }
+
+  function bindInteractivePassScene(sceneId, flipFrontId, flipBackId, copyBtnId, codeElId) {
+    const scene = $(sceneId);
+    if (!scene || scene.dataset.passBound === '1') return;
+    scene.dataset.passBound = '1';
+
+    const toggleFlip = (forceState) => {
+      const next = typeof forceState === 'boolean' ? forceState : !scene.classList.contains('is-flipped');
+      scene.classList.toggle('is-flipped', next);
+      scene.classList.remove('is-tilting');
+      scene.style.setProperty('--tilt-x', '0deg');
+      scene.style.setProperty('--tilt-y', '0deg');
+    };
+    $(flipFrontId)?.addEventListener('click', (e) => { e.stopPropagation(); toggleFlip(true); });
+    $(flipBackId)?.addEventListener('click', (e) => { e.stopPropagation(); toggleFlip(false); });
+    $(copyBtnId)?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const val = ($(codeElId)?.textContent || '').trim();
+      if (!val) return;
+      copyTextSafe(val).catch(() => {});
+      showToast(`Код пропуска скопирован: ${val}`);
+    });
+
+    // Silky spring-damped pointer physics (simeydotme + iOS shiny sticker feel + dynamic SVG fePointLight!)
+    let cachedRect = null;
+    let springRaf = 0;
+    let isHovering = false;
+    let flipLockUntil = 0;
+    let targetX = 0.34;
+    let targetY = 0.26;
+    let targetOp = 0.32;
+    let curX = 0.34;
+    let curY = 0.26;
+    let curOp = 0.32;
+
+    const foilLight = $('ouloFoilPointLight');
+    const metalLight = $('ouloMetalPointLight');
+    const cosmosLight = $('ouloCosmosPointLight');
+
+    const applyOpticalFrame = () => {
+      const hoverWeight = Math.max(0, Math.min(1, (curOp - 0.32) / 0.68));
+      const dx = curX - 0.5;
+      const dy = curY - 0.5;
+      const pfc = Math.min(1, Math.hypot(dx * 2, dy * 2));
+      const flippedSign = scene.classList.contains('is-flipped') ? -1 : 1;
+      const tiltX = (-dy * 20 * hoverWeight);
+      const tiltY = (dx * 24 * hoverWeight * flippedSign);
+
+      // Fixed overhead studio key-light physics: tilting the card reflects light at the INVERSE/angled vector,
+      // NOT as a flashlight glued to the cursor tip!
+      const reflectX = Math.max(0.06, Math.min(0.94, 0.5 - dx * 0.94));
+      const reflectY = Math.max(0.05, Math.min(0.88, 0.24 - dy * 0.62));
+      const sheenAngle = 118 + dx * 32 - dy * 14;
+      const sheenPos = Math.max(2, Math.min(98, 50 - dx * 98 - dy * 20));
+      const bgXPct = (28 + reflectX * 44).toFixed(2);
+      const bgYPct = (22 + reflectY * 56).toFixed(2);
+
+      scene.style.setProperty('--pointer-x', `${(curX * 100).toFixed(2)}%`);
+      scene.style.setProperty('--pointer-y', `${(curY * 100).toFixed(2)}%`);
+      scene.style.setProperty('--light-x', `${(reflectX * 100).toFixed(2)}%`);
+      scene.style.setProperty('--light-y', `${(reflectY * 100).toFixed(2)}%`);
+      scene.style.setProperty('--sheen-angle', `${sheenAngle.toFixed(1)}deg`);
+      scene.style.setProperty('--sheen-pos', `${sheenPos.toFixed(2)}%`);
+      scene.style.setProperty('--bg-x', `${bgXPct}%`);
+      scene.style.setProperty('--bg-y', `${bgYPct}%`);
+      scene.style.setProperty('--pfc', pfc.toFixed(3));
+      scene.style.setProperty('--card-opacity', curOp.toFixed(3));
+      if (Date.now() > flipLockUntil) {
+        scene.style.setProperty('--tilt-x', `${tiltX.toFixed(2)}deg`);
+        scene.style.setProperty('--tilt-y', `${tiltY.toFixed(2)}deg`);
+      }
+
+      // Position overhead SVG fePointLight along the reflected ceiling-light arc (separate from cursor!)
+      const rw = (cachedRect && cachedRect.width) ? cachedRect.width : 420;
+      const rh = (cachedRect && cachedRect.height) ? cachedRect.height : 280;
+      const lx = (reflectX * rw).toFixed(1);
+      const ly = (reflectY * rh).toFixed(1);
+      const lz = (240 + (1 - pfc) * 70).toFixed(1);
+      if (foilLight) { foilLight.setAttribute('x', lx); foilLight.setAttribute('y', ly); foilLight.setAttribute('z', lz); }
+      if (metalLight) { metalLight.setAttribute('x', lx); metalLight.setAttribute('y', ly); metalLight.setAttribute('z', lz); }
+      if (cosmosLight) { cosmosLight.setAttribute('x', lx); cosmosLight.setAttribute('y', ly); cosmosLight.setAttribute('z', (165 + (1 - pfc) * 50).toFixed(1)); }
+    };
+
+    const stepSpring = () => {
+      springRaf = 0;
+      const ease = isHovering ? 0.16 : 0.09;
+      curX += (targetX - curX) * ease;
+      curY += (targetY - curY) * ease;
+      curOp += (targetOp - curOp) * ease;
+      applyOpticalFrame();
+
+      const settled = Math.abs(targetX - curX) < 0.0015
+        && Math.abs(targetY - curY) < 0.0015
+        && Math.abs(targetOp - curOp) < 0.004;
+      if (!settled) {
+        springRaf = requestAnimationFrame(stepSpring);
+      } else {
+        curX = targetX;
+        curY = targetY;
+        curOp = targetOp;
+        applyOpticalFrame();
+        if (!isHovering) scene.classList.remove('is-tilting');
+      }
+    };
+
+    const kickSpring = () => {
+      if (!springRaf) springRaf = requestAnimationFrame(stepSpring);
+    };
+
+    // Pause tilt cleanly during 0.62s 3D flip spin so flip stays razor-smooth
+    const origFlipFront = $(flipFrontId);
+    const origFlipBack = $(flipBackId);
+    const lockDuringFlip = () => {
+      flipLockUntil = Date.now() + 650;
+      scene.classList.remove('is-tilting');
+      scene.style.setProperty('--tilt-x', '0deg');
+      scene.style.setProperty('--tilt-y', '0deg');
+    };
+    origFlipFront?.addEventListener('click', lockDuringFlip, { capture: true });
+    origFlipBack?.addEventListener('click', lockDuringFlip, { capture: true });
+
+    scene.addEventListener('pointerenter', (e) => {
+      if (e.pointerType === 'touch') return;
+      cachedRect = scene.getBoundingClientRect();
+      isHovering = true;
+      targetOp = 1;
+      if (Date.now() > flipLockUntil) scene.classList.add('is-tilting');
+      kickSpring();
+    }, { passive: true });
+    scene.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') return;
+      if (!cachedRect) cachedRect = scene.getBoundingClientRect();
+      isHovering = true;
+      targetOp = 1;
+      if (Date.now() > flipLockUntil) scene.classList.add('is-tilting');
+      targetX = Math.max(0, Math.min(1, (e.clientX - cachedRect.left) / (cachedRect.width || 1)));
+      targetY = Math.max(0, Math.min(1, (e.clientY - cachedRect.top) / (cachedRect.height || 1)));
+      kickSpring();
+    }, { passive: true });
+    scene.addEventListener('pointerleave', () => {
+      isHovering = false;
+      cachedRect = null;
+      targetX = 0.34;
+      targetY = 0.26;
+      targetOp = 0.32;
+      kickSpring();
+    }, { passive: true });
+  }
+
+  function formatSocialHref(raw) {
+    const s = String(raw || '').trim();
+    if (!s || /^(?:javascript|data|vbscript|file):/i.test(s)) return '';
+    if (/^@[a-zA-Z0-9_.-]{2,32}$/.test(s)) return `https://t.me/${encodeURIComponent(s.slice(1))}`;
+    if (/^https?:\/\//i.test(s)) return s;
+    if (/^[a-z0-9.-]+\.[a-z]{2,}(?:\/|$)/i.test(s)) return `https://${s}`;
+    return '';
+  }
+
+  function hexToRgbTuple(hex) {
+    const clean = String(hex || '').trim().replace(/^#/, '');
+    if (!/^[0-9a-f]{6}$/i.test(clean)) return [0, 230, 118];
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16)
+    ];
+  }
+
+  function rgbToHsl(r, g, b) {
+    const rn = r / 255, gn = g / 255, bn = b / 255;
+    const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+    let h = 0, s = 0;
+    const l = (max + min) / 2;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+      else if (max === gn) h = (bn - rn) / d + 2;
+      else h = (rn - gn) / d + 4;
+      h /= 6;
+    }
+    return [h * 360, s * 100, l * 100];
+  }
+
+  function hslToHex(h, s, l) {
+    const hh = ((h % 360) + 360) % 360;
+    const ss = Math.max(0, Math.min(100, s)) / 100;
+    const ll = Math.max(0, Math.min(100, l)) / 100;
+    const c = (1 - Math.abs(2 * ll - 1)) * ss;
+    const x = c * (1 - Math.abs(((hh / 60) % 2) - 1));
+    const m = ll - c / 2;
+    let r = 0, g = 0, b = 0;
+    if (hh < 60) { r = c; g = x; }
+    else if (hh < 120) { r = x; g = c; }
+    else if (hh < 180) { g = c; b = x; }
+    else if (hh < 240) { g = x; b = c; }
+    else if (hh < 300) { r = x; b = c; }
+    else { r = c; b = x; }
+    const toHex = (v) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+    return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+  }
+
+  function computeProfilePalette(hex) {
+    const safe = /^#[0-9a-f]{6}$/i.test(String(hex || '').trim()) ? String(hex).trim() : '#00e676';
+    const [r, g, b] = hexToRgbTuple(safe);
+    const [h, s, l] = rgbToHsl(r, g, b);
+    const isNeutral = s < 14;
+    const hi = isNeutral ? '#f8fafc' : hslToHex(h + 22, Math.min(96, Math.max(58, s + 8)), Math.min(84, Math.max(66, l + 18)));
+    const lo = isNeutral ? '#1e293b' : hslToHex(h - 26, Math.min(92, Math.max(48, s + 5)), Math.max(18, Math.min(36, l - 22)));
+    const mid = (isNeutral && l < 24) ? '#64748b' : safe;
+    const [mr, mg, mb] = hexToRgbTuple(mid);
+    return { color: mid, rgb: `${mr}, ${mg}, ${mb}`, hi, lo };
+  }
+
+  function applyProfileChromaticVars(el, hex) {
+    if (!el) return;
+    const pal = computeProfilePalette(hex);
+    el.style.setProperty('--profile-color', pal.color);
+    el.style.setProperty('--profile-color-rgb', pal.rgb);
+    el.style.setProperty('--profile-color-hi', pal.hi);
+    el.style.setProperty('--profile-color-lo', pal.lo);
+    el.style.setProperty('--profile-accent', pal.color);
+  }
+
+  function normalizeFavMovieObj(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const title = String(raw.title || raw.name || '').trim().slice(0, 60);
+    if (!title) return null;
+    const ratingVal = raw.rating !== undefined && raw.rating !== '' ? raw.rating : raw.vote_average;
+    const ratingNum = Number(ratingVal);
+    return {
+      id: String(raw.id || '').trim().slice(0, 40),
+      type: raw.type === 'tv' || raw.media_type === 'tv' || raw.serial === 1 ? 'tv' : 'movie',
+      title,
+      year: String(raw.year || (raw.release_date || raw.first_air_date || '').slice(0, 4) || '').replace(/[^0-9]/g, '').slice(0, 4),
+      rating: Number.isFinite(ratingNum) && ratingNum > 0 && ratingNum <= 10 ? ratingNum.toFixed(1) : '',
+      poster: String(raw.poster || raw.poster_hq || '').trim(),
+      backdrop: String(raw.backdrop || '').trim()
+    };
+  }
+
   function getMergedUserPrefs(u) {
     const local = loadLocalProfilePrefs();
     const src = u || {};
     return {
-      bannerPreset: BANNER_PRESET_KEYS.includes(src.bannerPreset) ? src.bannerPreset : (BANNER_PRESET_KEYS.includes(local.bannerPreset) ? local.bannerPreset : 'obsidian'),
+      bannerPreset: BANNER_PRESET_KEYS.includes(src.bannerPreset) ? src.bannerPreset : (BANNER_PRESET_KEYS.includes(local.bannerPreset) ? local.bannerPreset : 'adaptive'),
       bannerUrl: typeof src.bannerUrl === 'string' ? src.bannerUrl : (typeof local.bannerUrl === 'string' ? local.bannerUrl : ''),
+      bannerPosition: BANNER_POS_KEYS.includes(src.bannerPosition) ? src.bannerPosition : (BANNER_POS_KEYS.includes(local.bannerPosition) ? local.bannerPosition : 'center'),
+      bannerOverlay: BANNER_OVERLAY_KEYS.includes(src.bannerOverlay) ? src.bannerOverlay : (BANNER_OVERLAY_KEYS.includes(local.bannerOverlay) ? local.bannerOverlay : 'medium'),
       avatarFrame: AVATAR_FRAME_KEYS.includes(src.avatarFrame) ? src.avatarFrame : (AVATAR_FRAME_KEYS.includes(local.avatarFrame) ? local.avatarFrame : 'none'),
+      nameStyle: NAME_STYLE_KEYS.includes(src.nameStyle) ? src.nameStyle : (NAME_STYLE_KEYS.includes(local.nameStyle) ? local.nameStyle : 'gradient'),
+      cardStyle: CARD_STYLE_KEYS.includes(src.cardStyle) ? src.cardStyle : (CARD_STYLE_KEYS.includes(local.cardStyle) ? local.cardStyle : 'obsidian'),
       moodStatus: (src.moodStatus !== undefined && src.moodStatus !== null) ? String(src.moodStatus) : (local.moodStatus || ''),
       statusText: (src.statusText !== undefined && src.statusText !== null) ? String(src.statusText) : (local.statusText || ''),
+      location: (src.location !== undefined && src.location !== null) ? String(src.location) : (local.location || ''),
+      socialLink: (src.socialLink !== undefined && src.socialLink !== null) ? String(src.socialLink) : (local.socialLink || ''),
+      favoriteTitle: (src.favoriteTitle !== undefined && src.favoriteTitle !== null) ? String(src.favoriteTitle) : (local.favoriteTitle || ''),
+      favoriteQuote: (src.favoriteQuote !== undefined && src.favoriteQuote !== null) ? String(src.favoriteQuote) : (local.favoriteQuote || ''),
+      favoriteMovie: src.favoriteMovie !== undefined ? normalizeFavMovieObj(src.favoriteMovie) : normalizeFavMovieObj(local.favoriteMovie),
+      cinemaTag: (src.cinemaTag !== undefined && src.cinemaTag !== null) ? String(src.cinemaTag) : (local.cinemaTag || ''),
       accentTheme: ACCENT_THEMES[src.accentTheme] ? src.accentTheme : (ACCENT_THEMES[local.accentTheme] ? local.accentTheme : (localStorage.getItem(ACCENT_THEME_KEY) || 'emerald')),
       favoriteGenres: Array.isArray(src.favoriteGenres) ? src.favoriteGenres.slice(0, 5) : (Array.isArray(local.favoriteGenres) ? local.favoriteGenres.slice(0, 5) : []),
       showcasePrivacy: ['everyone', 'friends', 'private'].includes(src.showcasePrivacy) ? src.showcasePrivacy : (['everyone', 'friends', 'private'].includes(local.showcasePrivacy) ? local.showcasePrivacy : 'everyone')
@@ -1801,10 +2157,12 @@
     applyAccentTheme(bootAccent, { saveLocal: false });
   } catch {}
 
-  function applyBannerElement(el, preset, bannerUrl) {
+  function applyBannerElement(el, preset, bannerUrl, bannerPos = 'center', bannerOverlay = 'medium') {
     if (!el) return;
-    const validPreset = BANNER_PRESET_KEYS.includes(preset) && preset !== 'custom' ? preset : 'obsidian';
+    const validPreset = BANNER_PRESET_KEYS.includes(preset) && preset !== 'custom' ? preset : 'adaptive';
     el.dataset.bannerPreset = validPreset;
+    el.dataset.bannerPos = BANNER_POS_KEYS.includes(bannerPos) ? bannerPos : 'center';
+    el.dataset.bannerOverlay = BANNER_OVERLAY_KEYS.includes(bannerOverlay) ? bannerOverlay : 'medium';
     const urlStr = typeof bannerUrl === 'string' ? bannerUrl.trim() : '';
     const safeUrl = urlStr && (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,/i.test(urlStr) || /^https?:\/\//i.test(urlStr) || urlStr.startsWith('/')) ? urlStr : '';
     if (safeUrl) {
@@ -1820,8 +2178,8 @@
     const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
     const meta = MOOD_META[moodStatus] || null;
     const cleanText = String(statusText || '').trim().slice(0, 48);
-    if (meta && cleanText) return `${meta.emoji} ${cleanText}`;
-    if (meta) return `${meta.emoji} ${tr(meta.label)}`;
+    if (meta && cleanText) return meta.emoji ? `${meta.emoji} ${cleanText}` : cleanText;
+    if (meta) return meta.emoji ? `${meta.emoji} ${tr(meta.label)}` : tr(meta.label);
     if (cleanText) return cleanText;
     return '';
   }
@@ -1949,11 +2307,11 @@
   function updateHeaderUser() {
     if (state.user) {
       const prefs = getMergedUserPrefs(state.user);
-      setAvatarElement($('headerUserAvatar'), { ...state.user, avatarFrame: prefs.avatarFrame }, '🦊');
+      setAvatarElement($('headerUserAvatar'), { ...state.user, avatarFrame: prefs.avatarFrame });
       $('headerUserName').textContent = state.user.displayName;
       updateHeaderStatusDot(prefs.moodStatus, prefs.statusText);
     } else {
-      $('headerUserAvatar').textContent = '👤';
+      $('headerUserAvatar').innerHTML = DEFAULT_USER_SVG;
       $('headerUserAvatar').style.background = 'var(--accent)';
       applyAvatarFrame($('headerUserAvatar'), 'none');
       $('headerUserName').textContent = 'Войти';
@@ -1989,7 +2347,7 @@
     if (typeof renderContinueWatchingStrip === 'function') renderContinueWatchingStrip();
     if (state.user?.settings?.proxyMode) {
       state.proxyMode = state.user.settings.proxyMode;
-      const labels = { auto: '⚡ Прокси: Авто', always: '🛡️ Прокси: Вкл', off: '🌐 Прокси: Выкл' };
+      const labels = { auto: 'Прокси: Авто', always: 'Прокси: Вкл', off: 'Прокси: Выкл' };
       document.querySelectorAll('.btn-toggle-proxy, #toggleProxyStreamBtn').forEach(btn => {
         const btnSpan = btn.querySelector('span');
         if (btnSpan && labels[state.proxyMode]) btnSpan.textContent = labels[state.proxyMode];
@@ -2103,9 +2461,9 @@
       updateProfileNotifUI();
     } else {
       triggerAppNotification({
-        title: 'Проверка уведомлений 🔔',
+        title: 'Проверка уведомлений',
         body: 'Уведомления и звук oulo работают отлично!',
-        user: state.user || { avatar: '🔔', color: '#00e676' },
+        user: state.user || { avatar: '◆', color: '#00e676' },
         forceSystem: true
       });
       showToast('Тестовое уведомление отправлено!');
@@ -2115,13 +2473,13 @@
   $('profileSoundToggle')?.addEventListener('change', (e) => {
     state.soundEnabled = e.target.checked;
     localStorage.setItem('ravelampa_sound_enabled', state.soundEnabled ? 'true' : 'false');
-    showToast(state.soundEnabled ? '🔊 Звуки сообщений включены' : '🔇 Звуки сообщений выключены');
+    showToast(state.soundEnabled ? 'Звуки сообщений включены' : 'Звуки сообщений выключены');
   });
 
   $('profileInAppNotifToggle')?.addEventListener('change', (e) => {
     state.inAppNotifsEnabled = e.target.checked;
     localStorage.setItem('ravelampa_inapp_notifs', state.inAppNotifsEnabled ? 'true' : 'false');
-    showToast(state.inAppNotifsEnabled ? '💬 Всплывающие карточки включены' : '💬 Всплывающие карточки выключены');
+    showToast(state.inAppNotifsEnabled ? 'Всплывающие карточки включены' : 'Всплывающие карточки выключены');
   });
 
   function updateProfilePlaybackUI() {
@@ -2180,14 +2538,14 @@
     state.proxyMode = btn.dataset.pmode || 'auto';
     localStorage.setItem('ravelampa_proxy_mode', state.proxyMode);
     updateProfilePlaybackUI();
-    const modeNames = { auto: '⚡ Авто', always: '🛡️ Всегда через сервер', off: '🚀 Напрямую без прокси' };
+    const modeNames = { auto: 'Авто', always: 'Всегда через сервер', off: 'Напрямую без прокси' };
     showToast(`Режим потока: ${modeNames[state.proxyMode] || state.proxyMode}`);
   });
 
   $('profileSyncToggle')?.addEventListener('change', (e) => {
     state.autoSync = e.target.checked;
     localStorage.setItem('ravelampa_auto_sync', state.autoSync ? 'true' : 'false');
-    showToast(state.autoSync ? '🔄 Автосинхронизация включена' : '⏸️ Автосинхронизация выключена');
+    showToast(state.autoSync ? 'Автосинхронизация включена' : 'Автосинхронизация выключена');
   });
 
   $('profileClearCacheBtn')?.addEventListener('click', () => {
@@ -2215,21 +2573,52 @@
       pendingAvatarUrl = null;
       pendingBannerUrl = null;
       const prefs = getMergedUserPrefs(state.user);
-      setAvatarElement($('profileBigAvatar'), { ...state.user, avatarFrame: prefs.avatarFrame }, '🦊');
+      setAvatarElement($('profileBigAvatar'), { ...state.user, avatarFrame: prefs.avatarFrame });
       $('removePhotoBtn').classList.toggle('hidden', !state.user.avatarUrl);
       $('profileUsernameTag').textContent = `@${state.user.username}`;
+      if ($('profileUsernameInput')) $('profileUsernameInput').value = state.user.username || '';
       if ($('profileDisplayPreview')) {
         $('profileDisplayPreview').textContent = state.user.displayName || state.user.username || 'Профиль';
+        $('profileDisplayPreview').dataset.nameStyle = prefs.nameStyle || 'default';
       }
       $('profileDisplayName').value = state.user.displayName || '';
       $('profileBio').value = state.user.bio || '';
+      if ($('profileLocation')) $('profileLocation').value = prefs.location || '';
+      if ($('profileSocialLink')) $('profileSocialLink').value = prefs.socialLink || '';
+      if ($('profileFavoriteQuote')) $('profileFavoriteQuote').value = prefs.favoriteQuote || '';
+      if ($('profileFavMovieSearch')) $('profileFavMovieSearch').value = '';
+      if ($('profileFavMovieResults')) { $('profileFavMovieResults').innerHTML = ''; $('profileFavMovieResults').classList.add('hidden'); }
+      pendingFavoriteMovie = prefs.favoriteMovie || (prefs.favoriteTitle ? { id: '', type: 'movie', title: prefs.favoriteTitle, year: '', rating: '', poster: '', backdrop: '' } : null);
+      renderSelectedFavMovieBar();
+      renderFavQuickShelf();
 
-      // Hydrate Cover Banner, Avatar Frame, Mood & Status
-      applyBannerElement($('profileCoverBanner'), prefs.bannerPreset, prefs.bannerUrl);
+      // Hydrate Cover Banner, Position, Overlay, Styles, Cinema Role, Avatar Frame, Mood & Status
+      applyBannerElement($('profileCoverBanner'), prefs.bannerPreset, prefs.bannerUrl, prefs.bannerPosition, prefs.bannerOverlay);
+      if ($('profileHeroCard')) {
+        $('profileHeroCard').dataset.cardStyle = prefs.cardStyle || 'obsidian';
+        $('profileHeroCard').classList.remove('is-flipped');
+      }
+      bindInteractivePassScene('profileHeroCard', 'profileFlipFrontBtn', 'profileFlipBackBtn', 'profileCopyPassCodeBtn', 'profilePassCode');
       $('removeBannerBtn')?.classList.toggle('hidden', !prefs.bannerUrl);
       document.querySelectorAll('#profileBannerPicker .banner-preset-swatch').forEach(b => {
         b.classList.toggle('selected', !prefs.bannerUrl && b.dataset.bannerPreset === prefs.bannerPreset);
       });
+      document.querySelectorAll('#profileBannerPosPicker .fine-pill').forEach(b => {
+        b.classList.toggle('active', b.dataset.bannerPos === (prefs.bannerPosition || 'center'));
+      });
+      document.querySelectorAll('#profileBannerOverlayPicker .fine-pill').forEach(b => {
+        b.classList.toggle('active', b.dataset.bannerOverlay === (prefs.bannerOverlay || 'medium'));
+      });
+      document.querySelectorAll('#profileNameStylePicker .style-opt-pill').forEach(b => {
+        b.classList.toggle('active', b.dataset.nameStyle === (prefs.nameStyle || 'gradient'));
+      });
+      document.querySelectorAll('#profileCardStylePicker .card-mat-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.cardStyle === (prefs.cardStyle || 'obsidian'));
+      });
+      document.querySelectorAll('#profileCinemaTagPicker .style-opt-pill').forEach(b => {
+        b.classList.toggle('active', (b.dataset.cinemaTag || '') === (prefs.cinemaTag || ''));
+      });
+      syncQuotePickerHighlight(prefs.favoriteQuote || '');
       document.querySelectorAll('#profileFramePicker .frame-opt-btn').forEach(b => {
         b.classList.toggle('selected', b.dataset.avatarFrame === prefs.avatarFrame);
       });
@@ -2243,22 +2632,31 @@
       syncFavoriteGenresUI(prefs.favoriteGenres);
 
       const activeColor = state.user.color || '#00e676';
-      const heroCard = document.querySelector('#ptab-profile .profile-hero-card');
-      if (heroCard) {
-        const isDarkNeutral = activeColor === '#18181b' || activeColor === '#27272a';
-        heroCard.style.setProperty('--profile-accent', isDarkNeutral ? '#22c55e' : activeColor);
-      }
+      syncProfileColorChrome(activeColor);
 
       document.querySelectorAll('#profileAvatarPicker .av-pick').forEach(b => {
         b.classList.toggle('selected', b.dataset.av === state.user.avatar);
       });
       const colorSwatches = Array.from(document.querySelectorAll('#profileColorPicker .color-swatch'));
       const normColor = String(activeColor || '#00e676').toLowerCase();
-      let matchedSwatch = colorSwatches.find(sw => String(sw.dataset.color || '').toLowerCase() === normColor);
-      if (!matchedSwatch && colorSwatches.length) matchedSwatch = colorSwatches[0];
+      const matchedSwatch = colorSwatches.find(sw => String(sw.dataset.color || '').toLowerCase() === normColor);
       colorSwatches.forEach(sw => {
         sw.classList.toggle('selected', sw === matchedSwatch);
       });
+      const customColorInput = $('profileCustomColorInput');
+      const customColorHex = $('profileCustomColorHex');
+      const customWrap = customColorInput?.closest('.color-custom-wrap');
+      if (customColorInput) {
+        customColorInput.value = /^#[0-9a-f]{6}$/i.test(normColor) ? normColor : '#00e676';
+      }
+      if (customColorHex) customColorHex.textContent = (customColorInput?.value || '#00E676').toUpperCase();
+      if (customWrap) customWrap.classList.toggle('selected', !matchedSwatch);
+
+      if ($('profileSecurityDetails')) $('profileSecurityDetails').open = false;
+      if ($('profileCurrentPassword')) $('profileCurrentPassword').value = '';
+      if ($('profileNewPassword')) $('profileNewPassword').value = '';
+      if ($('profileConfirmPassword')) $('profileConfirmPassword').value = '';
+      syncProfileHeroLivePreview();
 
       populateProfileStats(state.user);
       updateProfileNotifUI();
@@ -2434,8 +2832,7 @@
     $('profilePhotoInput')?.click();
   });
 
-  $('profilePhotoInput').addEventListener('change', (e) => {
-    const file = e.target.files?.[0];
+  function cropSquareAvatarFile(file, onDone) {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -2450,28 +2847,443 @@
         const sx = (img.width - minSide) / 2;
         const sy = (img.height - minSide) / 2;
         ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-        pendingAvatarUrl = dataUrl;
-        $('profileBigAvatar').innerHTML = `<img class="avatar-img" src="${esc(dataUrl)}" alt="" />`;
-        $('removePhotoBtn').classList.remove('hidden');
+        onDone(canvas.toDataURL('image/jpeg', 0.82));
       };
       img.src = reader.result;
     };
     reader.readAsDataURL(file);
+  }
+
+  let pendingRegisterAvatarUrl = '';
+  function syncRegisterAvatarPreview() {
+    const prev = $('registerAvatarPreview');
+    if (!prev) return;
+    if (pendingRegisterAvatarUrl) {
+      prev.innerHTML = `<img class="avatar-img" src="${esc(pendingRegisterAvatarUrl)}" alt="" />`;
+      $('registerRemovePhotoBtn')?.classList.remove('hidden');
+    } else {
+      const label = ($('authDisplayName')?.value || $('authUsername')?.value || '').trim();
+      const initial = label ? label.charAt(0).toUpperCase() : '';
+      prev.innerHTML = (initial && !EMOJI_CHAR_RE.test(initial)) ? esc(initial) : DEFAULT_USER_SVG;
+      $('registerRemovePhotoBtn')?.classList.add('hidden');
+    }
+  }
+
+  $('registerUploadPhotoBtn')?.addEventListener('click', () => $('registerPhotoInput')?.click());
+  $('registerAvatarPreview')?.addEventListener('click', () => $('registerPhotoInput')?.click());
+  $('registerPhotoInput')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    cropSquareAvatarFile(file, (dataUrl) => {
+      pendingRegisterAvatarUrl = dataUrl;
+      syncRegisterAvatarPreview();
+    });
+    e.target.value = '';
+  });
+  $('registerRemovePhotoBtn')?.addEventListener('click', () => {
+    pendingRegisterAvatarUrl = '';
+    syncRegisterAvatarPreview();
+  });
+  $('authDisplayName')?.addEventListener('input', syncRegisterAvatarPreview);
+  $('authUsername')?.addEventListener('input', syncRegisterAvatarPreview);
+
+  $('profilePhotoInput').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    cropSquareAvatarFile(file, (dataUrl) => {
+      pendingAvatarUrl = dataUrl;
+      $('profileBigAvatar').innerHTML = `<img class="avatar-img" src="${esc(dataUrl)}" alt="" />`;
+      $('removePhotoBtn').classList.remove('hidden');
+    });
     e.target.value = '';
   });
 
   $('removePhotoBtn').addEventListener('click', () => {
     pendingAvatarUrl = '';
-    const selectedEmoji = document.querySelector('#profileAvatarPicker .av-pick.selected')?.dataset.av || state.user?.avatar || '🦊';
-    $('profileBigAvatar').textContent = selectedEmoji;
+    const displayName = ($('profileDisplayName')?.value || state.user?.displayName || '').trim();
+    const username = ($('profileUsernameInput')?.value || state.user?.username || '').trim();
+    setAvatarElement($('profileBigAvatar'), { ...state.user, displayName, username, avatar: '', avatarUrl: '', color: getActiveProfileColor() });
     $('removePhotoBtn').classList.add('hidden');
   });
 
-  $('profileDisplayName')?.addEventListener('input', (e) => {
-    const val = (e.target.value || '').trim();
+  var pendingFavoriteMovie = null;
+
+  function syncProfileColorChrome(hex) {
+    applyProfileChromaticVars($('profileHeroCard'), hex);
+    applyProfileChromaticVars($('profileNameStylePicker'), hex);
+    applyProfileChromaticVars(document.querySelector('#profileBannerPicker .banner-preset-swatch[data-banner-preset="adaptive"]'), hex);
+  }
+
+  function getActiveProfileColor() {
+    const sw = document.querySelector('#profileColorPicker .color-swatch.selected');
+    if (sw && sw.dataset.color) return sw.dataset.color;
+    const custom = $('profileCustomColorInput')?.value;
+    if (custom && /^#[0-9a-f]{6}$/i.test(custom)) return custom;
+    return state.user?.color || '#00e676';
+  }
+
+  function renderCinemaTicketShowcase(prefix, favMovie, favTitle, favQuote) {
+    const isUc = prefix === 'uc';
+    const wrap = $(isUc ? 'ucCinemaTicket' : 'profileCinemaTicket');
+    if (!wrap) return;
+    const bgEl = $(isUc ? 'ucTicketBackdrop' : 'profileTicketBackdrop');
+    const posterWrap = $(isUc ? 'ucTicketPosterWrap' : 'profileTicketPosterWrap');
+    const posterImg = $(isUc ? 'ucTicketPoster' : 'profileTicketPoster');
+    const kickerEl = $(isUc ? 'ucTicketKicker' : 'profileTicketKicker');
+    const titleEl = $(isUc ? 'ucFavTitle' : 'profileFavTitlePreview');
+    const quoteEl = $(isUc ? 'ucFavQuote' : 'profileFavQuotePreview');
+
+    const title = String(favMovie?.title || favTitle || '').trim();
+    const quote = String(favQuote || '').trim();
+    if (!title && !quote) {
+      wrap.classList.add('hidden');
+      return;
+    }
+    wrap.classList.remove('hidden');
+
+    const posterSrc = favMovie?.poster ? sizeTmdbImg(favMovie.poster, 'w342') : '';
+    const bgSrc = favMovie?.backdrop ? sizeTmdbImg(favMovie.backdrop, 'w780') : posterSrc;
+    if (bgEl) {
+      bgEl.style.backgroundImage = bgSrc ? `url("${bgSrc.replace(/"/g, '%22')}")` : '';
+    }
+    if (posterWrap && posterImg) {
+      if (posterSrc) {
+        posterImg.src = posterSrc;
+        posterImg.alt = title;
+        posterWrap.classList.remove('hidden');
+      } else {
+        posterImg.removeAttribute('src');
+        posterWrap.classList.add('hidden');
+      }
+    }
+    if (kickerEl) {
+      const parts = [];
+      if (favMovie?.year) parts.push(favMovie.year);
+      if (favMovie?.rating) parts.push(`★ ${favMovie.rating}`);
+      kickerEl.textContent = parts.join(' · ');
+    }
+    if (titleEl) {
+      titleEl.textContent = title;
+      titleEl.classList.toggle('hidden', !title);
+    }
+    if (quoteEl) {
+      quoteEl.textContent = quote ? `«${quote}»` : '';
+      quoteEl.classList.toggle('hidden', !quote);
+    }
+  }
+
+  function renderSelectedFavMovieBar() {
+    const bar = $('profileSelectedMovieBar');
+    if (!bar) return;
+    if (!pendingFavoriteMovie || !pendingFavoriteMovie.title) {
+      bar.classList.add('hidden');
+      return;
+    }
+    bar.classList.remove('hidden');
+    const thumb = $('profileSelectedMovieThumb');
+    const posterSrc = pendingFavoriteMovie.poster ? sizeTmdbImg(pendingFavoriteMovie.poster, 'w185') : '';
+    if (thumb) {
+      if (posterSrc) { thumb.src = posterSrc; thumb.classList.remove('hidden'); }
+      else { thumb.removeAttribute('src'); thumb.classList.add('hidden'); }
+    }
+    if ($('profileSelectedMovieTitle')) $('profileSelectedMovieTitle').textContent = pendingFavoriteMovie.title;
+    const subParts = [];
+    if (pendingFavoriteMovie.year) subParts.push(pendingFavoriteMovie.year);
+    if (pendingFavoriteMovie.rating) subParts.push(`★ ${pendingFavoriteMovie.rating}`);
+    if ($('profileSelectedMovieSub')) $('profileSelectedMovieSub').textContent = subParts.join(' · ') || (pendingFavoriteMovie.type === 'tv' ? 'Сериал' : 'Фильм');
+    if ($('useFavBackdropBtn')) {
+      $('useFavBackdropBtn').classList.toggle('hidden', !(pendingFavoriteMovie.backdrop || pendingFavoriteMovie.poster));
+    }
+  }
+
+  function collectQuickPickMovies() {
+    const seen = new Set();
+    const out = [];
+    const pushMovie = (raw) => {
+      const m = normalizeFavMovieObj(raw);
+      if (!m || !m.poster) return;
+      const key = `${m.type}:${m.id || m.title.toLowerCase()}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(m);
+    };
+    (state.bookmarks || []).slice(0, 6).forEach(pushMovie);
+    (state.history || []).slice(0, 6).forEach(h => pushMovie(h?.movie || h));
+    for (const entry of catalogTabCache.values()) {
+      (entry?.data?.results || []).slice(0, 10).forEach(pushMovie);
+      if (out.length >= 12) break;
+    }
+    return out.slice(0, 12);
+  }
+
+  function renderFavQuickShelf() {
+    const shelf = $('profileFavQuickShelf');
+    if (!shelf) return;
+    const items = collectQuickPickMovies();
+    if (!items.length) {
+      shelf.innerHTML = '';
+      return;
+    }
+    const activeKey = pendingFavoriteMovie ? `${pendingFavoriteMovie.type}:${pendingFavoriteMovie.id || pendingFavoriteMovie.title.toLowerCase()}` : '';
+    shelf.innerHTML = items.map((m, idx) => {
+      const key = `${m.type}:${m.id || m.title.toLowerCase()}`;
+      const poster = sizeTmdbImg(m.poster, 'w185');
+      return `<button type="button" class="fav-quick-card${key === activeKey ? ' selected' : ''}" data-qpick-idx="${idx}" title="${esc(m.title)}"><img src="${esc(poster)}" alt="${esc(m.title)}" loading="lazy" /><span>${esc(m.title)}</span></button>`;
+    }).join('');
+    shelf.querySelectorAll('.fav-quick-card').forEach(btn => {
+      btn.onclick = () => {
+        const picked = items[Number(btn.dataset.qpickIdx)];
+        if (!picked) return;
+        selectFavoriteMovie(picked);
+      };
+    });
+  }
+
+  function selectFavoriteMovie(rawMovie) {
+    pendingFavoriteMovie = normalizeFavMovieObj(rawMovie);
+    renderSelectedFavMovieBar();
+    renderFavQuickShelf();
+    if ($('profileFavMovieResults')) {
+      $('profileFavMovieResults').innerHTML = '';
+      $('profileFavMovieResults').classList.add('hidden');
+    }
+    if ($('profileFavMovieSearch')) $('profileFavMovieSearch').value = '';
+    syncProfileHeroLivePreview();
+  }
+
+  function syncQuotePickerHighlight(val) {
+    const clean = String(val || '').trim();
+    document.querySelectorAll('#profileQuotePicker .quote-pick-card').forEach(btn => {
+      btn.classList.toggle('active', Boolean(clean) && (btn.dataset.quote || '') === clean);
+    });
+  }
+
+  function syncProfileHeroLivePreview() {
+    const nameVal = ($('profileDisplayName')?.value || '').trim();
+    const userVal = ($('profileUsernameInput')?.value || '').trim().toLowerCase() || state.user?.username || 'user';
+    const bioVal = ($('profileBio')?.value || '').trim();
+    const locVal = ($('profileLocation')?.value || '').trim();
+    const socialVal = ($('profileSocialLink')?.value || '').trim();
+    const favQuoteVal = ($('profileFavoriteQuote')?.value || '').trim();
+    const nameStyle = document.querySelector('#profileNameStylePicker .style-opt-pill.active')?.dataset.nameStyle || 'gradient';
+    const cardStyle = document.querySelector('#profileCardStylePicker .card-mat-btn.active')?.dataset.cardStyle || 'obsidian';
+    const cinemaTag = document.querySelector('#profileCinemaTagPicker .style-opt-pill.active')?.dataset.cinemaTag || '';
+
     if ($('profileDisplayPreview')) {
-      $('profileDisplayPreview').textContent = val || state.user?.username || 'Профиль';
+      $('profileDisplayPreview').textContent = nameVal || userVal || 'Профиль';
+      $('profileDisplayPreview').dataset.nameStyle = nameStyle;
+    }
+    if ($('profileUsernameTag')) $('profileUsernameTag').textContent = `@${userVal}`;
+    if ($('profileHeroCard')) $('profileHeroCard').dataset.cardStyle = cardStyle;
+    populatePassBack('profile', { ...(state.user || {}), username: userVal }, cardStyle, cinemaTag);
+    if ($('profileCinemaTagBadge')) {
+      $('profileCinemaTagBadge').textContent = cinemaTag;
+      $('profileCinemaTagBadge').classList.toggle('hidden', !cinemaTag);
+    }
+
+    if ($('profileBioCounter')) {
+      $('profileBioCounter').textContent = `${($('profileBio')?.value || '').length} / 160`;
+    }
+    const bioPrev = $('profileBioPreview');
+    if (bioPrev) {
+      bioPrev.textContent = bioVal;
+      bioPrev.classList.toggle('hidden', !bioVal);
+    }
+    const locPrev = $('profileLocationPreview');
+    if (locPrev) {
+      locPrev.textContent = locVal;
+      locPrev.classList.toggle('hidden', !locVal);
+    }
+    const socPrev = $('profileSocialPreview');
+    if (socPrev) {
+      socPrev.textContent = socialVal.replace(/^https?:\/\/(?:www\.)?/i, '');
+      socPrev.classList.toggle('hidden', !socialVal);
+    }
+    syncQuotePickerHighlight(favQuoteVal);
+    renderCinemaTicketShowcase('profile', pendingFavoriteMovie, pendingFavoriteMovie?.title || '', favQuoteVal);
+  }
+
+  ['profileDisplayName', 'profileUsernameInput', 'profileBio', 'profileLocation', 'profileSocialLink', 'profileFavoriteQuote'].forEach((id) => {
+    $(id)?.addEventListener('input', syncProfileHeroLivePreview);
+  });
+
+  // Live Favorite Movie Catalog Search
+  let favMovieSearchTimer = null;
+  let favMovieSearchSeq = 0;
+  $('profileFavMovieSearch')?.addEventListener('input', (e) => {
+    const q = (e.target.value || '').trim();
+    const box = $('profileFavMovieResults');
+    if (!box) return;
+    clearTimeout(favMovieSearchTimer);
+    if (q.length < 2) {
+      box.innerHTML = '';
+      box.classList.add('hidden');
+      return;
+    }
+    const reqId = ++favMovieSearchSeq;
+    favMovieSearchTimer = setTimeout(async () => {
+      try {
+        const data = await api(`/api/catalog/search?q=${encodeURIComponent(q)}&page=1&lang=${OULO_LANG}`);
+        if (reqId !== favMovieSearchSeq) return;
+        const results = (data?.results || []).map(normalizeFavMovieObj).filter(Boolean).slice(0, 6);
+        if (!results.length) {
+          box.innerHTML = '<div style="padding:8px;font-size:0.76rem;color:var(--text-muted);">Ничего не найдено</div>';
+          box.classList.remove('hidden');
+          return;
+        }
+        box.innerHTML = results.map((m, idx) => {
+          const poster = m.poster ? sizeTmdbImg(m.poster, 'w185') : '';
+          const meta = [m.year, m.rating ? `★ ${m.rating}` : '', m.type === 'tv' ? 'Сериал' : 'Фильм'].filter(Boolean).join(' · ');
+          return `<button type="button" class="fav-movie-result-btn" data-res-idx="${idx}">${poster ? `<img src="${esc(poster)}" alt="" />` : ''}<div class="fav-movie-result-info"><div class="fav-movie-result-name">${esc(m.title)}</div><div class="fav-movie-result-sub">${esc(meta)}</div></div></button>`;
+        }).join('');
+        box.classList.remove('hidden');
+        box.querySelectorAll('.fav-movie-result-btn').forEach(btn => {
+          btn.onclick = () => {
+            const picked = results[Number(btn.dataset.resIdx)];
+            if (picked) selectFavoriteMovie(picked);
+          };
+        });
+      } catch {}
+    }, 220);
+  });
+
+  $('clearFavMovieBtn')?.addEventListener('click', () => {
+    selectFavoriteMovie(null);
+  });
+
+  $('useFavBackdropBtn')?.addEventListener('click', () => {
+    if (!pendingFavoriteMovie) return;
+    const rawBg = pendingFavoriteMovie.backdrop || pendingFavoriteMovie.poster;
+    if (!rawBg) return;
+    const bgUrl = sizeTmdbImg(rawBg, 'w1280');
+    pendingBannerUrl = bgUrl;
+    const bannerPos = document.querySelector('#profileBannerPosPicker .fine-pill.active')?.dataset.bannerPos || 'center';
+    const bannerOverlay = document.querySelector('#profileBannerOverlayPicker .fine-pill.active')?.dataset.bannerOverlay || 'medium';
+    applyBannerElement($('profileCoverBanner'), 'custom', bgUrl, bannerPos, bannerOverlay);
+    $('removeBannerBtn')?.classList.remove('hidden');
+    document.querySelectorAll('#profileBannerPicker .banner-preset-swatch').forEach(b => b.classList.remove('selected'));
+    showToast('Кадр фильма установлен на обложку');
+  });
+
+  $('profileQuotePicker')?.addEventListener('click', (e) => {
+    const card = e.target.closest('.quote-pick-card');
+    if (!card) return;
+    const q = card.dataset.quote || '';
+    const input = $('profileFavoriteQuote');
+    if (input) {
+      input.value = input.value.trim() === q ? '' : q;
+    }
+    syncProfileHeroLivePreview();
+  });
+
+  $('profileCinemaTagPicker')?.addEventListener('click', (e) => {
+    const pill = e.target.closest('.style-opt-pill');
+    if (!pill) return;
+    document.querySelectorAll('#profileCinemaTagPicker .style-opt-pill').forEach(b => b.classList.toggle('active', b === pill));
+    syncProfileHeroLivePreview();
+  });
+
+  $('profileNameStylePicker')?.addEventListener('click', (e) => {
+    const pill = e.target.closest('.style-opt-pill');
+    if (!pill) return;
+    document.querySelectorAll('#profileNameStylePicker .style-opt-pill').forEach(b => b.classList.toggle('active', b === pill));
+    syncProfileHeroLivePreview();
+  });
+
+  $('profileCardStylePicker')?.addEventListener('click', (e) => {
+    const pill = e.target.closest('.card-mat-btn');
+    if (!pill) return;
+    document.querySelectorAll('#profileCardStylePicker .card-mat-btn').forEach(b => b.classList.toggle('active', b === pill));
+    syncProfileHeroLivePreview();
+  });
+  bindInteractivePassScene('profileHeroCard', 'profileFlipFrontBtn', 'profileFlipBackBtn', 'profileCopyPassCodeBtn', 'profilePassCode');
+  bindInteractivePassScene('ucCardStudio', 'ucFlipFrontBtn', 'ucFlipBackBtn', 'ucCopyPassCodeBtn', 'ucPassCode');
+
+  $('profileBannerPosPicker')?.addEventListener('click', (e) => {
+    const pill = e.target.closest('.fine-pill');
+    if (!pill) return;
+    document.querySelectorAll('#profileBannerPosPicker .fine-pill').forEach(b => b.classList.toggle('active', b === pill));
+    if ($('profileCoverBanner')) $('profileCoverBanner').dataset.bannerPos = pill.dataset.bannerPos || 'center';
+  });
+
+  $('profileBannerOverlayPicker')?.addEventListener('click', (e) => {
+    const pill = e.target.closest('.fine-pill');
+    if (!pill) return;
+    document.querySelectorAll('#profileBannerOverlayPicker .fine-pill').forEach(b => b.classList.toggle('active', b === pill));
+    if ($('profileCoverBanner')) $('profileCoverBanner').dataset.bannerOverlay = pill.dataset.bannerOverlay || 'medium';
+  });
+
+  $('profileCustomColorInput')?.addEventListener('input', (e) => {
+    const hex = String(e.target.value || '#00e676');
+    document.querySelectorAll('#profileColorPicker .color-swatch').forEach(b => b.classList.remove('selected'));
+    e.target.closest('.color-custom-wrap')?.classList.add('selected');
+    if ($('profileCustomColorHex')) $('profileCustomColorHex').textContent = hex.toUpperCase();
+    if ($('profileBigAvatar')) $('profileBigAvatar').style.background = hex;
+    syncProfileColorChrome(hex);
+  });
+
+  $('previewPublicProfileBtn')?.addEventListener('click', () => {
+    if (!state.user) return;
+    const draft = {
+      ...state.user,
+      displayName: ($('profileDisplayName')?.value || '').trim() || state.user.displayName,
+      username: ($('profileUsernameInput')?.value || '').trim().toLowerCase() || state.user.username,
+      bio: ($('profileBio')?.value || '').trim(),
+      avatar: (state.user.displayName || state.user.username || 'U').charAt(0).toUpperCase(),
+      avatarUrl: pendingAvatarUrl !== null ? pendingAvatarUrl : state.user.avatarUrl,
+      color: getActiveProfileColor(),
+      bannerPreset: pendingBannerUrl ? 'custom' : (document.querySelector('#profileBannerPicker .banner-preset-swatch.selected')?.dataset.bannerPreset || state.user.bannerPreset || 'adaptive'),
+      bannerUrl: pendingBannerUrl !== null ? pendingBannerUrl : (state.user.bannerUrl || ''),
+      bannerPosition: document.querySelector('#profileBannerPosPicker .fine-pill.active')?.dataset.bannerPos || 'center',
+      bannerOverlay: document.querySelector('#profileBannerOverlayPicker .fine-pill.active')?.dataset.bannerOverlay || 'medium',
+      avatarFrame: document.querySelector('#profileFramePicker .frame-opt-btn.selected')?.dataset.avatarFrame || 'none',
+      nameStyle: document.querySelector('#profileNameStylePicker .style-opt-pill.active')?.dataset.nameStyle || 'gradient',
+      cardStyle: document.querySelector('#profileCardStylePicker .card-mat-btn.active')?.dataset.cardStyle || 'obsidian',
+      moodStatus: document.querySelector('#profileMoodPicker .mood-pill.active')?.dataset.mood || '',
+      statusText: ($('profileStatusText')?.value || '').trim(),
+      location: ($('profileLocation')?.value || '').trim(),
+      socialLink: ($('profileSocialLink')?.value || '').trim(),
+      favoriteTitle: pendingFavoriteMovie?.title || '',
+      favoriteMovie: pendingFavoriteMovie,
+      favoriteQuote: ($('profileFavoriteQuote')?.value || '').trim(),
+      cinemaTag: document.querySelector('#profileCinemaTagPicker .style-opt-pill.active')?.dataset.cinemaTag || '',
+      favoriteGenres: getSelectedFavoriteGenres()
+    };
+    renderUserCardModal(draft, null);
+  });
+
+  $('changePasswordBtn')?.addEventListener('click', async () => {
+    const currentPassword = $('profileCurrentPassword')?.value || '';
+    const newPassword = $('profileNewPassword')?.value || '';
+    const confirmPassword = $('profileConfirmPassword')?.value || '';
+    if (!currentPassword) {
+      showToast('Введите текущий пароль');
+      return;
+    }
+    if (newPassword.length < 4) {
+      showToast('Новый пароль должен быть не менее 4 символов');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showToast('Пароли не совпадают');
+      return;
+    }
+    const btn = $('changePasswordBtn');
+    if (btn) btn.disabled = true;
+    try {
+      await api('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword })
+      });
+      if ($('profileCurrentPassword')) $('profileCurrentPassword').value = '';
+      if ($('profileNewPassword')) $('profileNewPassword').value = '';
+      if ($('profileConfirmPassword')) $('profileConfirmPassword').value = '';
+      if ($('profileSecurityDetails')) $('profileSecurityDetails').open = false;
+      showToast('Пароль успешно обновлён');
+    } catch (err) {
+      showToast(err.message || 'Не удалось обновить пароль');
+    } finally {
+      if (btn) btn.disabled = false;
     }
   });
 
@@ -2480,12 +3292,16 @@
     if (!sw) return;
     document.querySelectorAll('#profileColorPicker .color-swatch').forEach(b => b.classList.remove('selected'));
     sw.classList.add('selected');
-    $('profileBigAvatar').style.background = sw.dataset.color;
-    const heroCard = document.querySelector('#ptab-profile .profile-hero-card');
-    if (heroCard) {
-      const c = sw.dataset.color || '#22c55e';
-      heroCard.style.setProperty('--profile-accent', (c === '#18181b' || c === '#27272a') ? '#22c55e' : c);
+    const customWrap = $('profileCustomColorInput')?.closest('.color-custom-wrap');
+    if (customWrap) customWrap.classList.remove('selected');
+    if ($('profileCustomColorInput') && /^#[0-9a-f]{6}$/i.test(sw.dataset.color || '')) {
+      $('profileCustomColorInput').value = sw.dataset.color;
     }
+    if ($('profileCustomColorHex') && sw.dataset.color) {
+      $('profileCustomColorHex').textContent = sw.dataset.color.toUpperCase();
+    }
+    $('profileBigAvatar').style.background = sw.dataset.color;
+    syncProfileColorChrome(sw.dataset.color || '#00e676');
   });
 
   document.querySelectorAll('.auth-tab').forEach(tab => {
@@ -2528,14 +3344,19 @@
     const username = $('authUsername').value.trim();
     const password = $('authPassword').value;
     const displayName = $('authDisplayName').value.trim();
-    const selectedAv = document.querySelector('#registerAvatarPicker .av-pick.selected')?.dataset.av || '🦊';
+    const initialAv = (displayName || username || 'U').trim().charAt(0).toUpperCase() || 'U';
 
     try {
       const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+      const bodyPayload = authMode === 'register'
+        ? { username, password, displayName, avatar: initialAv, avatarUrl: pendingRegisterAvatarUrl || '' }
+        : { username, password };
       const data = await api(endpoint, {
         method: 'POST',
-        body: JSON.stringify({ username, password, displayName, avatar: selectedAv })
+        body: JSON.stringify(bodyPayload)
       });
+      pendingRegisterAvatarUrl = '';
+      syncRegisterAvatarPreview();
       applyServerUserData(data);
       closeModal('authModal');
       showToast(`Привет, ${state.user.displayName}!`);
@@ -2565,11 +3386,22 @@
     const submitBtn = $('profileForm')?.querySelector('button[type="submit"]');
     if (submitBtn) submitBtn.disabled = true;
     const displayName = $('profileDisplayName').value.trim();
+    const username = ($('profileUsernameInput')?.value || '').trim().toLowerCase();
     const bio = $('profileBio').value.trim();
-    const avatar = document.querySelector('#profileAvatarPicker .av-pick.selected')?.dataset.av || state.user.avatar;
-    const color = document.querySelector('#profileColorPicker .color-swatch.selected')?.dataset.color || state.user.color || '#22c55e';
-    const selectedBannerPreset = document.querySelector('#profileBannerPicker .banner-preset-swatch.selected')?.dataset.bannerPreset || (pendingBannerUrl ? 'custom' : (state.user?.bannerPreset || 'obsidian'));
+    const location = ($('profileLocation')?.value || '').trim().slice(0, 36);
+    const socialLink = ($('profileSocialLink')?.value || '').trim().slice(0, 80);
+    const favoriteTitle = (pendingFavoriteMovie?.title || '').trim().slice(0, 60);
+    const favoriteMovie = pendingFavoriteMovie || null;
+    const favoriteQuote = ($('profileFavoriteQuote')?.value || '').trim().slice(0, 110);
+    const cinemaTag = document.querySelector('#profileCinemaTagPicker .style-opt-pill.active')?.dataset.cinemaTag || '';
+    const avatar = (displayName || username || state.user.username || 'U').charAt(0).toUpperCase();
+    const color = getActiveProfileColor();
+    const selectedBannerPreset = document.querySelector('#profileBannerPicker .banner-preset-swatch.selected')?.dataset.bannerPreset || (pendingBannerUrl ? 'custom' : (state.user?.bannerPreset || 'adaptive'));
+    const bannerPosition = document.querySelector('#profileBannerPosPicker .fine-pill.active')?.dataset.bannerPos || 'center';
+    const bannerOverlay = document.querySelector('#profileBannerOverlayPicker .fine-pill.active')?.dataset.bannerOverlay || 'medium';
     const avatarFrame = document.querySelector('#profileFramePicker .frame-opt-btn.selected')?.dataset.avatarFrame || 'none';
+    const nameStyle = document.querySelector('#profileNameStylePicker .style-opt-pill.active')?.dataset.nameStyle || 'gradient';
+    const cardStyle = document.querySelector('#profileCardStylePicker .card-mat-btn.active')?.dataset.cardStyle || 'obsidian';
     const moodStatus = document.querySelector('#profileMoodPicker .mood-pill.active')?.dataset.mood || '';
     const statusText = ($('profileStatusText')?.value || '').trim().slice(0, 48);
     const accentTheme = document.querySelector('#profileAccentPicker .accent-theme-btn.active')?.dataset.accentTheme || localStorage.getItem(ACCENT_THEME_KEY) || 'emerald';
@@ -2577,12 +3409,23 @@
     const showcasePrivacy = document.querySelector('#profilePrivacyGrid .proxy-opt-btn.active')?.dataset.privacy || 'everyone';
 
     const payload = {
+      username,
       displayName,
       bio,
+      location,
+      socialLink,
+      favoriteTitle,
+      favoriteMovie,
+      favoriteQuote,
+      cinemaTag,
       avatar,
       color,
       bannerPreset: pendingBannerUrl ? 'custom' : selectedBannerPreset,
+      bannerPosition,
+      bannerOverlay,
       avatarFrame,
+      nameStyle,
+      cardStyle,
       moodStatus,
       statusText,
       accentTheme,
@@ -2600,9 +3443,19 @@
     saveLocalProfilePrefs({
       bannerPreset: payload.bannerPreset,
       bannerUrl: pendingBannerUrl !== null ? pendingBannerUrl : (state.user?.bannerUrl || ''),
+      bannerPosition,
+      bannerOverlay,
       avatarFrame,
+      nameStyle,
+      cardStyle,
       moodStatus,
       statusText,
+      location,
+      socialLink,
+      favoriteTitle,
+      favoriteMovie,
+      favoriteQuote,
+      cinemaTag,
       accentTheme,
       favoriteGenres,
       showcasePrivacy
@@ -2630,7 +3483,120 @@
     }
   });
 
-  // Public User Card Modal (inspect any user's profile & stats)
+  // Public User Card Modal (inspect any user's profile & stats OR preview own draft)
+  function renderUserCardModal(u, tasteMatch = null) {
+    if (!u) return;
+    const cardStyle = u.cardStyle || 'obsidian';
+    if ($('ucCardStudio')) {
+      $('ucCardStudio').dataset.cardStyle = cardStyle;
+      $('ucCardStudio').classList.remove('is-flipped');
+      applyProfileChromaticVars($('ucCardStudio'), u.color || '#00e676');
+      bindInteractivePassScene('ucCardStudio', 'ucFlipFrontBtn', 'ucFlipBackBtn', 'ucCopyPassCodeBtn', 'ucPassCode');
+    }
+    populatePassBack('uc', u, cardStyle, String(u.cinemaTag || '').trim());
+    applyBannerElement($('ucCoverBanner'), u.bannerPreset || 'adaptive', u.bannerUrl || '', u.bannerPosition || 'center', u.bannerOverlay || 'medium');
+    setAvatarElement($('ucAvatar'), u);
+    $('ucDisplayName').textContent = u.displayName || u.username || 'Пользователь';
+    $('ucDisplayName').dataset.nameStyle = u.nameStyle || 'gradient';
+    $('ucUsername').textContent = `@${u.username || 'user'}`;
+    if ($('ucCinemaTagBadge')) {
+      const cTag = String(u.cinemaTag || '').trim();
+      $('ucCinemaTagBadge').textContent = cTag;
+      $('ucCinemaTagBadge').classList.toggle('hidden', !cTag);
+    }
+    const ucLoc = $('ucLocation');
+    if (ucLoc) {
+      const loc = String(u.location || '').trim();
+      ucLoc.textContent = loc;
+      ucLoc.classList.toggle('hidden', !loc);
+    }
+    const ucSoc = $('ucSocialLink');
+    if (ucSoc) {
+      const rawSoc = String(u.socialLink || '').trim();
+      const href = formatSocialHref(rawSoc);
+      if (rawSoc && href) {
+        ucSoc.textContent = rawSoc.replace(/^https?:\/\/(?:www\.)?/i, '');
+        ucSoc.href = href;
+        ucSoc.classList.remove('hidden');
+      } else {
+        ucSoc.textContent = '';
+        ucSoc.removeAttribute('href');
+        ucSoc.classList.add('hidden');
+      }
+    }
+    updateProfileMoodBadgeEl($('ucMoodBadge'), u.moodStatus || '', u.statusText || '');
+    $('ucBio').textContent = u.bio || 'Участник oulo';
+    const ucFavMov = normalizeFavMovieObj(u.favoriteMovie);
+    renderCinemaTicketShowcase('uc', ucFavMov, u.favoriteTitle || '', u.favoriteQuote || '');
+    const ucTicket = $('ucCinemaTicket');
+    if (ucTicket) {
+      ucTicket.classList.toggle('clickable', Boolean(ucFavMov && ucFavMov.id));
+      ucTicket.onclick = (ucFavMov && ucFavMov.id) ? () => {
+        $('userCardModal').classList.add('hidden');
+        openMovieModal(ucFavMov);
+      } : null;
+    }
+
+    const fgEl = $('ucFavGenres');
+    if (fgEl) {
+      const genres = Array.isArray(u.favoriteGenres) ? u.favoriteGenres.filter(Boolean) : [];
+      if (genres.length > 0) {
+        fgEl.innerHTML = genres.map(g => `<span class="uc-genre-tag">${esc(g)}</span>`).join('');
+        fgEl.classList.remove('hidden');
+      } else {
+        fgEl.innerHTML = '';
+        fgEl.classList.add('hidden');
+      }
+    }
+    const st = u.stats || {};
+
+    const tmBox = $('ucTasteMatchBox');
+    if (tmBox) {
+      const tm = tasteMatch;
+      if (tm && (tm.matchPercent > 0 || (tm.theirBookmarks && tm.theirBookmarks.length > 0))) {
+        tmBox.classList.remove('hidden');
+        const sharedList = (tm.sharedMovies && tm.sharedMovies.length > 0) ? tm.sharedMovies : (tm.theirBookmarks || []).slice(0, 6);
+        const sharedLabel = (tm.sharedMovies && tm.sharedMovies.length > 0)
+          ? `Общие фильмы (${tm.sharedMovies.length}):`
+          : 'В закладках:';
+        tmBox.innerHTML = `
+          <div class="taste-match-header">
+            <span>Совпадение вкусов</span>
+            <span class="taste-match-pct">${tm.matchPercent || 0}%</span>
+          </div>
+          <div class="taste-match-bar">
+            <div class="taste-match-fill" style="width:${Math.max(6, tm.matchPercent || 0)}%"></div>
+          </div>
+          ${sharedList.length ? `
+            <div style="font-size:0.72rem;color:var(--text-muted);margin-top:8px;">${esc(sharedLabel)}</div>
+            <div class="taste-shared-strip">
+              ${sharedList.map((m, idx) => `<button type="button" class="taste-shared-chip" data-tm-idx="${idx}">${esc(m.title)}</button>`).join('')}
+            </div>
+          ` : ''}
+        `;
+        tmBox.querySelectorAll('[data-tm-idx]').forEach(btn => {
+          btn.onclick = () => {
+            const mv = sharedList[Number(btn.dataset.tmIdx)];
+            if (mv) {
+              $('userCardModal').classList.add('hidden');
+              openMovieModal(mv);
+            }
+          };
+        });
+      } else {
+        tmBox.classList.add('hidden');
+        tmBox.innerHTML = '';
+      }
+    }
+
+    $('ucStatsGrid').innerHTML = `
+      <div class="stat-card"><div class="stat-val">${(st.moviesWatched || 0) + (st.episodesWatched || 0)}</div><div class="stat-label">Просмотрено</div></div>
+      <div class="stat-card"><div class="stat-val">${esc(formatWatchTime(st.watchSeconds || 0))}</div><div class="stat-label">Время</div></div>
+      <div class="stat-card"><div class="stat-val">${st.friendsCount || 0}</div><div class="stat-label">Друзья</div></div>
+    `;
+    $('userCardModal').classList.remove('hidden');
+  }
+
   async function openUserCard(userId) {
     if (!userId) return;
     if (state.user && userId === state.user.id) {
@@ -2639,72 +3605,8 @@
     }
     try {
       const data = await api(`/api/users/${encodeURIComponent(userId)}`);
-      const u = data.user;
-      if (!u) return;
-      applyBannerElement($('ucCoverBanner'), u.bannerPreset || 'obsidian', u.bannerUrl || '');
-      setAvatarElement($('ucAvatar'), u, '🦊');
-      $('ucDisplayName').textContent = u.displayName;
-      $('ucUsername').textContent = `@${u.username}`;
-      updateProfileMoodBadgeEl($('ucMoodBadge'), u.moodStatus || '', u.statusText || '');
-      $('ucBio').textContent = u.bio || 'Участник oulo';
-      const fgEl = $('ucFavGenres');
-      if (fgEl) {
-        const genres = Array.isArray(u.favoriteGenres) ? u.favoriteGenres.filter(Boolean) : [];
-        if (genres.length > 0) {
-          fgEl.innerHTML = genres.map(g => `<span class="uc-genre-tag">${esc(g)}</span>`).join('');
-          fgEl.classList.remove('hidden');
-        } else {
-          fgEl.innerHTML = '';
-          fgEl.classList.add('hidden');
-        }
-      }
-      const st = u.stats || {};
-
-      const tmBox = $('ucTasteMatchBox');
-      if (tmBox) {
-        const tm = data.tasteMatch;
-        if (tm && (tm.matchPercent > 0 || (tm.theirBookmarks && tm.theirBookmarks.length > 0))) {
-          tmBox.classList.remove('hidden');
-          const sharedList = (tm.sharedMovies && tm.sharedMovies.length > 0) ? tm.sharedMovies : (tm.theirBookmarks || []).slice(0, 6);
-          const sharedLabel = (tm.sharedMovies && tm.sharedMovies.length > 0)
-            ? `Общие фильмы (${tm.sharedMovies.length}):`
-            : 'В закладках:';
-          tmBox.innerHTML = `
-            <div class="taste-match-header">
-              <span>Совпадение вкусов</span>
-              <span class="taste-match-pct">${tm.matchPercent || 0}%</span>
-            </div>
-            <div class="taste-match-bar">
-              <div class="taste-match-fill" style="width:${Math.max(6, tm.matchPercent || 0)}%"></div>
-            </div>
-            ${sharedList.length ? `
-              <div style="font-size:0.72rem;color:var(--text-muted);margin-top:8px;">${esc(sharedLabel)}</div>
-              <div class="taste-shared-strip">
-                ${sharedList.map((m, idx) => `<button type="button" class="taste-shared-chip" data-tm-idx="${idx}">${esc(m.title)}</button>`).join('')}
-              </div>
-            ` : ''}
-          `;
-          tmBox.querySelectorAll('[data-tm-idx]').forEach(btn => {
-            btn.onclick = () => {
-              const mv = sharedList[Number(btn.dataset.tmIdx)];
-              if (mv) {
-                $('userCardModal').classList.add('hidden');
-                openMovieModal(mv);
-              }
-            };
-          });
-        } else {
-          tmBox.classList.add('hidden');
-          tmBox.innerHTML = '';
-        }
-      }
-
-      $('ucStatsGrid').innerHTML = `
-        <div class="stat-card"><div class="stat-val">${(st.moviesWatched || 0) + (st.episodesWatched || 0)}</div><div class="stat-label">Просмотрено</div></div>
-        <div class="stat-card"><div class="stat-val">${esc(formatWatchTime(st.watchSeconds || 0))}</div><div class="stat-label">Время</div></div>
-        <div class="stat-card"><div class="stat-val">${st.friendsCount || 0}</div><div class="stat-label">Друзья</div></div>
-      `;
-      $('userCardModal').classList.remove('hidden');
+      if (!data.user) return;
+      renderUserCardModal(data.user, data.tasteMatch);
     } catch {}
   }
 
@@ -6373,6 +7275,7 @@
   function destroyPlayers() {
     clearPlayerSubtitles();
     if (window.__ouloFxEngine) window.__ouloFxEngine.clearTrack();
+    if (typeof resetTimelinePreviewEngine === 'function') resetTimelinePreviewEngine();
     state.loadedStreamKey = '';
     if (state.hls) {
       try { state.hls.destroy(); } catch {}
@@ -7048,14 +7951,14 @@
       });
       if (!isHeartbeat && data.actor) {
         showSyncBadge(`${data.actor.displayName} нажал(а) Play`);
-        showTvCenterFeedback('▶️', 'Воспроизведение');
+        showTvCenterFeedback('play', 'Воспроизведение');
       }
     } else if (!data.playing && !mainVideo.paused && !isHeartbeat) {
       mainVideo.pause();
       updateTvOsdUi(true);
       if (data.actor) {
         showSyncBadge(`${data.actor.displayName} поставил(а) на паузу`);
-        showTvCenterFeedback('⏸️', 'Пауза');
+        showTvCenterFeedback('pause', 'Пауза');
       }
     }
 
@@ -7204,7 +8107,7 @@
     const curSec = Math.floor(cur);
     const durSec = Math.floor(dur);
 
-    if (force || curSec !== osdCache.curSec || durSec !== osdCache.durSec) {
+    if ((force || curSec !== osdCache.curSec || durSec !== osdCache.durSec) && !isTimelineScrubbing) {
       osdCache.curSec = curSec;
       osdCache.durSec = durSec;
       const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
@@ -7221,8 +8124,8 @@
     if (force || isPaused !== osdCache.paused) {
       osdCache.paused = isPaused;
       if ($('tvPlayPauseIcon')) $('tvPlayPauseIcon').innerHTML = isPaused ? SVG_PLAY : SVG_PAUSE;
-      if ($('tvRemoteStateBadge')) $('tvRemoteStateBadge').textContent = isPaused ? '⏸ Пауза' : '▶️ Идёт показ';
-      if ($('tvRemotePlayIcon')) $('tvRemotePlayIcon').textContent = isPaused ? '▶️' : '⏸️';
+      if ($('tvRemoteStateBadge')) $('tvRemoteStateBadge').textContent = isPaused ? 'Пауза' : 'Идёт показ';
+      if ($('tvRemotePlayIcon')) $('tvRemotePlayIcon').innerHTML = isPaused ? SVG_PLAY : SVG_PAUSE;
       if ($('tvRemotePlayLbl')) $('tvRemotePlayLbl').textContent = isPaused ? 'Плей' : 'Пауза';
     }
 
@@ -7302,18 +8205,18 @@
     wakeTvOsd();
     if (mainVideo.paused) {
       mainVideo.play().then(() => {
-        showTvCenterFeedback('▶️', 'Воспроизведение');
+        showTvCenterFeedback('play', 'Воспроизведение');
         updateTvOsdUi();
       }).catch(() => {
         mainVideo.muted = true;
         $('unmuteSyncBtn').classList.remove('hidden');
         mainVideo.play().catch(() => {});
-        showTvCenterFeedback('▶️', 'Воспроизведение');
+        showTvCenterFeedback('play', 'Воспроизведение');
         updateTvOsdUi();
       });
     } else {
       mainVideo.pause();
-      showTvCenterFeedback('⏸️', 'Пауза');
+      showTvCenterFeedback('pause', 'Пауза');
       updateTvOsdUi();
     }
   }
@@ -7330,7 +8233,7 @@
       try { mainVideo.currentTime = nextTime; } catch {}
     }
     const sign = deltaSec > 0 ? '+' : '';
-    showTvCenterFeedback(deltaSec > 0 ? '⏩' : '⏪', `${sign}${deltaSec} сек (${formatTvTime(nextTime)})`);
+    showTvCenterFeedback(deltaSec > 0 ? 'fwd' : 'rew', `${sign}${deltaSec} сек (${formatTvTime(nextTime)})`);
     updateTvOsdUi();
     emitPlayerSync('seek', { currentTime: nextTime, playing: !mainVideo.paused });
   }
@@ -7701,9 +8604,9 @@
 
     if (announce) {
       const meta = {
-        standard: { icon: '🔊', label: 'Звук: Стандарт' },
-        imax: { icon: '🎧', label: 'Звук: Кинозал 3D' },
-        night: { icon: '🌙', label: 'Звук: Ночной режим' }
+        standard: { icon: 'vol', label: 'Звук: Стандарт' },
+        imax: { icon: 'spatial', label: 'Звук: Кинозал 3D' },
+        night: { icon: 'night', label: 'Звук: Ночной режим' }
       }[currentAudioMode];
       if (state.currentView === 'room') {
         showTvCenterFeedback(meta.icon, meta.label);
@@ -7793,7 +8696,7 @@
     const pct = Math.round(nextVol * 100);
     const boostLabel = nextVol > 1 ? ' (Усиление)' : '';
     if (!(opts && opts.silentHud)) {
-      showTvCenterFeedback(nextVol === 0 ? '🔇' : (nextVol > 1 ? '📢' : '🔊'), nextVol === 0 ? 'Без звука' : `Громкость ${pct}%${boostLabel}`);
+      showTvCenterFeedback(nextVol === 0 ? 'mute' : (nextVol > 1 ? 'boost' : 'vol'), nextVol === 0 ? 'Без звука' : `Громкость ${pct}%${boostLabel}`);
     }
     updateTvOsdUi(true);
     updateProfilePlaybackUI();
@@ -7837,7 +8740,7 @@
       }
     }
     const pct = Math.round(currentVolumeMultiplier * 100);
-    showTvCenterFeedback(mainVideo.muted ? '🔇' : '🔊', mainVideo.muted ? 'Без звука' : `Звук ${pct}%`);
+    showTvCenterFeedback(mainVideo.muted ? 'mute' : 'vol', mainVideo.muted ? 'Без звука' : `Звук ${pct}%`);
     updateTvOsdUi(true);
     updateProfilePlaybackUI();
 
@@ -7860,17 +8763,17 @@
   function switchTvEpisode(deltaIdx) {
     const videos = state.z01?.videos || [];
     if (videos.length <= 1) {
-      showTvCenterFeedback('🎬', 'Одна серия / фильм');
+      showTvCenterFeedback('film', 'Одна серия / фильм');
       return;
     }
     const nextIdx = (state.z01.activeVideoIdx || 0) + deltaIdx;
     if (nextIdx < 0 || nextIdx >= videos.length) {
-      showTvCenterFeedback('🎬', deltaIdx > 0 ? 'Это последняя серия' : 'Это первая серия');
+      showTvCenterFeedback('film', deltaIdx > 0 ? 'Это последняя серия' : 'Это первая серия');
       return;
     }
     const item = videos[nextIdx];
     const epNum = item.episode || (nextIdx + 1);
-    showTvCenterFeedback(deltaIdx > 0 ? '⏭' : '⏮', `${epNum} серия`);
+    showTvCenterFeedback(deltaIdx > 0 ? 'next' : 'prev', `${epNum} серия`);
     selectZ01VideoItem(nextIdx, true);
   }
 
@@ -7965,7 +8868,7 @@
     const msg = state.tvMode
       ? (state.tvCinemaMode ? 'Полноэкранный TV-режим (Назад — выход)' : 'Обычный режим')
       : (state.tvCinemaMode ? 'Широкий экран (подведите курсор к краю для панелей)' : 'Обычный режим');
-    showTvCenterFeedback('📺', msg);
+    showTvCenterFeedback('screen', msg);
   }
 
   // Edge-hover reveal for top bar, right chat sidebar, and left nav in Wide Screen (tv-cinema-mode)
@@ -8073,8 +8976,8 @@
     }
     if ($('tvModeToggleBtn')) {
       $('tvModeToggleBtn').textContent = state.tvMode
-        ? '✅ Режим Smart TV включён (крупные кнопки + пульт)'
-        : '🖥️ Режим Smart TV (крупные кнопки для пульта)';
+        ? 'Режим Smart TV включён (крупные кнопки + пульт)'
+        : 'Режим Smart TV (крупные кнопки для пульта)';
     }
   }
   if (state.tvMode) setSmartTvMode(true);
@@ -8086,6 +8989,8 @@
   $('tvPrevEpBtn')?.addEventListener('click', (e) => { e.stopPropagation(); switchTvEpisode(-1); });
   $('tvNextEpBtn')?.addEventListener('click', (e) => { e.stopPropagation(); switchTvEpisode(1); });
   $('tvMuteBtn')?.addEventListener('click', (e) => { e.stopPropagation(); toggleTvMute(); });
+  // Active slider rail target for magnetic cursor lock during timeline/volume drag
+  var activeCursorDragSliderEl = null;
   // Bulletproof pointer-captured inline volume slider + mouse wheel inside OSD
   const tvVolSlider = $('tvVolumeSlider');
   const tvVolTrack = $('tvVolumeTrack');
@@ -8103,29 +9008,35 @@
       wakeTvOsd(false);
       setLocalVolume(ratio, false, { precise: true, silentHud: !showHud });
     };
-    tvVolSlider.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      draggingVol = true;
-      tvVolControl?.classList.add('is-dragging');
-      try { tvVolSlider.setPointerCapture(e.pointerId); } catch {}
-      applyVolumeFromClientX(e.clientX, true);
-    });
-    tvVolSlider.addEventListener('pointermove', (e) => {
+    const onVolWindowMove = (e) => {
       if (!draggingVol) return;
       e.preventDefault();
-      e.stopPropagation();
       applyVolumeFromClientX(e.clientX, false);
-    });
+    };
     const endVolDrag = (e) => {
       if (!draggingVol) return;
       draggingVol = false;
+      activeCursorDragSliderEl = null;
       tvVolControl?.classList.remove('is-dragging');
+      window.removeEventListener('pointermove', onVolWindowMove);
+      window.removeEventListener('pointerup', endVolDrag);
+      window.removeEventListener('pointercancel', endVolDrag);
       try { tvVolSlider.releasePointerCapture(e.pointerId); } catch {}
       applyVolumeFromClientX(e.clientX, true);
     };
-    tvVolSlider.addEventListener('pointerup', endVolDrag);
-    tvVolSlider.addEventListener('pointercancel', endVolDrag);
+    tvVolSlider.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.preventDefault();
+      e.stopPropagation();
+      draggingVol = true;
+      activeCursorDragSliderEl = tvVolTrack;
+      tvVolControl?.classList.add('is-dragging');
+      try { tvVolSlider.setPointerCapture(e.pointerId); } catch {}
+      window.addEventListener('pointermove', onVolWindowMove);
+      window.addEventListener('pointerup', endVolDrag);
+      window.addEventListener('pointercancel', endVolDrag);
+      applyVolumeFromClientX(e.clientX, true);
+    });
     tvVolSlider.addEventListener('click', (e) => { e.stopPropagation(); });
   }
   tvVolControl?.addEventListener('wheel', (e) => {
@@ -8151,20 +9062,305 @@
   });
 
   // Timeline click/scrub
-  $('tvTimelineBar')?.addEventListener('click', (e) => {
-    e.stopPropagation();
+  // ================= DRAG-SCRUBBING TIMELINE + LIVE VIDEO FRAME PREVIEW =================
+  var isTimelineScrubbing = false;
+  let timelineScrubTarget = 0;
+  let timelinePreviewVideo = null;
+  let timelinePreviewHls = null;
+  let timelinePreviewKey = '';
+  let timelinePreviewSeekTimer = null;
+  let timelinePreviewSeeking = false;
+  let timelinePreviewPendingSec = -1;
+  const timelinePreviewCache = new Map(); // bucketSec -> ImageBitmap / HTMLCanvasElement
+
+  function resetTimelinePreviewEngine(keepVisible = false) {
+    clearTimeout(timelinePreviewSeekTimer);
+    timelinePreviewSeekTimer = null;
+    timelinePreviewSeeking = false;
+    timelinePreviewPendingSec = -1;
+    timelinePreviewKey = '';
+    timelinePreviewCache.clear();
+    if (timelinePreviewHls) {
+      try { timelinePreviewHls.destroy(); } catch {}
+      timelinePreviewHls = null;
+    }
+    if (timelinePreviewVideo) {
+      try {
+        timelinePreviewVideo.pause();
+        timelinePreviewVideo.removeAttribute('src');
+        timelinePreviewVideo.load();
+      } catch {}
+    }
+    const prevEl = $('tvTimelinePreview');
+    if (prevEl) {
+      prevEl.classList.remove('has-frame');
+      if (!keepVisible) prevEl.classList.remove('visible');
+    }
+  }
+
+  function ensureTimelinePreviewSource() {
+    const media = state.room?.media;
+    if (media && (media.streamType === 'youtube' || media.youtubeId)) return false;
+    const hlsActiveUrl = state.hls && typeof state.hls.url === 'string' ? state.hls.url : '';
+    const liveSrc = (mainVideo && mainVideo.currentSrc && !mainVideo.currentSrc.startsWith('blob:')) ? mainVideo.currentSrc : '';
+    const url = hlsActiveUrl || pickStreamUrl(media) || liveSrc;
+    if (!url) return false;
+    if (timelinePreviewKey === url && timelinePreviewVideo) return true;
+
+    resetTimelinePreviewEngine(true);
+    timelinePreviewKey = url;
+
+    if (!timelinePreviewVideo) {
+      const pv = document.createElement('video');
+      pv.muted = true;
+      pv.playsInline = true;
+      pv.preload = 'metadata';
+      pv.crossOrigin = 'anonymous';
+      pv.addEventListener('seeked', () => {
+        timelinePreviewSeeking = false;
+        const canvas = $('tvTimelinePreviewCanvas');
+        const prevEl = $('tvTimelinePreview');
+        if (canvas && pv.videoWidth > 0 && pv.videoHeight > 0) {
+          const ctx = canvas.getContext('2d', { alpha: false });
+          if (ctx) {
+            try {
+              ctx.drawImage(pv, 0, 0, canvas.width, canvas.height);
+              if (prevEl) prevEl.classList.add('has-frame');
+              const bucket = Math.floor((pv.currentTime || 0) / 5);
+              if (timelinePreviewCache.size >= 60) {
+                timelinePreviewCache.delete(timelinePreviewCache.keys().next().value);
+              }
+              const snap = document.createElement('canvas');
+              snap.width = canvas.width;
+              snap.height = canvas.height;
+              const sctx = snap.getContext('2d', { alpha: false });
+              if (sctx) {
+                sctx.drawImage(canvas, 0, 0);
+                timelinePreviewCache.set(bucket, snap);
+              }
+            } catch {}
+          }
+        }
+        if (timelinePreviewPendingSec >= 0) {
+          const nextSec = timelinePreviewPendingSec;
+          timelinePreviewPendingSec = -1;
+          seekTimelinePreviewNow(nextSec);
+        }
+      });
+      timelinePreviewVideo = pv;
+    }
+
+    const isHls = (media && media.streamType === 'hls') || Boolean(hlsActiveUrl) || /\.m3u8?(\?|$)|\/manifests\/|manifest\.php/i.test(url);
+    const isSameOrigin = url.startsWith('/') || url.startsWith(window.location.origin);
+    if (isSameOrigin) timelinePreviewVideo.setAttribute('crossorigin', 'anonymous');
+    else timelinePreviewVideo.removeAttribute('crossorigin');
+
+    if (isHls && window.Hls && window.Hls.isSupported()) {
+      const phls = new window.Hls({
+        enableWorker: true,
+        autoStartLoad: false,
+        maxBufferLength: 2,
+        maxMaxBufferLength: 4,
+        backBufferLength: 0,
+        startLevel: 0 // lowest resolution level for instant lightweight thumbnails!
+      });
+      phls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+        if (timelinePreviewPendingSec >= 0) {
+          const nextSec = timelinePreviewPendingSec;
+          timelinePreviewPendingSec = -1;
+          seekTimelinePreviewNow(nextSec);
+        }
+      });
+      phls.loadSource(url);
+      phls.attachMedia(timelinePreviewVideo);
+      timelinePreviewHls = phls;
+    } else {
+      timelinePreviewVideo.src = url;
+      timelinePreviewVideo.addEventListener('loadedmetadata', () => {
+        if (timelinePreviewPendingSec >= 0) {
+          const nextSec = timelinePreviewPendingSec;
+          timelinePreviewPendingSec = -1;
+          seekTimelinePreviewNow(nextSec);
+        }
+      }, { once: true });
+      try { timelinePreviewVideo.load(); } catch {}
+    }
+    return true;
+  }
+
+  function seekTimelinePreviewNow(targetSec) {
+    if (!timelinePreviewVideo || !isFinite(targetSec)) return;
+    if (timelinePreviewHls) {
+      if (!timelinePreviewHls.levels || !timelinePreviewHls.levels.length) {
+        timelinePreviewPendingSec = targetSec;
+        return;
+      }
+      try { timelinePreviewHls.startLoad(Math.max(0, targetSec)); } catch {}
+    } else if (timelinePreviewVideo.readyState < 1) {
+      timelinePreviewPendingSec = targetSec;
+      return;
+    }
+    if (timelinePreviewSeeking) {
+      timelinePreviewPendingSec = targetSec;
+      return;
+    }
+    timelinePreviewSeeking = true;
+    try {
+      timelinePreviewVideo.currentTime = Math.max(0, targetSec);
+    } catch {
+      timelinePreviewSeeking = false;
+    }
+  }
+
+  function requestTimelineFramePreview(targetSec) {
+    const prevEl = $('tvTimelinePreview');
+    const canvas = $('tvTimelinePreviewCanvas');
+    if (!prevEl || !canvas) return;
+
+    // 1. Instant 0ms cache hit if user already hovered near this timestamp!
+    const bucket = Math.floor(targetSec / 5);
+    const cached = timelinePreviewCache.get(bucket);
+    if (cached) {
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (ctx) {
+        ctx.drawImage(cached, 0, 0);
+        prevEl.classList.add('has-frame');
+      }
+      return;
+    }
+
+    // 2. If hovering within ±2s of current live playback position, snapshot mainVideo immediately (0 bytes!)
+    if (mainVideo && mainVideo.readyState >= 2 && Math.abs((mainVideo.currentTime || 0) - targetSec) <= 2.5) {
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (ctx) {
+        try {
+          ctx.drawImage(mainVideo, 0, 0, canvas.width, canvas.height);
+          prevEl.classList.add('has-frame');
+          return;
+        } catch {}
+      }
+    }
+
+    // 3. Debounced lightweight hidden preview seek
+    if (!ensureTimelinePreviewSource()) return;
+    clearTimeout(timelinePreviewSeekTimer);
+    timelinePreviewSeekTimer = setTimeout(() => {
+      timelinePreviewSeekTimer = null;
+      seekTimelinePreviewNow(targetSec);
+    }, 150);
+  }
+
+  (function initTimelineScrubAndPreview() {
     const bar = $('tvTimelineBar');
-    const dur = mainVideo.duration;
-    if (!bar || !dur || !isFinite(dur)) return;
-    const rect = bar.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const prevTime = mainVideo.currentTime || 0;
-    const target = ratio * dur;
-    try { mainVideo.currentTime = target; } catch {}
-    showTvCenterFeedback(target < prevTime ? '⏪' : '⏩', formatTvTime(target));
-    updateTvOsdUi();
-    emitPlayerSync('seek', { currentTime: target, playing: !mainVideo.paused });
-  });
+    if (!bar) return;
+
+    function calcTimelineRatio(clientX) {
+      const rect = bar.getBoundingClientRect();
+      if (!rect.width) return { ratio: 0, px: 0, width: 0 };
+      const px = Math.max(0, Math.min(rect.width, clientX - rect.left));
+      return { ratio: px / rect.width, px, width: rect.width };
+    }
+
+    function updatePreviewPopup(clientX) {
+      const dur = mainVideo.duration;
+      if (!dur || !isFinite(dur) || dur <= 0) return null;
+      const { ratio, px, width } = calcTimelineRatio(clientX);
+      const targetSec = ratio * dur;
+      const hoverEl = $('tvTimelineHover');
+      if (hoverEl) hoverEl.style.width = `${(ratio * 100).toFixed(2)}%`;
+
+      const prevEl = $('tvTimelinePreview');
+      const timeEl = $('tvTimelinePreviewTime');
+      if (prevEl && timeEl) {
+        timeEl.textContent = formatTvTime(targetSec);
+        const halfW = 84;
+        const clampedPx = Math.max(halfW, Math.min(width - halfW, px));
+        prevEl.style.left = `${clampedPx.toFixed(1)}px`;
+        prevEl.classList.add('visible');
+      }
+      requestTimelineFramePreview(targetSec);
+      return { ratio, targetSec };
+    }
+
+    function hidePreviewPopup() {
+      const prevEl = $('tvTimelinePreview');
+      const hoverEl = $('tvTimelineHover');
+      if (prevEl) prevEl.classList.remove('visible');
+      if (hoverEl) hoverEl.style.width = '0%';
+      clearTimeout(timelinePreviewSeekTimer);
+      timelinePreviewSeekTimer = null;
+    }
+
+    const onWindowDragMove = (e) => {
+      if (!isTimelineScrubbing) return;
+      const info = updatePreviewPopup(e.clientX);
+      if (!info) return;
+      e.preventDefault();
+      timelineScrubTarget = info.targetSec;
+      const pct = (info.ratio * 100).toFixed(2) + '%';
+      if ($('tvTimelineFill')) $('tvTimelineFill').style.width = pct;
+      if ($('tvTimelineThumb')) $('tvTimelineThumb').style.left = pct;
+      if ($('tvTimeCurrent')) $('tvTimeCurrent').textContent = formatTvTime(info.targetSec);
+      wakeTvOsd(false);
+    };
+
+    const finishScrub = (e) => {
+      if (!isTimelineScrubbing) return;
+      isTimelineScrubbing = false;
+      activeCursorDragSliderEl = null;
+      bar.classList.remove('is-scrubbing');
+      window.removeEventListener('pointermove', onWindowDragMove);
+      window.removeEventListener('pointerup', finishScrub);
+      window.removeEventListener('pointercancel', finishScrub);
+      try { bar.releasePointerCapture(e.pointerId); } catch {}
+      const dur = mainVideo.duration;
+      if (dur && isFinite(dur) && dur > 0) {
+        const info = calcTimelineRatio(e.clientX);
+        const prevTime = mainVideo.currentTime || 0;
+        const target = Math.max(0, Math.min(dur - 0.2, isFinite(info.ratio) ? info.ratio * dur : timelineScrubTarget));
+        try { mainVideo.currentTime = target; } catch {}
+        showTvCenterFeedback(target < prevTime ? 'rew' : 'fwd', formatTvTime(target));
+        updateTvOsdUi(true);
+        emitPlayerSync('seek', { currentTime: target, playing: !mainVideo.paused });
+      }
+      if (!bar.matches(':hover')) hidePreviewPopup();
+    };
+
+    bar.addEventListener('pointermove', (e) => {
+      if (isTimelineScrubbing) return;
+      updatePreviewPopup(e.clientX);
+    });
+
+    bar.addEventListener('pointerleave', () => {
+      if (!isTimelineScrubbing) hidePreviewPopup();
+    });
+
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      const dur = mainVideo.duration;
+      if (!dur || !isFinite(dur) || dur <= 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+      isTimelineScrubbing = true;
+      activeCursorDragSliderEl = bar;
+      bar.classList.add('is-scrubbing');
+      try { bar.setPointerCapture(e.pointerId); } catch {}
+      window.addEventListener('pointermove', onWindowDragMove);
+      window.addEventListener('pointerup', finishScrub);
+      window.addEventListener('pointercancel', finishScrub);
+      const info = updatePreviewPopup(e.clientX);
+      if (info) {
+        timelineScrubTarget = info.targetSec;
+        const pct = (info.ratio * 100).toFixed(2) + '%';
+        if ($('tvTimelineFill')) $('tvTimelineFill').style.width = pct;
+        if ($('tvTimelineThumb')) $('tvTimelineThumb').style.left = pct;
+        if ($('tvTimeCurrent')) $('tvTimeCurrent').textContent = formatTvTime(info.targetSec);
+      }
+      wakeTvOsd(false);
+    });
+
+    bar.addEventListener('click', (e) => e.stopPropagation());
+  })();
 
   // Wake OSD on real pointer movement inside playerWrapper or fullscreen, and auto-hide smoothly when idle
   let lastOsdMoveAt = 0;
@@ -9755,7 +10951,7 @@
 
   socket.on('room:invite_received', ({ from, room }) => {
     triggerAppNotification({
-      title: `${from.displayName} зовёт в комнату! 🍿`,
+      title: `${from.displayName} зовёт в комнату`,
       body: `Смотреть вместе: «${room.mediaTitle}»`,
       user: from,
       kind: 'invite',
@@ -9838,7 +11034,7 @@
       html += `
         <div class="composer-item">
           <div class="composer-item-left">
-            <span>✏️</span>
+            <svg class="composer-ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
             <div class="composer-text"><strong>Редактирование</strong>: ${esc(c.editingMsg.text || '')}</div>
           </div>
           <button type="button" class="composer-cancel-btn" data-clear-edit="${esc(target)}">✕</button>
@@ -9848,8 +11044,8 @@
       html += `
         <div class="composer-item">
           <div class="composer-item-left">
-            <span>↩️</span>
-            <div class="composer-text"><strong>${esc(c.replyTo.senderName)}</strong>: ${esc(c.replyTo.text || '📷 Фотография')}</div>
+            <svg class="composer-ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
+            <div class="composer-text"><strong>${esc(c.replyTo.senderName)}</strong>: ${esc(c.replyTo.text || 'Фотография')}</div>
           </div>
           <button type="button" class="composer-cancel-btn" data-clear-reply="${esc(target)}">✕</button>
         </div>
@@ -9860,11 +11056,11 @@
         <div class="composer-item">
           <div class="composer-item-left">
             <img class="composer-thumb" src="${esc(c.imageUrl)}" alt="" />
-            <div class="composer-text">${c.viewOnce ? '🔥 <strong>Одноразовое фото</strong> (исчезнет после просмотра)' : '📷 <strong>Фотография</strong>'}</div>
+            <div class="composer-text">${c.viewOnce ? '<strong>Одноразовое фото</strong> (исчезнет после просмотра)' : '<strong>Фотография</strong>'}</div>
           </div>
           <div style="display:flex;align-items:center;gap:6px;">
-            <button type="button" class="composer-viewonce-btn ${c.viewOnce ? 'active' : ''}" data-toggle-viewonce="${esc(target)}" title="Одноразовое фото (как в Telegram)">
-              ${c.viewOnce ? '🔥 1 просмотр' : '1️⃣ 1 раз'}
+            <button type="button" class="composer-viewonce-btn ${c.viewOnce ? 'active' : ''}" data-toggle-viewonce="${esc(target)}" title="Одноразовое фото">
+              ${c.viewOnce ? '1 просмотр' : '1 раз'}
             </button>
             <button type="button" class="composer-cancel-btn" data-clear-photo="${esc(target)}">✕</button>
           </div>
@@ -9909,7 +11105,7 @@
     c.replyTo = {
       id: msg.id,
       senderName,
-      text: msg.text || (msg.viewOnce ? '🔥 Одноразовое фото' : (msg.hasPhoto || msg.hasImage || msg.imageUrl ? '📷 Фотография' : '')),
+      text: msg.text || (msg.viewOnce ? 'Одноразовое фото' : (msg.hasPhoto || msg.hasImage || msg.imageUrl ? 'Фотография' : '')),
       hasPhoto: !!(msg.hasPhoto || msg.hasImage || msg.imageUrl)
     };
     renderComposerBar(target);
@@ -9982,7 +11178,7 @@
     const uid = msg.fromId || msg.user?.id || '';
     const isSender = state.user && uid === state.user.id;
     if (msg.viewed) {
-      showToast('💨 Фотография уже была просмотрена и удалена');
+      showToast('Фотография уже была просмотрена и удалена');
       return;
     }
     if (isSender && contextType === 'dm') {
@@ -10211,7 +11407,7 @@
       html += `
         <div class="msg-reply-quote" data-scroll-msg="${esc(msg.replyTo.id)}">
           <div class="msg-reply-author">${esc(msg.replyTo.senderName || 'Сообщение')}</div>
-          <div class="msg-reply-text">${esc(msg.replyTo.text || '📷 Фотография')}</div>
+          <div class="msg-reply-text">${esc(msg.replyTo.text || 'Фотография')}</div>
         </div>
       `;
     }
@@ -10220,7 +11416,7 @@
       if (msg.viewed) {
         html += `
           <div class="tg-viewonce-card viewed">
-            <div class="tg-viewonce-icon">💨</div>
+            <div class="tg-viewonce-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><line x1="1" y1="1" x2="23" y2="23"/></svg></div>
             <div class="tg-viewonce-info">
               <div class="tg-viewonce-title">Фотография</div>
               <div class="tg-viewonce-sub">Просмотрено</div>
@@ -10629,7 +11825,7 @@
           if (state.user && m.fromId !== state.user.id && !notifiedDmIds.has(m.id)) {
             notifiedDmIds.add(m.id);
             const friend = state.friends.find(x => x.id === friendId) || m.sender || { id: friendId, displayName: 'Друг' };
-            const preview = m.text || (m.viewOnce ? '💣 Одноразовое фото' : '📷 Фотография');
+            const preview = m.text || (m.viewOnce ? 'Одноразовое фото' : 'Фотография');
             triggerAppNotification({
               title: friend.displayName || 'Друг',
               body: preview,
@@ -10912,7 +12108,7 @@
     if (!overlay) return;
     const pill = document.createElement('div');
     pill.className = 'vchat-pill';
-    const preview = msg.text || (msg.viewOnce ? '💣 Одноразовое фото' : '📷 Фото');
+    const preview = msg.text || (msg.viewOnce ? 'Одноразовое фото' : 'Фото');
     pill.innerHTML = `<strong>${esc(msg.user.displayName)}:</strong> <span>${esc(preview)}</span>`;
     overlay.appendChild(pill);
     while (overlay.children.length > 3) {
@@ -10946,7 +12142,7 @@
             badge.classList.remove('hidden');
           }
         }
-        const preview = msg.text || (msg.viewOnce ? '🔥 Одноразовое фото' : '📷 Фотография');
+        const preview = msg.text || (msg.viewOnce ? 'Одноразовое фото' : 'Фотография');
         triggerAppNotification({
           title: `${msg.user?.displayName || 'Участник'} (в комнате)`,
           body: preview,
@@ -11193,7 +12389,7 @@
           method: 'POST',
           body: JSON.stringify({ friendId })
         });
-        showToast('🍿 Приглашение отправлено другу!');
+        showToast('Приглашение отправлено другу');
       } catch (e) {
         showToast(e.message);
       }
@@ -11253,7 +12449,7 @@
         } else if (!notifiedReqIds.has(req.id)) {
           notifiedReqIds.add(req.id);
           triggerAppNotification({
-            title: 'Новая заявка в друзья 👋',
+            title: 'Новая заявка в друзья',
             body: `${req.user.displayName} (@${req.user.username}) хочет добавить вас в друзья`,
             user: req.user,
             kind: 'invite',
@@ -11276,7 +12472,7 @@
         if (n.type === 'room_invite' && n.invitePayload) {
           const { from, room } = n.invitePayload;
           triggerAppNotification({
-            title: `${from.displayName} зовёт в комнату! 🍿`,
+            title: `${from.displayName} зовёт в комнату`,
             body: `Смотреть вместе: «${room.mediaTitle}»`,
             user: from,
             kind: 'invite',
@@ -11413,7 +12609,7 @@
       row.style.cursor = 'pointer';
       const isFriendTyping = dmTypingUsers.has(f.id);
       const roomStatus = f.currentRoom
-        ? `🍿 Смотрит: ${f.currentRoom.mediaTitle}`
+        ? `Смотрит: ${f.currentRoom.mediaTitle}`
         : (f.lastMessage ? `${f.lastMessage.fromId === state.user?.id ? 'Вы: ' : ''}${f.lastMessage.text}` : (f.online ? 'В сети' : 'Не в сети'));
       const subHtml = isFriendTyping
         ? `<span class="dm-typing-status"><span>печатает</span>${renderTypingDotsHtml()}</span>`
@@ -11430,7 +12626,7 @@
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-          ${f.currentRoom ? `<button class="pill-btn tiny accent" data-join-friend="${esc(f.currentRoom.code)}" title="Войти в комнату друга">▶️</button>` : ''}
+          ${f.currentRoom ? `<button class="pill-btn tiny accent" data-join-friend="${esc(f.currentRoom.code)}" title="Войти в комнату друга"><svg viewBox="0 0 24 24" fill="currentColor" style="width:12px;height:12px;display:block;"><polygon points="6 4 20 12 6 20 6 4"/></svg></button>` : ''}
           ${f.unreadCount > 0 ? `<span class="nav-badge inline-badge">${f.unreadCount}</span>` : ''}
           ${lastTimeLabel ? `<span class="dialog-time-label">${esc(lastTimeLabel)}</span>` : ''}
         </div>
@@ -11449,7 +12645,7 @@
   }
 
   function updateDmHeader(friend) {
-    setAvatarElement($('dmFriendAvatar'), friend, '🦊');
+    setAvatarElement($('dmFriendAvatar'), friend);
     $('dmFriendName').textContent = friend.displayName;
     if ($('dmFriendStatus')) {
       if (dmTypingUsers.has(friend.id)) {
@@ -11622,7 +12818,7 @@
       const isFriendTyping = dmTypingUsers.has(f.id);
       const sub = f.lastMessage
         ? `${f.lastMessage.fromId === state.user?.id ? 'Вы: ' : ''}${f.lastMessage.text}`
-        : (f.online ? '🟢 В сети' : '⚪ Не в сети');
+        : (f.online ? 'В сети' : 'Не в сети');
       const subHtml = isFriendTyping
         ? `<span class="dm-typing-status"><span>печатает</span>${renderTypingDotsHtml()}</span>`
         : esc(sub);
@@ -11656,7 +12852,7 @@
     const f = state.friends.find(x => x.id === friendId);
     if (f) {
       f.unreadCount = 0;
-      setAvatarElement($('roomDmFriendAvatar'), f, '🦊');
+      setAvatarElement($('roomDmFriendAvatar'), f);
       $('roomDmFriendName').textContent = f.displayName;
       $('roomDmInviteBtn').onclick = () => inviteFriendToCurrentRoom(f.id);
     }
@@ -11715,7 +12911,7 @@
       updateChatBoxTypingBubble('roomDmMessages', []);
     }
     const friend = state.friends.find(x => x.id === otherId);
-    const previewText = msg.text || (msg.viewOnce ? '🔥 Одноразовое фото' : (msg.hasPhoto || msg.hasImage || msg.imageUrl ? '📷 Фотография' : ''));
+    const previewText = msg.text || (msg.viewOnce ? 'Одноразовое фото' : (msg.hasPhoto || msg.hasImage || msg.imageUrl ? 'Фотография' : ''));
     if (friend) {
       friend.lastMessage = {
         id: msg.id,
@@ -11993,7 +13189,7 @@
     } else if (n.from && (n.from.avatarUrl || n.from.avatar || n.from.displayName)) {
       const av = document.createElement('div');
       av.className = 'notif-avatar';
-      setAvatarElement(av, n.from, '🦊');
+      setAvatarElement(av, n.from);
       leading.appendChild(av);
     } else {
       const ico = document.createElement('div');
@@ -12418,7 +13614,7 @@
       updateVoiceSettingsUi();
       startVoiceActivityMonitor();
       socket.emit('voice:toggle', { active: true, muted: false });
-      showToast('🎙️ Вы подключились к голосовому чату');
+      showToast('Вы подключились к голосовому чату');
     } catch {
       showToast('Нет доступа к микрофону');
     }
@@ -12730,10 +13926,9 @@
         b.classList.toggle('active', b.dataset.perfTier === mode);
       });
     });
-    const hw = detectedDeviceTierInfo.reason ? ` (${detectedDeviceTierInfo.reason})` : '';
     const subText = mode === 'auto'
-      ? `Авто: ${profile.label}${hw}`
-      : `Вручную: ${profile.label} · для этого устройства`;
+      ? `Авто · ${profile.label}`
+      : profile.label;
     if ($('roomPerfTierSub')) $('roomPerfTierSub').textContent = subText;
     if ($('profilePerfTierSub')) $('profilePerfTierSub').textContent = subText;
     window.dispatchEvent(new CustomEvent('oulo:perf-tier-change', { detail: window.__ouloQualityProfile }));
@@ -13746,7 +14941,7 @@
       if (cinemaTheaterEnabled && canDimHallLights()) {
         scheduleHallDim(150);
       }
-      showTvCenterFeedback(cinemaTheaterEnabled ? '🎬' : '💡', cinemaTheaterEnabled ? 'Кинотеатр: свет приглушён' : 'Свет в зале включён');
+      showTvCenterFeedback(cinemaTheaterEnabled ? 'film' : 'theater', cinemaTheaterEnabled ? 'Кинотеатр: свет приглушён' : 'Свет в зале включён');
     }
     window.__ouloToggleCinemaTheater = toggleCinemaTheaterMode;
 
@@ -15457,7 +16652,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261216_oulo_163')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_182')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
@@ -15669,7 +16864,9 @@
     if (state.tvMode) return;
     const cursorEl = $('ouloCursor');
     const moverEl = $('ouloCursorMover');
-    if (!cursorEl || !moverEl) return;
+    const ringEl = $('ouloCursorRing');
+    const dotMoverEl = $('ouloCursorDotMover');
+    if (!cursorEl || !moverEl || !ringEl || !dotMoverEl) return;
 
     const finePointerMq = window.matchMedia ? window.matchMedia('(hover: hover) and (pointer: fine)') : null;
     const coarsePointerMq = window.matchMedia ? window.matchMedia('(pointer: coarse)') : null;
@@ -15725,8 +16922,8 @@
       if (el.closest(':disabled, .upcoming-locked, [aria-disabled="true"]')) return 'disabled';
       if (el.closest('#tvTimelineBar, .tv-timeline-bar, #tvVolumeSlider, .tv-vol-slider-wrap, .oulo-hscroll-bar, .oulo-hscroll-track, .oulo-hscroll-thumb')) return 'timeline';
       if (el.closest('input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]), textarea, [contenteditable="true"]')) return 'text';
-      if (el.closest('.hero-peek, .poster-card, .room-card')) return 'card';
-      if (el.closest('button, a, .brand, label.switch-ui, .switch-slider, select, [role="button"], .z01-seg, .z01-opt, .ep-btn, .side-tab, .m-rtab, .cat-pill, .nav-item, .user-chip, .cinema-preset-pill, .dm-friend-meta, .user-row, .cw-card, .modal-sim-card')) return 'pointer';
+      if (el.closest('.hero-peek, .poster-card, .room-card, .modal-sim-card')) return 'card';
+      if (el.closest('button, a, .brand, label.switch-ui, .switch-slider, select, [role="button"], .z01-seg, .z01-opt, .ep-btn, .side-tab, .m-rtab, .cat-pill, .nav-item, .user-chip, .cinema-preset-pill, .dm-friend-meta, .user-row, .cw-card')) return 'pointer';
       if (el.closest('#playerWrapper') && !el.closest('.tv-player-osd, .player-overlay, .next-ep-prompt, .unmute-sync-btn') && state.loadedStreamKey) {
         return mainVideo && mainVideo.paused ? 'video-play' : 'video-pause';
       }
@@ -15739,6 +16936,177 @@
       cursorEl.dataset.mode = mode;
     }
 
+    const SNAP_SELECTOR = [
+      'button:not(:disabled)',
+      'a[href]',
+      '.brand',
+      'label.switch-ui',
+      '.color-custom-wrap',
+      '.profile-security-summary',
+      '[role="button"]:not([aria-disabled="true"])',
+      '.z01-seg',
+      '.z01-opt',
+      '.ep-btn',
+      '.side-tab',
+      '.m-rtab',
+      '.cat-pill',
+      '.nav-item',
+      '.user-chip',
+      '.pro-nav-pill',
+      '.cinema-preset-pill',
+      '.proxy-opt-btn',
+      '.lang-card',
+      '.accent-theme-btn',
+      '.room-settings-tab-btn',
+      '.pfolder-tab',
+      '.saved-tab-btn',
+      '.mood-pick-btn',
+      '.genre-pick-chip',
+      '.banner-preset-btn',
+      '.frame-pick-btn',
+      '.tv-ctrl-btn',
+      '.hero-arrow-btn',
+      '.modal-close',
+      '.cw-card',
+      '.modal-sim-card',
+      '.dm-friend-meta',
+      '.user-row',
+      '.poster-card:not(.upcoming-locked)',
+      '.room-card'
+    ].join(',');
+
+    let snapEl = null;
+    let snapRect = null;
+    let snapRadius = '12px';
+
+    function clearMagneticSnap() {
+      if (!snapEl && cursorEl.dataset.snapped !== '1') return;
+      snapEl = null;
+      snapRect = null;
+      cursorEl.dataset.snapped = '0';
+      ringEl.style.width = '';
+      ringEl.style.height = '';
+      ringEl.style.borderRadius = '';
+    }
+
+    function computeSnapTarget(el) {
+      if (!el || el.nodeType !== 1) return null;
+      if (el.classList.contains('poster-grid') || el.classList.contains('explore-body') || el.id === 'catalogGrid') return null;
+      if (el.closest('.oulo-hscroll-bar, .oulo-hscroll-track, .oulo-hscroll-thumb')) return null;
+      // Magnetic rail snap for timeline bar and volume slider (makes hitting & scrubbing effortless!)
+      const timelineHit = el.closest('#tvTimelineBar, .tv-timeline-bar');
+      if (timelineHit) return timelineHit;
+      const volHit = el.closest('#tvVolumeSlider, .tv-vol-slider-wrap');
+      if (volHit) return $('tvVolumeTrack') || volHit;
+      if (el.closest('input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]), textarea, [contenteditable="true"]')) return null;
+      let target = el.classList.contains('poster-card') ? el : el.closest(SNAP_SELECTOR);
+      if (!target) return null;
+      if (target.classList.contains('upcoming-locked') || target.hasAttribute('disabled') || target.getAttribute('aria-disabled') === 'true') return null;
+      // For poster cards & similar movie cards, embrace the rounded artwork frame cleanly (not the text underneath)
+      if (target.classList.contains('poster-card')) {
+        const art = target.querySelector('.poster-art');
+        if (art) target = art;
+      } else if (target.classList.contains('modal-sim-card') || target.classList.contains('fav-quick-card')) {
+        const img = target.querySelector('img');
+        if (img) target = img;
+      } else if (target.classList.contains('switch-ui')) {
+        const slider = target.querySelector('.switch-slider');
+        if (slider) target = slider;
+      }
+      return target;
+    }
+
+    function applyMagneticSnap(target) {
+      if (target === snapEl && snapRect) return;
+      if (!target) {
+        clearMagneticSnap();
+        return;
+      }
+      const isSliderRail = target.id === 'tvTimelineBar'
+        || target.classList.contains('tv-timeline-bar')
+        || target.id === 'tvVolumeTrack'
+        || target.classList.contains('tv-vol-track')
+        || target.id === 'tvVolumeSlider'
+        || target.classList.contains('tv-vol-slider-wrap');
+      const isCardArt = target.classList.contains('poster-art') || target.matches('.modal-sim-card > img, .fav-quick-card > img');
+      const isTogglePill = target.classList.contains('switch-slider') || target.classList.contains('switch-ui');
+      const isLockedCard = isCardArt || target.classList.contains('cw-card');
+      const rect = target.getBoundingClientRect();
+      if (isSliderRail) {
+        if (rect.width < 24 || rect.height < 2) {
+          clearMagneticSnap();
+          return;
+        }
+        const w = Math.round(rect.width + 14);
+        const h = 22;
+        snapRadius = '999px';
+        snapEl = target;
+        snapRect = {
+          cx: rect.left + rect.width * 0.5,
+          cy: rect.top + rect.height * 0.5,
+          left: rect.left,
+          right: rect.right,
+          w,
+          h,
+          isSliderRail: true,
+          isLockedCard: true
+        };
+        cursorEl.dataset.snapped = '1';
+        ringEl.style.width = `${w}px`;
+        ringEl.style.height = `${h}px`;
+        ringEl.style.borderRadius = snapRadius;
+        return;
+      }
+      // Skip oversized containers (> 520px wide or > 420px tall) or collapsed/hidden elements
+      if (rect.width < 12 || rect.height < 12 || rect.width > 520 || rect.height > 420) {
+        clearMagneticSnap();
+        return;
+      }
+      const cs = getComputedStyle(target);
+      const rawBr = parseFloat(cs.borderRadius) || 0;
+      const isPill = isTogglePill || rawBr >= Math.min(rect.width, rect.height) * 0.45;
+      const pad = isCardArt ? 0 : (isTogglePill ? 4 : (rect.width <= 44 && rect.height <= 44 ? 4 : 6));
+      const w = Math.round(rect.width + pad);
+      const h = Math.round(rect.height + pad);
+      // Account for CSS hover lift so ring aligns pixel-perfect with lifted cards!
+      let liftOffsetY = 0;
+      if (target.classList.contains('poster-art')) {
+        const parentCard = target.closest('.poster-card');
+        if (parentCard) {
+          const m = getComputedStyle(parentCard).transform;
+          let curTy = 0;
+          if (m && m !== 'none') {
+            const parts = m.match(/matrix\(([^)]+)\)/);
+            if (parts) curTy = parseFloat(parts[1].split(',')[5]) || 0;
+          }
+          liftOffsetY = -5 - curTy;
+        }
+      } else if (target.classList.contains('cw-card')) {
+        const m = cs.transform;
+        let curTy = 0;
+        if (m && m !== 'none') {
+          const parts = m.match(/matrix\(([^)]+)\)/);
+          if (parts) curTy = parseFloat(parts[1].split(',')[5]) || 0;
+        }
+        liftOffsetY = -2 - curTy;
+      }
+      snapRadius = isPill
+        ? '999px'
+        : (rawBr < 1 && !isCardArt ? '10px' : `${Math.round(rawBr + (isCardArt ? 0 : Math.min(4, pad / 2)))}px`);
+      snapEl = target;
+      snapRect = {
+        cx: rect.left + rect.width * 0.5,
+        cy: rect.top + rect.height * 0.5 + liftOffsetY,
+        w,
+        h,
+        isLockedCard
+      };
+      cursorEl.dataset.snapped = '1';
+      ringEl.style.width = `${w}px`;
+      ringEl.style.height = `${h}px`;
+      ringEl.style.borderRadius = snapRadius;
+    }
+
     let cursorRaf = 0;
     let pendingX = -100;
     let pendingY = -100;
@@ -15746,12 +17114,56 @@
 
     function flushCursorFrame() {
       cursorRaf = 0;
-      moverEl.style.transform = `translate3d(${pendingX}px,${pendingY}px,0)`;
-      if (pendingTarget && pendingTarget !== lastHoverTarget) {
+
+      // 1. Update mode & magnetic snap ONLY when target changes or slider drag is active (zero per-pixel reflows!)
+      if (activeCursorDragSliderEl) {
+        applyCursorMode('timeline');
+        applyMagneticSnap(activeCursorDragSliderEl);
+      } else if (pendingTarget && pendingTarget !== lastHoverTarget) {
         lastHoverTarget = pendingTarget;
-        applyCursorMode(resolveCursorMode(pendingTarget));
+        const nextMode = resolveCursorMode(pendingTarget);
+        applyCursorMode(nextMode);
+        if (nextMode === 'pointer' || nextMode === 'card' || nextMode === 'timeline') {
+          applyMagneticSnap(computeSnapTarget(pendingTarget));
+        } else {
+          clearMagneticSnap();
+        }
+      }
+
+      // 2. Position aiming dot & morphing ring
+      if (snapRect && snapRect.isSliderRail && cursorEl.dataset.snapped === '1') {
+        // Magnetic 1D slider rail: ring frames the whole track pill, aiming dot snaps vertically onto the rail & tracks X smoothly!
+        const railDotX = Math.max(snapRect.left, Math.min(snapRect.right, pendingX));
+        const railDotY = snapRect.cy + Math.max(-2.5, Math.min(2.5, (pendingY - snapRect.cy) * 0.14));
+        dotMoverEl.style.transform = `translate3d(${railDotX.toFixed(1)}px,${railDotY.toFixed(1)}px,0)`;
+        moverEl.style.transform = `translate3d(${snapRect.cx.toFixed(1)}px,${snapRect.cy.toFixed(1)}px,0)`;
+      } else {
+        // Exact 0ms aiming dot everywhere else
+        dotMoverEl.style.transform = `translate3d(${pendingX}px,${pendingY}px,0)`;
+        if (snapRect && cursorEl.dataset.snapped === '1') {
+          const pull = snapRect.isLockedCard ? 0 : 0.12;
+          const dx = pull ? Math.max(-5, Math.min(5, (pendingX - snapRect.cx) * pull)) : 0;
+          const dy = pull ? Math.max(-5, Math.min(5, (pendingY - snapRect.cy) * pull)) : 0;
+          moverEl.style.transform = `translate3d(${(snapRect.cx + dx).toFixed(1)}px,${(snapRect.cy + dy).toFixed(1)}px,0)`;
+        } else {
+          moverEl.style.transform = `translate3d(${pendingX}px,${pendingY}px,0)`;
+        }
       }
     }
+
+    // Release snap cleanly on scroll/resize so the morphing frame never drifts off a moving button
+    window.addEventListener('scroll', () => {
+      if (snapEl && !activeCursorDragSliderEl) {
+        clearMagneticSnap();
+        lastHoverTarget = null;
+      }
+    }, { passive: true, capture: true });
+    window.addEventListener('resize', () => {
+      if (snapEl) {
+        clearMagneticSnap();
+        lastHoverTarget = null;
+      }
+    }, { passive: true });
 
     function onMove(e) {
       if (e.pointerType === 'touch' || (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen')) {
@@ -15784,26 +17196,36 @@
       }
     }
 
-    document.addEventListener('pointermove', onMove, { passive: true });
+    // Capture phase ensures stopPropagation() inside timeline/volume drags NEVER freezes the custom cursor!
+    document.addEventListener('pointermove', onMove, { passive: true, capture: true });
 
     document.addEventListener('pointerdown', (e) => {
       if (!active || (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen')) return;
       cursorEl.classList.add('is-pressing');
-    }, { passive: true });
+    }, { passive: true, capture: true });
 
-    document.addEventListener('pointerup', () => {
+    document.addEventListener('pointerup', (e) => {
       cursorEl.classList.remove('is-pressing');
-      if (active && lastHoverTarget) {
-        applyCursorMode(resolveCursorMode(lastHoverTarget));
+      if (active) {
+        // Re-evaluate hovered target on release (especially after dragging off a slider rail)
+        pendingX = e.clientX;
+        pendingY = e.clientY;
+        pendingTarget = document.elementFromPoint(e.clientX, e.clientY) || e.target;
+        lastHoverTarget = null;
+        if (!cursorRaf) cursorRaf = requestAnimationFrame(flushCursorFrame);
       }
-    }, { passive: true });
+    }, { passive: true, capture: true });
 
     document.addEventListener('mouseleave', () => {
       visible = false;
+      clearMagneticSnap();
+      lastHoverTarget = null;
       cursorEl.classList.remove('is-visible', 'is-pressing');
     });
     window.addEventListener('blur', () => {
       visible = false;
+      clearMagneticSnap();
+      lastHoverTarget = null;
       cursorEl.classList.remove('is-visible', 'is-pressing');
     });
 
@@ -15846,7 +17268,7 @@
       seekTvRelative(delta);
       const ind = document.createElement('div');
       ind.className = `double-tap-indicator ${side}`;
-      ind.textContent = side === 'left' ? '⏪ -10 сек' : '+10 сек ⏩';
+      ind.textContent = side === 'left' ? '-10 сек' : '+10 сек';
       $('playerWrapper').appendChild(ind);
       setTimeout(() => ind.remove(), 550);
       lastPlayerTapTime = 0;
@@ -16348,7 +17770,7 @@
     if (typeof showTgTopNotif === 'function') {
       showTgTopNotif({
         id: notif.id || ('upd_' + Date.now()),
-        avatar: '🎬',
+        avatar: '◆',
         title: notif.title || 'Новое обновление',
         body: notif.body || '',
         onClick: () => {
@@ -16449,12 +17871,12 @@
     }) || new Date().getHours() >= 23 || new Date().getHours() < 5 && watchedTotal >= 1;
 
     const badges = [
-      { ico: '🎬', title: 'Первый сеанс', sub: 'Посмотреть первый фильм или серию', unlocked: watchedTotal >= 1 },
-      { ico: '🍿', title: 'Киноман', sub: '10+ просмотренных тайтлов', unlocked: watchedTotal >= 10 },
-      { ico: '⏱️', title: 'Марафонец', sub: '5+ часов совместного просмотра', unlocked: watchSeconds >= 18000 },
-      { ico: '🔖', title: 'Коллекционер', sub: '5+ фильмов в закладках', unlocked: bookmarksCount >= 5 },
-      { ico: '🤝', title: 'Душа компании', sub: '3+ друзей в oulo', unlocked: friendsCount >= 3 },
-      { ico: '🌙', title: 'Ночной зритель', sub: 'Ночной сеанс (23:00–05:00)', unlocked: hasNightWatch || watchSeconds >= 72000 }
+      { ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>', title: 'Первый сеанс', sub: 'Посмотреть первый фильм или серию', unlocked: watchedTotal >= 1 },
+      { ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"/><line x1="7" y1="2" x2="7" y2="22"/><line x1="17" y1="2" x2="17" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/></svg>', title: 'Киноман', sub: '10+ просмотренных тайтлов', unlocked: watchedTotal >= 10 },
+      { ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>', title: 'Марафонец', sub: '5+ часов совместного просмотра', unlocked: watchSeconds >= 18000 },
+      { ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>', title: 'Коллекционер', sub: '5+ фильмов в закладках', unlocked: bookmarksCount >= 5 },
+      { ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>', title: 'Душа компании', sub: '3+ друзей в oulo', unlocked: friendsCount >= 3 },
+      { ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>', title: 'Ночной зритель', sub: 'Ночной сеанс (23:00–05:00)', unlocked: hasNightWatch || watchSeconds >= 72000 }
     ];
 
     const unlockedCount = badges.filter(b => b.unlocked).length;

@@ -345,7 +345,7 @@ app.get(['/', '/index.html'], (req, res) => {
       const mediaTitle = isPriv ? 'Приватная комната' : (room.media?.title || room.name || 'Совместный просмотр');
       const epTag = !isPriv && room.media?.season && room.media?.episode ? ` (S${room.media.season}E${room.media.episode})` : '';
       const viewers = Math.max(1, getUniqueParticipants(room).length || 1);
-      const ogTitle = isPriv ? `🔒 Приватная комната #${room.code} в oulo` : `🍿 ${mediaTitle}${epTag} — Комната #${room.code} в oulo`;
+      const ogTitle = isPriv ? `Приватная комната #${room.code} в oulo` : `${mediaTitle}${epTag} — Комната #${room.code} в oulo`;
       const ogDesc = isPriv ? 'Присоединяйтесь к совместному просмотру по приглашению.' : `Сейчас смотрят: ${viewers} чел. Присоединяйтесь к синхронному просмотру в 1 клик!`;
       const ogImage = isPriv ? '' : (room.media?.backdrop || room.media?.poster || '');
 
@@ -1022,6 +1022,16 @@ app.put('/api/auth/profile', authMiddleware, (req, res) => {
   }
 });
 
+app.post('/api/auth/change-password', authMiddleware, (req, res) => {
+  try {
+    const { currentPassword, newPassword } = req.body || {};
+    const result = db.changeUserPassword(req.user.id, currentPassword, newPassword);
+    res.json(result);
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
 app.get('/api/users/search', authMiddleware, (req, res) => {
   const results = db.searchUsers(req.query.q || '', req.user.id);
   res.json({ users: results });
@@ -1217,7 +1227,7 @@ app.post('/api/friends/request', authMiddleware, async (req, res) => {
       from: req.user
     });
     await sendPushToUser(result.friend.id, {
-      title: 'Новая заявка в друзья 👋',
+      title: 'Новая заявка в друзья',
       body: `${req.user.avatar} ${req.user.displayName} (@${req.user.username}) хочет добавить вас в друзья`,
       tag: 'freq-' + (result.request?.id || Date.now()),
       data: { view: 'friends' }
@@ -1267,7 +1277,7 @@ app.post('/api/friends/respond', authMiddleware, async (req, res) => {
         fromId: req.user.id
       });
       await sendPushToUser(rel.fromId, {
-        title: 'Новый друг! 🎉',
+        title: 'Новый друг!',
         body: `${req.user.avatar} ${req.user.displayName} принял(а) вашу заявку в друзья`,
         tag: 'facc-' + Date.now(),
         data: { view: 'friends' }
@@ -1324,7 +1334,7 @@ app.post('/api/dms/:friendId', authMiddleware, async (req, res) => {
         }
       }
     }
-    const preview = msg.text || (msg.viewOnce ? '💣 Одноразовое фото' : (msg.hasImage ? '📷 Фотография' : 'Новое сообщение'));
+    const preview = msg.text || (msg.viewOnce ? 'Одноразовое фото' : (msg.hasImage ? 'Фотография' : 'Новое сообщение'));
     const targetSockets = userSockets.get(req.params.friendId);
     if (!targetSockets || targetSockets.size === 0) {
       db.pushUserNotification(req.params.friendId, {
@@ -3541,7 +3551,7 @@ function createRoomChatMessage(room, user, payload = {}) {
     replyTo = {
       id: String(raw.replyTo.id),
       senderName: String(raw.replyTo.senderName || 'Участник').slice(0, 40),
-      text: String(raw.replyTo.text || (raw.replyTo.hasPhoto ? '📷 Фото' : '')).slice(0, 120),
+      text: String(raw.replyTo.text || (raw.replyTo.hasPhoto ? 'Фото' : '')).slice(0, 120),
       hasPhoto: !!raw.replyTo.hasPhoto
     };
   }
@@ -3831,7 +3841,7 @@ app.post('/api/rooms/:code/chat', authMiddleware, async (req, res) => {
     const msg = createRoomChatMessage(room, req.user, req.body || {});
     io.to(code).emit('chat:message', msg);
 
-    const preview = msg.text || (msg.viewOnce ? '💣 Одноразовое фото' : '📷 Фотография');
+    const preview = msg.text || (msg.viewOnce ? 'Одноразовое фото' : 'Фотография');
     const otherUserIds = new Set();
     for (const p of room.participants.values()) {
       if (p && p.id && p.id !== req.user.id) otherUserIds.add(p.id);
@@ -3960,7 +3970,7 @@ app.post('/api/rooms/:code/invite', authMiddleware, async (req, res) => {
     } else {
       db.pushUserNotification(friendId, {
         type: 'room_invite',
-        title: '🍿 Приглашение в комнату!',
+        title: 'Приглашение в комнату',
         body: `${req.user.avatar} ${req.user.displayName} зовёт смотреть «${invitePayload.room.mediaTitle}»`,
         roomCode: room.code,
         invitePayload
@@ -3979,7 +3989,7 @@ app.post('/api/rooms/:code/invite', authMiddleware, async (req, res) => {
     });
     await sendPushToUser(friendId, {
       type: 'room_invite',
-      title: `${req.user.displayName} зовёт в комнату! 🍿`,
+      title: `${req.user.displayName} зовёт в комнату`,
       body: `Смотреть вместе: «${invitePayload.room.mediaTitle}»`,
       tag: 'invite-' + room.code,
       data: { roomCode: room.code },
@@ -4327,7 +4337,7 @@ io.on('connection', (socket) => {
 
     const epTag = media?.season && media?.episode ? ` (S${media.season}E${media.episode})` : '';
     const voiceTag = media?.voiceName ? ` · ${media.voiceName}` : '';
-    addSystemMessage(room, `🎬 ${currentUser.displayName} включил(а): ${media?.title || 'Видео'}${epTag}${voiceTag}`);
+    addSystemMessage(room, `${currentUser.displayName} включил(а): ${media?.title || 'Видео'}${epTag}${voiceTag}`);
 
     io.to(room.code).emit('room:media_changed', {
       media: room.media,
@@ -4498,7 +4508,7 @@ io.on('connection', (socket) => {
           }
         }
       }
-      const preview = msg.text || (msg.viewOnce ? '💣 Одноразовое фото' : (msg.hasImage ? '📷 Фотография' : 'Новое сообщение'));
+      const preview = msg.text || (msg.viewOnce ? 'Одноразовое фото' : (msg.hasImage ? 'Фотография' : 'Новое сообщение'));
       emitInboxNotification(toId, {
         type: 'dm_message',
         msgId: msg.id,
@@ -4710,7 +4720,7 @@ io.on('connection', (socket) => {
     };
     room.queue.push(item);
     persistRoomsToDb();
-    addSystemMessage(room, `📋 ${currentUser.displayName} добавил(а) в очередь: «${item.movie.title}»`);
+    addSystemMessage(room, `${currentUser.displayName} добавил(а) в очередь: «${item.movie.title}»`);
     io.to(room.code).emit('room:queue_updated', room.queue);
   });
 
@@ -4794,7 +4804,7 @@ function notifyTitleBecameAvailable(movie, lang, sourceLabel) {
     const notif = {
       id: 'avail_' + crypto.randomBytes(5).toString('hex'),
       type: 'content_update',
-      title: `🎬 Доступно к просмотру: ${title}`,
+      title: `Доступно к просмотру: ${title}`,
       body: `Появилось в источнике ${sourceLabel || 'oulo'} (${String(lang || 'ru').toUpperCase()})`,
       movie,
       createdAt: Date.now()
@@ -4829,7 +4839,7 @@ async function checkBookmarkedTvUpdates() {
           const notif = {
             id: 'ep_' + crypto.randomBytes(5).toString('hex'),
             type: 'new_episode',
-            title: `🆕 Новая серия: ${showTitle}`,
+            title: `Новая серия: ${showTitle}`,
             body: `Вышла серия ${epTag} — уже можно посмотреть!`,
             movie: item.movie,
             season: latest.season,

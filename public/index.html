@@ -16,11 +16,11 @@
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="style" href="/styles.min.css?v=20261216_oulo_163" />
+  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_182" />
   <link rel="preload" as="script" href="/socket.io/socket.io.js" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/styles.min.css?v=20261216_oulo_163" />
+  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_182" />
 </head>
 <body>
   <!-- Full-Viewport Seamless Ambient Lighting Canvas (EMA low-pass blurred 160x90 — zero clipping edges) -->
@@ -43,7 +43,7 @@
         <div class="brand-icon">
           <svg viewBox="0 0 32 30" fill="none" xmlns="http://www.w3.org/2000/svg">
             <path d="M7 6c0-.9 1-1.4 1.8-.9l12 7.9c.8.5.8 1.7 0 2.2l-12 7.9c-.8.5-1.8 0-1.8-.9V6z" fill="#ffffff"/>
-            <circle cx="26.5" cy="14" r="2.4" fill="#00e676"/>
+            <circle cx="26.5" cy="14" r="2.4" fill="var(--accent, #22C55E)"/>
           </svg>
         </div>
         <span class="brand-name">oulo</span>
@@ -54,7 +54,7 @@
           <circle cx="11" cy="11" r="7"></circle>
           <path d="M20 20l-4-4" stroke-linecap="round"></path>
         </svg>
-        <input type="search" id="globalSearchInput" enterkeyhint="search" placeholder="Поиск фильмов и сериалов..." autocomplete="off" />
+        <input type="search" id="globalSearchInput" enterkeyhint="search" placeholder="Поиск..." autocomplete="off" />
         <kbd class="search-kbd-hint" id="searchKbdHint" aria-hidden="true">/</kbd>
         <button type="button" id="clearSearchBtn" class="icon-btn tiny hidden" title="Очистить">✕</button>
       </form>
@@ -62,7 +62,7 @@
       <div class="topbar-actions">
         <!-- Active room mini-pill when browsing catalog while in a room -->
         <button id="returnToRoomBtn" class="pill-btn accent pulse hidden" title="Вернуться в комнату">
-          <span>🔴</span><span class="hide-sm">&nbsp;В комнату</span>
+          <span class="live-dot-sm" aria-hidden="true"></span><span class="hide-sm">В комнату</span>
         </button>
 
         <!-- oulo PRO Subscription Pill -->
@@ -74,7 +74,7 @@
         <!-- User Avatar / Profile & Settings Button -->
         <button id="userMenuBtn" class="user-chip" title="Мой профиль и настройки">
           <span class="header-avatar-wrap">
-            <span id="headerUserAvatar" class="avatar-circle">👤</span>
+            <span id="headerUserAvatar" class="avatar-circle"><svg class="avatar-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
             <span id="headerUserStatusDot" class="header-status-dot hidden" aria-hidden="true"></span>
           </span>
           <span id="headerUserName" class="hide-sm">Войти</span>
@@ -86,10 +86,10 @@
     <!-- Notification Permission Request Banner -->
     <div id="notifPermissionBanner" class="notif-perm-banner hidden">
       <div class="notif-perm-left">
-        <span class="notif-perm-icon">🔔</span>
+        <span class="notif-perm-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></span>
         <div class="notif-perm-text">
-          <strong>Включить уведомления oulo?</strong>
-          <span>Получайте мгновенные уведомления о сообщениях друзей, фото и приглашениях в комнаты</span>
+          <strong>Уведомления</strong>
+          <span>Сообщения друзей и приглашения</span>
         </div>
       </div>
       <div class="notif-perm-actions">
@@ -101,10 +101,10 @@
     <!-- PWA Smart Auto-Install Banner (triggered by beforeinstallprompt / iOS Safari) -->
     <div id="pwaInstallBanner" class="notif-perm-banner pwa-install-banner hidden">
       <div class="notif-perm-left">
-        <span class="notif-perm-icon">📲</span>
+        <span class="notif-perm-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
         <div class="notif-perm-text">
-          <strong>Установить oulo как приложение</strong>
-          <span id="pwaInstallBannerSub">Быстрый запуск без адресной строки и мгновенный доступ с рабочего стола</span>
+          <strong>Установить oulo</strong>
+          <span id="pwaInstallBannerSub">Быстрый запуск с рабочего стола</span>
         </div>
       </div>
       <div class="notif-perm-actions">
@@ -182,7 +182,7 @@
                     <div class="hero-actions">
                       <button id="heroWatchPartyBtn" class="btn primary hero-cta-primary">
                         <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-                        <span>Смотреть вместе</span>
+                        <span>Смотреть</span>
                       </button>
                     </div>
                   </div>
@@ -213,7 +213,7 @@
           <div id="continueWatchingWrap" class="section-block cw-section hidden">
             <div class="section-head cw-head">
               <div class="section-title cw-head-title">
-                <span>Продолжить просмотр</span>
+                <span>Продолжить</span>
               </div>
               <button type="button" class="cw-sync-btn" id="continueWatchingSyncBtn" title="Синхронизировать с других устройств" aria-label="Синхронизировать">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -230,9 +230,9 @@
             <div class="section-head">
               <div class="section-title">
                 <span class="live-dot"></span>
-                <span>Сейчас смотрят</span>
+                <span>В эфире</span>
               </div>
-              <button class="text-link" data-goto="rooms">Все комнаты →</button>
+              <button class="text-link" data-goto="rooms">Все →</button>
             </div>
             <div id="liveRoomsStrip" class="rooms-horizontal"></div>
           </div>
@@ -309,23 +309,23 @@
             <!-- Left Column: Friends List & Search -->
             <div class="friends-list-pane">
               <div class="page-header">
-                <h2>Друзья и чаты</h2>
+                <h2>Друзья</h2>
               </div>
 
               <div class="friends-search-bar">
-                <input type="text" id="friendSearchInput" placeholder="Найти друга по логину или имени..." autocomplete="off" />
+                <input type="text" id="friendSearchInput" placeholder="Поиск..." autocomplete="off" />
                 <button id="friendSearchBtn" class="btn primary">Найти</button>
               </div>
 
               <div id="friendSearchResults" class="friends-list hidden"></div>
 
               <div id="incomingRequestsBlock" class="section-block hidden">
-                <div class="section-head"><div class="section-title">Входящие заявки</div></div>
+                <div class="section-head"><div class="section-title">Заявки</div></div>
                 <div id="incomingRequestsList" class="friends-list"></div>
               </div>
 
               <div class="section-block">
-                <div class="section-head"><div class="section-title">Мои друзья</div></div>
+                <div class="section-head"><div class="section-title">Список</div></div>
                 <div id="friendsList" class="friends-list"></div>
               </div>
             </div>
@@ -333,7 +333,7 @@
             <!-- Right Column: Dedicated Private Chat with Selected Friend -->
             <div class="friends-chat-pane" id="friendChatPane">
               <div id="dmEmptyPrompt" class="dm-empty-prompt">
-                <div style="font-size:2.4rem;">💬</div>
+                <div class="dm-empty-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
                 <h3>Личный чат с друзьями</h3>
                 <p>Выберите друга слева, чтобы написать сообщение или позвать в комнату</p>
               </div>
@@ -344,15 +344,15 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 18l-6-6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
                   </button>
                   <div class="dm-friend-meta" id="dmFriendHeaderMeta" style="cursor:pointer;">
-                    <div id="dmFriendAvatar" class="avatar-circle">🦊</div>
+                    <div id="dmFriendAvatar" class="avatar-circle"><svg class="avatar-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div>
                     <div style="min-width:0;">
                       <div id="dmFriendName" class="user-row-name">Друг</div>
                       <div id="dmFriendStatus" class="user-row-sub">В сети</div>
                     </div>
                   </div>
                   <div class="dm-header-actions">
-                    <button type="button" id="dmJoinRoomBtn" class="pill-btn tiny accent hidden">▶️ Войти к другу</button>
-                    <button type="button" id="dmInviteRoomBtn" class="pill-btn tiny hidden">🍿 Позвать</button>
+                    <button type="button" id="dmJoinRoomBtn" class="pill-btn tiny accent hidden">Войти к другу</button>
+                    <button type="button" id="dmInviteRoomBtn" class="pill-btn tiny hidden">Позвать</button>
                   </div>
                 </div>
 
@@ -363,7 +363,7 @@
                   <button type="button" class="attach-photo-btn" data-chat-target="dm" title="Прикрепить фото">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" ry="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                   </button>
-                  <input type="text" id="dmInput" class="chat-input-field" placeholder="Написать сообщение..." autocomplete="off" autocorrect="on" autocapitalize="sentences" enterkeyhint="send">
+                  <input type="text" id="dmInput" class="chat-input-field" placeholder="Сообщение..." autocomplete="off" autocorrect="on" autocapitalize="sentences" enterkeyhint="send">
                   <button type="button" id="dmSendBtn" class="send-btn" title="Отправить">
                     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
                   </button>
@@ -405,7 +405,7 @@
             <div class="notif-page-header">
               <div class="notif-page-title-block">
                 <h2>Уведомления</h2>
-                <div id="notifUnreadSummary" class="notif-page-summary">Все уведомления прочитаны</div>
+                <div id="notifUnreadSummary" class="notif-page-summary">Нет новых</div>
               </div>
               <div class="notif-page-actions">
                 <button type="button" id="notifMarkAllReadBtn" class="notif-action-btn hidden">
@@ -461,7 +461,7 @@
                     <span id="roomTitleText" class="room-title-text">Комната</span>
                     <span id="roomPrivacyBadge" class="badge tiny">Публичная</span>
                   </div>
-                  <div id="roomSubText" class="room-sub-text">Выберите фильм или источник</div>
+                  <div id="roomSubText" class="room-sub-text">Выберите видео</div>
                 </div>
                 <div class="room-top-actions">
                   <button id="roomQuickInviteBtn" class="icon-btn" title="Пригласить друзей" aria-label="Пригласить друзей">
@@ -534,7 +534,7 @@
 
                 <!-- Unmute & Sync button when browser blocks unmuted autoplay -->
                 <button id="unmuteSyncBtn" class="unmute-sync-btn hidden" type="button">
-                  🔇 Нажмите, чтобы включить звук
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg> Нажмите, чтобы включить звук
                 </button>
 
                 <!-- On-video floating chat messages overlay -->
@@ -567,6 +567,13 @@
                 <div id="tvPlayerOsd" class="tv-player-osd hidden">
                   <div class="tv-timeline-row">
                     <div id="tvTimelineBar" class="tv-timeline-bar tv-focusable" tabindex="0" role="slider" aria-label="Полоса перемотки видео">
+                      <div id="tvTimelinePreview" class="tv-timeline-preview" aria-hidden="true">
+                        <div class="tv-timeline-preview-frame">
+                          <canvas id="tvTimelinePreviewCanvas" width="160" height="90"></canvas>
+                        </div>
+                        <span id="tvTimelinePreviewTime" class="tv-timeline-preview-time">0:00</span>
+                      </div>
+                      <div id="tvTimelineHover" class="tv-timeline-hover"></div>
                       <div id="tvFxMarkers" class="tv-fx-markers"></div>
                       <div id="tvTimelineFill" class="tv-timeline-fill"></div>
                       <div id="tvTimelineThumb" class="tv-timeline-thumb"></div>
@@ -712,7 +719,7 @@
                   <button type="button" class="attach-photo-btn" data-chat-target="room" title="Прикрепить фото">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" ry="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                   </button>
-                  <input type="text" id="chatInput" class="chat-input-field" placeholder="Написать в комнату..." autocomplete="off" autocorrect="on" autocapitalize="sentences" enterkeyhint="send">
+                  <input type="text" id="chatInput" class="chat-input-field" placeholder="Сообщение..." autocomplete="off" autocorrect="on" autocapitalize="sentences" enterkeyhint="send">
                   <button type="button" id="chatSendBtn" class="send-btn" title="Отправить">
                     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
                   </button>
@@ -728,7 +735,7 @@
                   <div class="dm-header compact">
                     <button type="button" id="roomDmBackBtn" class="icon-btn tiny" title="К списку друзей">←</button>
                     <div class="dm-friend-meta" id="roomDmFriendMeta">
-                      <div id="roomDmFriendAvatar" class="avatar-circle" style="width:26px;height:26px;font-size:0.85rem;">🦊</div>
+                      <div id="roomDmFriendAvatar" class="avatar-circle" style="width:26px;height:26px;font-size:0.85rem;"><svg class="avatar-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div>
                       <div id="roomDmFriendName" class="user-row-name" style="font-size:0.85rem;">Друг</div>
                     </div>
                     <button type="button" id="roomDmInviteBtn" class="pill-btn tiny accent">Позвать</button>
@@ -739,7 +746,7 @@
                     <button type="button" class="attach-photo-btn" data-chat-target="roomDm" title="Прикрепить фото">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" ry="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                     </button>
-                    <input type="text" id="roomDmInput" class="chat-input-field" placeholder="Личное сообщение другу..." autocomplete="off" autocorrect="on" autocapitalize="sentences" enterkeyhint="send">
+                    <input type="text" id="roomDmInput" class="chat-input-field" placeholder="Сообщение..." autocomplete="off" autocorrect="on" autocapitalize="sentences" enterkeyhint="send">
                     <button type="button" id="roomDmSendBtn" class="send-btn" title="Отправить">
                       <svg viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
                     </button>
@@ -903,11 +910,11 @@
           <div class="auth-brand-mark" aria-hidden="true">
             <svg viewBox="0 0 32 30" fill="none" xmlns="http://www.w3.org/2000/svg">
               <path d="M7 6c0-.9 1-1.4 1.8-.9l12 7.9c.8.5.8 1.7 0 2.2l-12 7.9c-.8.5-1.8 0-1.8-.9V6z" fill="#ffffff"/>
-              <circle cx="26.5" cy="14" r="2.4" fill="#00e676"/>
+              <circle cx="26.5" cy="14" r="2.4" fill="var(--accent, #22C55E)"/>
             </svg>
           </div>
-          <h3>Добро пожаловать в oulo</h3>
-          <p class="auth-guest-sub">Войдите, чтобы смотреть фильмы с друзьями и синхронизировать историю</p>
+          <h3>oulo</h3>
+          <p class="auth-guest-sub">Смотрите вместе</p>
         </div>
 
         <div class="auth-tabs" role="tablist">
@@ -929,16 +936,22 @@
             <input type="password" id="authPassword" required placeholder="Минимум 4 символа" autocomplete="current-password" />
           </div>
           <div class="form-group" id="authAvatarGroup" style="display:none;">
-            <label>Аватар</label>
-            <div class="avatar-picker" id="registerAvatarPicker">
-              <button type="button" class="av-pick selected" data-av="🦊">🦊</button>
-              <button type="button" class="av-pick" data-av="🐱">🐱</button>
-              <button type="button" class="av-pick" data-av="🐼">🐼</button>
-              <button type="button" class="av-pick" data-av="🐯">🐯</button>
-              <button type="button" class="av-pick" data-av="🦁">🦁</button>
-              <button type="button" class="av-pick" data-av="🦄">🦄</button>
-              <button type="button" class="av-pick" data-av="👾">👾</button>
-              <button type="button" class="av-pick" data-av="🎬">🎬</button>
+            <label>Фото профиля</label>
+            <div class="register-photo-row">
+              <div id="registerAvatarPreview" class="register-avatar-preview" title="Нажмите, чтобы загрузить фото">
+                <svg class="avatar-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              </div>
+              <div class="register-photo-meta">
+                <input type="file" id="registerPhotoInput" accept="image/*" hidden />
+                <div class="register-photo-actions">
+                  <button type="button" id="registerUploadPhotoBtn" class="pill-btn tiny accent">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:13px;height:13px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                    <span>Загрузить фото</span>
+                  </button>
+                  <button type="button" id="registerRemovePhotoBtn" class="pill-btn tiny ghost hidden">Убрать</button>
+                </div>
+                <span class="register-photo-hint">Необязательно · JPG, PNG, WebP</span>
+              </div>
             </div>
           </div>
           <div id="authError" class="form-error hidden"></div>
@@ -964,7 +977,7 @@
         <div class="profile-modal-header">
           <div class="profile-modal-top">
             <div class="profile-modal-heading">
-              <h3>Профиль и настройки</h3>
+              <h3>Профиль</h3>
               <span class="profile-studio-tag">Obsidian Studio</span>
             </div>
           </div>
@@ -989,60 +1002,115 @@
         <div class="profile-modal-scroll">
           <!-- Tab 1: Аккаунт -->
           <div id="ptab-profile" class="pfolder-content active">
-            <div class="profile-hero-card">
-              <!-- Live Profile Cover Banner -->
-              <div class="profile-cover-banner" id="profileCoverBanner" data-banner-preset="obsidian">
-                <div class="profile-cover-vignette" aria-hidden="true"></div>
-                <div class="profile-cover-actions">
-                  <input type="file" id="profileBannerInput" accept="image/*" hidden />
-                  <button type="button" id="uploadBannerBtn" class="banner-action-btn" title="Загрузить свою обложку">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                    <span>Обложка</span>
-                  </button>
-                  <button type="button" id="removeBannerBtn" class="banner-action-btn danger hidden" title="Убрать фото обложки" aria-label="Убрать фото обложки">✕</button>
-                </div>
-              </div>
-
-              <div class="profile-hero-body">
-                <div class="profile-header-box">
-                  <div class="profile-avatar-wrap">
-                    <div id="profileBigAvatar" class="profile-big-avatar" title="Нажмите, чтобы загрузить фото">🦊</div>
-                    <span class="profile-avatar-cam" aria-hidden="true">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-                    </span>
-                  </div>
-                  <div class="profile-meta-col">
-                    <div class="profile-identity-line">
-                      <div class="profile-name-row">
-                        <div id="profileDisplayPreview" class="profile-display-preview">Профиль</div>
-                        <span id="profileMoodBadge" class="profile-mood-badge hidden"></span>
-                      </div>
-                      <div id="profileUsernameTag" class="profile-username">@user</div>
-                    </div>
-                    <div class="profile-photo-btns">
-                      <input type="file" id="profilePhotoInput" accept="image/*" hidden />
-                      <button type="button" id="uploadPhotoBtn" class="pill-btn tiny profile-photo-btn">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                        <span>Сменить фото</span>
+            <div class="cinema-pass-scene" id="profileHeroCard" data-card-style="obsidian">
+              <div class="cinema-pass-flipper" id="profilePassFlipper">
+                <!-- FRONT FACE (Minimalist Luxury) -->
+                <div class="profile-hero-card oulo-cinema-pass cinema-pass-face cinema-pass-front">
+                  <div class="pass-foil-layer" aria-hidden="true"></div>
+                  <div class="pass-glare-layer" aria-hidden="true"></div>
+                  <div class="profile-cover-banner" id="profileCoverBanner" data-banner-preset="adaptive" data-banner-pos="center" data-banner-overlay="medium">
+                    <div class="profile-cover-vignette" aria-hidden="true"></div>
+                    <div class="profile-cover-actions">
+                      <input type="file" id="profileBannerInput" accept="image/*" hidden />
+                      <button type="button" id="profileFlipFrontBtn" class="banner-action-btn icon-chip" title="Перевернуть карту (код)">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
                       </button>
-                      <button type="button" id="removePhotoBtn" class="pill-btn tiny profile-photo-remove hidden">Удалить</button>
+                      <button type="button" id="previewPublicProfileBtn" class="banner-action-btn icon-chip" title="Предпросмотр карточки">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                      </button>
+                      <button type="button" id="uploadBannerBtn" class="banner-action-btn" title="Загрузить свою обложку">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                        <span>Обложка</span>
+                      </button>
+                      <button type="button" id="removeBannerBtn" class="banner-action-btn danger hidden" title="Убрать фото обложки" aria-label="Убрать фото обложки">✕</button>
+                    </div>
+                  </div>
+
+                  <div class="profile-hero-body">
+                    <div class="profile-header-box">
+                      <div class="profile-avatar-wrap">
+                        <div id="profileBigAvatar" class="profile-big-avatar" title="Нажмите, чтобы загрузить фото"><svg class="avatar-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div>
+                        <span class="profile-avatar-cam" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                        </span>
+                      </div>
+                      <div class="profile-meta-col">
+                        <div class="profile-identity-line">
+                          <div class="profile-name-row">
+                            <div id="profileDisplayPreview" class="profile-display-preview" data-name-style="gradient">Профиль</div>
+                            <span id="profileMoodBadge" class="profile-mood-badge hidden"></span>
+                          </div>
+                          <div class="profile-submeta-row">
+                            <span id="profileUsernameTag" class="profile-username">@user</span>
+                            <span id="profileCinemaTagBadge" class="profile-inline-meta hidden"></span>
+                            <span id="profileLocationPreview" class="profile-inline-meta hidden"></span>
+                            <span id="profileSocialPreview" class="profile-inline-meta accent hidden"></span>
+                          </div>
+                        </div>
+                        <div class="profile-photo-btns">
+                          <input type="file" id="profilePhotoInput" accept="image/*" hidden />
+                          <button type="button" id="uploadPhotoBtn" class="pill-btn tiny profile-photo-btn">
+                            <span>Сменить фото</span>
+                          </button>
+                          <button type="button" id="removePhotoBtn" class="pill-btn tiny profile-photo-remove hidden">Удалить</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div id="profileBioPreview" class="profile-live-bio hidden"></div>
+
+                    <!-- Minimalist Favorite Movie & Quote Line -->
+                    <div id="profileCinemaTicket" class="cinema-ticket-minimal hidden">
+                      <div id="profileTicketBackdrop" class="hidden" aria-hidden="true"></div>
+                      <div id="profileTicketPosterWrap" class="cinema-mini-poster-wrap hidden">
+                        <img id="profileTicketPoster" class="cinema-mini-poster" src="" alt="" />
+                      </div>
+                      <div class="cinema-ticket-content">
+                        <div class="cinema-mini-head">
+                          <div id="profileFavTitlePreview" class="cinema-mini-title hidden"></div>
+                          <div id="profileTicketKicker" class="cinema-mini-meta"></div>
+                        </div>
+                        <div id="profileFavQuotePreview" class="cinema-mini-quote hidden"></div>
+                      </div>
+                    </div>
+
+                    <!-- Quiet Hairline 3-Metric Strip -->
+                    <div class="profile-stats-grid minimal-stats" id="profileStatsGrid">
+                      <div class="stat-card">
+                        <div class="stat-val" id="statWatchedCount">0</div>
+                        <div class="stat-label">Просмотрено</div>
+                      </div>
+                      <div class="stat-card">
+                        <div class="stat-val" id="statWatchTime">0 мин</div>
+                        <div class="stat-label">Время</div>
+                      </div>
+                      <div class="stat-card">
+                        <div class="stat-val" id="statSocialCount">0</div>
+                        <div class="stat-label">Друзья</div>
+                      </div>
                     </div>
                   </div>
                 </div>
 
-                <!-- Unified Hairline 3-Metric Strip -->
-                <div class="profile-stats-grid" id="profileStatsGrid">
-                  <div class="stat-card">
-                    <div class="stat-val" id="statWatchedCount">0</div>
-                    <div class="stat-label">Просмотрено</div>
-                  </div>
-                  <div class="stat-card">
-                    <div class="stat-val" id="statWatchTime">0 мин</div>
-                    <div class="stat-label">Время</div>
-                  </div>
-                  <div class="stat-card">
-                    <div class="stat-val" id="statSocialCount">0</div>
-                    <div class="stat-label">Друзья</div>
+                <!-- BACK FACE (Apple-Card Minimalism: Pure Material + Unique Code) -->
+                <div class="profile-hero-card oulo-cinema-pass cinema-pass-face cinema-pass-back">
+                  <div class="pass-foil-layer" aria-hidden="true"></div>
+                  <div class="pass-glare-layer" aria-hidden="true"></div>
+                  <div class="pass-back-minimal">
+                    <div class="pass-back-top">
+                      <span class="pass-back-wordmark">oulo</span>
+                      <button type="button" id="profileFlipBackBtn" class="banner-action-btn icon-chip" title="Назад">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+                      </button>
+                    </div>
+                    <div class="pass-back-center-min">
+                      <button type="button" id="profileCopyPassCodeBtn" class="pass-code-tap" title="Нажмите, чтобы скопировать код">
+                        <code id="profilePassCode" class="pass-code-value">OULO-0000-0000</code>
+                        <svg class="pass-copy-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                      </button>
+                      <div id="profileBackIdentity" class="pass-back-identity">@user</div>
+                    </div>
+                    <div class="pass-back-barcode minimal" id="profilePassBarcode" aria-hidden="true"></div>
                   </div>
                 </div>
               </div>
@@ -1052,11 +1120,95 @@
               <div class="profile-fields-grid two-col">
                 <div class="form-group">
                   <label for="profileDisplayName">Имя</label>
-                  <input type="text" id="profileDisplayName" required maxlength="32" placeholder="Ваше имя" />
+                  <input type="text" id="profileDisplayName" required maxlength="30" placeholder="Ваше имя" />
                 </div>
                 <div class="form-group">
+                  <label for="profileUsernameInput">Логин (@)</label>
+                  <input type="text" id="profileUsernameInput" required minlength="3" maxlength="24" pattern="[a-zA-Z0-9_.\-]{3,24}" placeholder="username" autocomplete="off" />
+                </div>
+              </div>
+
+              <div class="form-group">
+                <div class="profile-field-head">
                   <label for="profileBio">О себе</label>
-                  <input type="text" id="profileBio" placeholder="Коротко о себе..." maxlength="140" />
+                  <span id="profileBioCounter" class="profile-char-counter">0 / 160</span>
+                </div>
+                <textarea id="profileBio" class="profile-bio-textarea" rows="2" maxlength="160" placeholder="Коротко о себе и вкусах в кино..."></textarea>
+              </div>
+
+              <div class="profile-fields-grid two-col">
+                <div class="form-group">
+                  <label for="profileLocation">Город</label>
+                  <input type="text" id="profileLocation" maxlength="36" placeholder="Город или страна" />
+                </div>
+                <div class="form-group">
+                  <label for="profileSocialLink">Ссылка / соцсеть</label>
+                  <input type="text" id="profileSocialLink" maxlength="80" placeholder="@ник или https://..." />
+                </div>
+              </div>
+
+              <!-- Interactive Cinema Spotlight: Movie Poster Picker, Curated Quotes & Cinephile Role -->
+              <div class="profile-studio-card cinema-dossier-editor">
+                <div class="profile-studio-head">
+                  <span class="profile-sub-label">Главный фильм с обложкой</span>
+                  <span class="profile-studio-hint">Выберите из каталога или поиска</span>
+                </div>
+
+                <div id="profileSelectedMovieBar" class="selected-movie-bar hidden">
+                  <img id="profileSelectedMovieThumb" class="selected-movie-thumb" src="" alt="" />
+                  <div class="selected-movie-meta">
+                    <div id="profileSelectedMovieTitle" class="selected-movie-title"></div>
+                    <div id="profileSelectedMovieSub" class="selected-movie-sub"></div>
+                  </div>
+                  <div class="selected-movie-actions">
+                    <button type="button" id="useFavBackdropBtn" class="pill-btn tiny accent" title="Поставить кадр этого фильма на обложку профиля">На обложку</button>
+                    <button type="button" id="clearFavMovieBtn" class="icon-btn tiny" title="Убрать фильм" aria-label="Убрать фильм">✕</button>
+                  </div>
+                </div>
+
+                <div class="fav-movie-search-wrap">
+                  <input type="text" id="profileFavMovieSearch" maxlength="60" placeholder="Найти фильм или сериал..." autocomplete="off" />
+                  <div id="profileFavMovieResults" class="fav-movie-results hidden"></div>
+                </div>
+
+                <div id="profileFavQuickShelf" class="fav-quick-shelf"></div>
+              </div>
+
+              <!-- Curated Iconic Cinema Quotes Selector -->
+              <div class="profile-studio-card">
+                <div class="profile-studio-head">
+                  <span class="profile-sub-label">Культовая цитата</span>
+                  <span class="profile-studio-hint">Выберите готовую или впишите свою</span>
+                </div>
+                <div class="quote-picker-strip" id="profileQuotePicker" role="radiogroup" aria-label="Выбор цитаты">
+                  <button type="button" class="quote-pick-card" data-quote="Не уходи смиренно в сумрак вечной тьмы"><span class="qpc-text">«Не уходи смиренно в сумрак вечной тьмы»</span><span class="qpc-film">Интерстеллар</span></button>
+                  <button type="button" class="quote-pick-card" data-quote="Надежда — хорошая вещь, может быть, лучшая из вещей"><span class="qpc-text">«Надежда — лучшая из вещей»</span><span class="qpc-film">Побег из Шоушенка</span></button>
+                  <button type="button" class="quote-pick-card" data-quote="Не важно, кто ты под маской — важны твои поступки"><span class="qpc-text">«Важны твои поступки»</span><span class="qpc-film">Бэтмен: Начало</span></button>
+                  <button type="button" class="quote-pick-card" data-quote="Ложки не существует"><span class="qpc-text">«Ложки не существует»</span><span class="qpc-film">Матрица</span></button>
+                  <button type="button" class="quote-pick-card" data-quote="После стольких лет? — Всегда"><span class="qpc-text">«После стольких лет? — Всегда»</span><span class="qpc-film">Гарри Поттер</span></button>
+                  <button type="button" class="quote-pick-card" data-quote="Кино — это жизнь, из которой вырезано всё скучное"><span class="qpc-text">«Жизнь без всего скучного»</span><span class="qpc-film">Альфред Хичкок</span></button>
+                  <button type="button" class="quote-pick-card" data-quote="Жизнь как коробка шоколадных конфет"><span class="qpc-text">«Жизнь как коробка конфет»</span><span class="qpc-film">Форрест Гамп</span></button>
+                  <button type="button" class="quote-pick-card" data-quote="Страх убивает разум"><span class="qpc-text">«Страх убивает разум»</span><span class="qpc-film">Дюна</span></button>
+                </div>
+                <div class="form-group status-text-group">
+                  <input type="text" id="profileFavoriteQuote" maxlength="110" placeholder="Или напишите свою фразу..." />
+                </div>
+              </div>
+
+              <!-- Cinephile Archetype / Role Stamp Selector -->
+              <div class="profile-studio-card">
+                <div class="profile-studio-head">
+                  <span class="profile-sub-label">Кино-роль на пропуске</span>
+                  <span class="profile-studio-hint">Отображается в шапке OULO PASS</span>
+                </div>
+                <div class="profile-style-pills" id="profileCinemaTagPicker" role="radiogroup" aria-label="Кино-роль">
+                  <button type="button" class="style-opt-pill active" data-cinema-tag="">Без роли</button>
+                  <button type="button" class="style-opt-pill" data-cinema-tag="Ночной зритель">Ночной зритель</button>
+                  <button type="button" class="style-opt-pill" data-cinema-tag="Эстет кадра">Эстет кадра</button>
+                  <button type="button" class="style-opt-pill" data-cinema-tag="Охотник за сюжетами">Охотник за сюжетами</button>
+                  <button type="button" class="style-opt-pill" data-cinema-tag="Сериальный марафонец">Сериальный марафонец</button>
+                  <button type="button" class="style-opt-pill" data-cinema-tag="Ценитель звука">Ценитель звука</button>
+                  <button type="button" class="style-opt-pill" data-cinema-tag="Артхаус">Артхаус</button>
                 </div>
               </div>
 
@@ -1068,31 +1220,83 @@
                 </div>
                 <div class="mood-picker-row" id="profileMoodPicker" role="radiogroup" aria-label="Настроение">
                   <button type="button" class="mood-pill active" data-mood="">Без статуса</button>
-                  <button type="button" class="mood-pill" data-mood="watching">🎬 Смотрю кино</button>
-                  <button type="button" class="mood-pill" data-mood="open">🍿 Жду компанию</button>
-                  <button type="button" class="mood-pill" data-mood="chill">🌙 На чиле</button>
-                  <button type="button" class="mood-pill" data-mood="popcorn">🔥 Марафон</button>
-                  <button type="button" class="mood-pill" data-mood="dnd">🔕 Не беспокоить</button>
+                  <button type="button" class="mood-pill" data-mood="watching">Смотрю кино</button>
+                  <button type="button" class="mood-pill" data-mood="open">Жду компанию</button>
+                  <button type="button" class="mood-pill" data-mood="chill">На чиле</button>
+                  <button type="button" class="mood-pill" data-mood="popcorn">Марафон</button>
+                  <button type="button" class="mood-pill" data-mood="dnd">Не беспокоить</button>
                 </div>
                 <div class="form-group status-text-group">
-                  <input type="text" id="profileStatusText" maxlength="48" placeholder="Свой короткий статус (до 48 символов)..." />
+                  <input type="text" id="profileStatusText" maxlength="48" placeholder="Статус..." />
                 </div>
               </div>
 
-              <!-- Cover Banner Preset Picker -->
+              <!-- Display Name Style & Profile Card Style -->
+              <div class="profile-studio-card">
+                <div class="profile-studio-head">
+                  <span class="profile-sub-label">Стиль ника</span>
+                  <span class="profile-studio-hint">Оформление имени</span>
+                </div>
+                <div class="profile-style-pills" id="profileNameStylePicker" role="radiogroup" aria-label="Стиль ника">
+                  <button type="button" class="style-opt-pill active" data-name-style="default"><span data-name-style="default">Обычный</span></button>
+                  <button type="button" class="style-opt-pill" data-name-style="gradient"><span data-name-style="gradient">Градиент</span></button>
+                  <button type="button" class="style-opt-pill" data-name-style="glow"><span data-name-style="glow">Неон</span></button>
+                  <button type="button" class="style-opt-pill" data-name-style="gold"><span data-name-style="gold">Золото</span></button>
+                  <button type="button" class="style-opt-pill" data-name-style="mono"><span data-name-style="mono">Кино</span></button>
+                </div>
+              </div>
+
+              <div class="profile-studio-card">
+                <div class="profile-studio-head">
+                  <span class="profile-sub-label">Покрытие карточки</span>
+                  <span class="profile-studio-hint">Живой блик и 3D-оборот</span>
+                </div>
+                <div class="card-material-grid" id="profileCardStylePicker" role="radiogroup" aria-label="Покрытие карточки">
+                  <button type="button" class="card-mat-btn active" data-card-style="obsidian"><span class="card-mat-swatch" data-mat="obsidian"></span><span>Обсидиан</span></button>
+                  <button type="button" class="card-mat-btn" data-card-style="holo"><span class="card-mat-swatch" data-mat="holo"></span><span>Голограмма</span></button>
+                  <button type="button" class="card-mat-btn" data-card-style="foil"><span class="card-mat-swatch" data-mat="foil"></span><span>Фольга</span></button>
+                  <button type="button" class="card-mat-btn" data-card-style="liquid"><span class="card-mat-swatch" data-mat="liquid"></span><span>Жидкий хром</span></button>
+                  <button type="button" class="card-mat-btn" data-card-style="pearl"><span class="card-mat-swatch" data-mat="pearl"></span><span>Перламутр</span></button>
+                  <button type="button" class="card-mat-btn" data-card-style="cosmos"><span class="card-mat-swatch" data-mat="cosmos"></span><span>Космос</span></button>
+                  <button type="button" class="card-mat-btn" data-card-style="gold"><span class="card-mat-swatch" data-mat="gold"></span><span>Золото</span></button>
+                  <button type="button" class="card-mat-btn" data-card-style="aurora"><span class="card-mat-swatch" data-mat="aurora"></span><span>Аврора</span></button>
+                  <button type="button" class="card-mat-btn" data-card-style="minimal"><span class="card-mat-swatch" data-mat="minimal"></span><span>Монолит</span></button>
+                </div>
+              </div>
+
+              <!-- Cover Banner Preset Picker + Position & Overlay Controls -->
               <div class="profile-studio-card">
                 <div class="profile-studio-head">
                   <span class="profile-sub-label">Обложка профиля</span>
                   <span class="profile-studio-hint">Градиент или фото</span>
                 </div>
                 <div class="banner-preset-grid" id="profileBannerPicker" role="radiogroup" aria-label="Обложка профиля">
-                  <button type="button" class="banner-preset-swatch selected" data-banner-preset="obsidian" title="Обсидиан" aria-label="Обсидиан"></button>
+                  <button type="button" class="banner-preset-swatch selected" data-banner-preset="adaptive" title="По цвету профиля" aria-label="По цвету профиля"></button>
+                  <button type="button" class="banner-preset-swatch" data-banner-preset="obsidian" title="Обсидиан" aria-label="Обсидиан"></button>
                   <button type="button" class="banner-preset-swatch" data-banner-preset="emerald" title="Изумруд" aria-label="Изумруд"></button>
                   <button type="button" class="banner-preset-swatch" data-banner-preset="crimson" title="Кинозал" aria-label="Кинозал"></button>
                   <button type="button" class="banner-preset-swatch" data-banner-preset="cyber" title="Кибернеон" aria-label="Кибернеон"></button>
                   <button type="button" class="banner-preset-swatch" data-banner-preset="gold" title="Премьера" aria-label="Премьера"></button>
                   <button type="button" class="banner-preset-swatch" data-banner-preset="aurora" title="Сияние" aria-label="Сияние"></button>
                   <button type="button" class="banner-preset-swatch" data-banner-preset="midnight" title="Полночь" aria-label="Полночь"></button>
+                </div>
+                <div class="banner-fine-controls">
+                  <div class="banner-fine-group">
+                    <span class="banner-fine-label">Фокус</span>
+                    <div class="banner-fine-pills" id="profileBannerPosPicker" role="radiogroup" aria-label="Позиция обложки">
+                      <button type="button" class="fine-pill" data-banner-pos="top">Верх</button>
+                      <button type="button" class="fine-pill active" data-banner-pos="center">Центр</button>
+                      <button type="button" class="fine-pill" data-banner-pos="bottom">Низ</button>
+                    </div>
+                  </div>
+                  <div class="banner-fine-group">
+                    <span class="banner-fine-label">Затемнение</span>
+                    <div class="banner-fine-pills" id="profileBannerOverlayPicker" role="radiogroup" aria-label="Затемнение обложки">
+                      <button type="button" class="fine-pill" data-banner-overlay="soft">Лёгкое</button>
+                      <button type="button" class="fine-pill active" data-banner-overlay="medium">Среднее</button>
+                      <button type="button" class="fine-pill" data-banner-overlay="dark">Глубокое</button>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -1130,35 +1334,51 @@
                 </div>
               </div>
 
-              <div class="profile-appearance-row">
-                <div class="profile-appearance-block profile-appearance-color">
+              <div class="profile-studio-card">
+                <div class="profile-studio-head">
                   <span class="profile-sub-label">Цвет профиля</span>
-                  <div class="color-picker" id="profileColorPicker">
-                    <button type="button" class="color-swatch selected" data-color="#00e676" aria-label="Изумрудный" style="background:#00e676"></button>
-                    <button type="button" class="color-swatch" data-color="#10b981" aria-label="Зелёный" style="background:#10b981"></button>
-                    <button type="button" class="color-swatch" data-color="#ffffff" aria-label="Белый" style="background:#ffffff"></button>
-                    <button type="button" class="color-swatch" data-color="#a1a1aa" aria-label="Серебристый" style="background:#a1a1aa"></button>
-                    <button type="button" class="color-swatch" data-color="#27272a" aria-label="Графитовый" style="background:#27272a"></button>
-                    <button type="button" class="color-swatch" data-color="#18181b" aria-label="Обсидиан" style="background:#18181b"></button>
-                  </div>
+                  <span class="profile-studio-hint">Палитра или свой HEX</span>
                 </div>
-
-                <div class="profile-appearance-divider" aria-hidden="true"></div>
-
-                <div class="profile-appearance-block profile-appearance-icon">
-                  <span class="profile-sub-label">Иконка без фото</span>
-                  <div class="avatar-picker compact-avatar-picker" id="profileAvatarPicker">
-                    <button type="button" class="av-pick" data-av="🦊" aria-label="Лиса">🦊</button>
-                    <button type="button" class="av-pick" data-av="🐱" aria-label="Кот">🐱</button>
-                    <button type="button" class="av-pick" data-av="🐼" aria-label="Панда">🐼</button>
-                    <button type="button" class="av-pick" data-av="🦁" aria-label="Лев">🦁</button>
-                    <button type="button" class="av-pick" data-av="👾" aria-label="Пришелец">👾</button>
-                    <button type="button" class="av-pick" data-av="🤖" aria-label="Робот">🤖</button>
-                    <button type="button" class="av-pick" data-av="🎬" aria-label="Хлопушка">🎬</button>
-                    <button type="button" class="av-pick" data-av="🍿" aria-label="Попкорн">🍿</button>
-                  </div>
+                <div class="color-picker" id="profileColorPicker">
+                  <button type="button" class="color-swatch selected" data-color="#00e676" aria-label="Изумрудный" style="background:#00e676"></button>
+                  <button type="button" class="color-swatch" data-color="#22d3ee" aria-label="Циан" style="background:#22d3ee"></button>
+                  <button type="button" class="color-swatch" data-color="#8b5cf6" aria-label="Фиолетовый" style="background:#8b5cf6"></button>
+                  <button type="button" class="color-swatch" data-color="#f43f5e" aria-label="Алый" style="background:#f43f5e"></button>
+                  <button type="button" class="color-swatch" data-color="#f59e0b" aria-label="Янтарь" style="background:#f59e0b"></button>
+                  <button type="button" class="color-swatch" data-color="#ffffff" aria-label="Белый" style="background:#ffffff"></button>
+                  <button type="button" class="color-swatch" data-color="#a1a1aa" aria-label="Серебристый" style="background:#a1a1aa"></button>
+                  <button type="button" class="color-swatch" data-color="#27272a" aria-label="Графитовый" style="background:#27272a"></button>
+                  <label class="color-custom-wrap" title="Свой цвет">
+                    <input type="color" id="profileCustomColorInput" value="#00e676" aria-label="Выбрать произвольный цвет" />
+                    <span class="color-custom-hex" id="profileCustomColorHex">#00E676</span>
+                  </label>
                 </div>
               </div>
+
+              <!-- Collapsible Security / Change Password Card -->
+              <details class="profile-studio-card profile-security-details" id="profileSecurityDetails">
+                <summary class="profile-security-summary">
+                  <span class="profile-sub-label">Сменить пароль</span>
+                  <span class="profile-studio-hint">Безопасность аккаунта</span>
+                </summary>
+                <div class="profile-security-body">
+                  <div class="form-group">
+                    <label for="profileCurrentPassword">Текущий пароль</label>
+                    <input type="password" id="profileCurrentPassword" autocomplete="current-password" placeholder="Текущий пароль" />
+                  </div>
+                  <div class="profile-fields-grid two-col">
+                    <div class="form-group">
+                      <label for="profileNewPassword">Новый пароль</label>
+                      <input type="password" id="profileNewPassword" minlength="4" maxlength="128" autocomplete="new-password" placeholder="Минимум 4 символа" />
+                    </div>
+                    <div class="form-group">
+                      <label for="profileConfirmPassword">Повторите пароль</label>
+                      <input type="password" id="profileConfirmPassword" minlength="4" maxlength="128" autocomplete="new-password" placeholder="Повторите новый пароль" />
+                    </div>
+                  </div>
+                  <button type="button" id="changePasswordBtn" class="pill-btn tiny accent">Обновить пароль</button>
+                </div>
+              </details>
 
               <div class="profile-actions">
                 <button type="submit" class="btn primary profile-save-btn">Сохранить изменения</button>
@@ -1210,7 +1430,7 @@
             <!-- Interactive Favorite Genres Selector (up to 5) -->
             <div class="settings-group cinema-genres-group">
               <div class="cinema-group-head">
-                <div class="settings-group-label">Любимые жанры (выберите до 5)</div>
+                <div class="settings-group-label">Жанры</div>
                 <span class="cinema-counter-pill" id="favGenresCounter">0 / 5</span>
               </div>
               <div class="cinema-genres-surface">
@@ -1234,7 +1454,7 @@
             <!-- Cinema Achievements Grid -->
             <div class="settings-group cinema-genres-group">
               <div class="cinema-group-head">
-                <div class="settings-group-label">Достижения киномана</div>
+                <div class="settings-group-label">Достижения</div>
                 <span class="cinema-counter-pill" id="achievementsCounter">0 / 6</span>
               </div>
               <div id="cinemaAchievementsGrid" class="cinema-achievements-grid"></div>
@@ -1242,7 +1462,7 @@
 
             <!-- Watched Genres Breakdown -->
             <div class="settings-group cinema-genres-group">
-              <div class="settings-group-label">Статистика по жанрам</div>
+              <div class="settings-group-label">Статистика</div>
               <div class="cinema-genres-surface">
                 <div id="cpGenresList" class="cp-genres-list">
                   <div class="cp-empty-hint">Смотрите фильмы, чтобы собрать статистику жанров</div>
@@ -1255,7 +1475,7 @@
           <div id="ptab-settings" class="pfolder-content">
             <!-- 1. Language & Region -->
             <div class="settings-group">
-              <div class="settings-group-label">Язык и регион</div>
+              <div class="settings-group-label">Язык</div>
               <div class="settings-list-surface settings-card-padded">
                 <div class="settings-card-subhead">
                   <span class="settings-item-title">Язык интерфейса</span>
@@ -1288,14 +1508,14 @@
 
             <!-- 2. Appearance & Theme -->
             <div class="settings-group">
-              <div class="settings-group-label">Внешний вид и тема</div>
+              <div class="settings-group-label">Оформление</div>
               <div class="settings-list-surface">
                 <div class="settings-item settings-item-col">
                   <div class="settings-item-top">
                     <div class="settings-item-left">
                       <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg></span>
                       <div class="settings-item-info">
-                        <span class="settings-item-title">Персональный акцентный цвет</span>
+                        <span class="settings-item-title">Акцент</span>
                         <span class="settings-item-sub">Меняет стиль кнопок и выделений на всём сайте</span>
                       </div>
                     </div>
@@ -1358,14 +1578,14 @@
 
             <!-- 3. Profile Privacy -->
             <div class="settings-group">
-              <div class="settings-group-label">Приватность профиля</div>
+              <div class="settings-group-label">Приватность</div>
               <div class="settings-list-surface">
                 <div class="settings-item settings-item-col">
                   <div class="settings-item-top">
                     <div class="settings-item-left">
                       <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
                       <div class="settings-item-info">
-                        <span class="settings-item-title">Кто видит витрину профиля</span>
+                        <span class="settings-item-title">Видимость профиля</span>
                         <span class="settings-item-sub">Обложка, статус, жанры и статистика просмотров</span>
                       </div>
                     </div>
@@ -1381,7 +1601,7 @@
 
             <!-- 4. Notifications & Chat -->
             <div class="settings-group">
-              <div class="settings-group-label">Уведомления и чат</div>
+              <div class="settings-group-label">Уведомления</div>
               <div class="settings-list-surface">
                 <div class="settings-item">
                   <div class="settings-item-left">
@@ -1426,7 +1646,7 @@
 
             <!-- 5. Video & Player -->
             <div class="settings-group">
-              <div class="settings-group-label">Видео и плеер</div>
+              <div class="settings-group-label">Плеер</div>
               <div class="settings-list-surface">
                 <div class="settings-item settings-item-col">
                   <div class="settings-item-top">
@@ -1492,7 +1712,7 @@
 
             <!-- 6. TV & App -->
             <div class="settings-group">
-              <div class="settings-group-label">Телевизор и приложение</div>
+              <div class="settings-group-label">Приложение</div>
               <div class="settings-list-surface">
                 <div class="settings-item">
                   <div class="settings-item-left">
@@ -1523,8 +1743,8 @@
                   <div class="settings-item-left">
                     <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="15" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/></svg></span>
                     <div class="settings-item-info">
-                      <span class="settings-item-title">Адрес для Media Station X</span>
-                      <span class="settings-item-sub">Settings → Start Parameter → oulo.duckdns.org</span>
+                      <span class="settings-item-title">Media Station X</span>
+                      <span class="settings-item-sub keep-sub">oulo.duckdns.org</span>
                     </div>
                   </div>
                   <button type="button" id="copyMsxUrlBtn" class="pill-btn tiny accent">Копировать</button>
@@ -1535,7 +1755,7 @@
             <!-- Active Logged-in Devices & Remote Logout -->
             <div class="settings-group" id="activeDevicesGroup">
               <div class="devices-group-head">
-                <div class="settings-group-label" style="margin-bottom:0;">Активные устройства <span id="activeDevicesCount" class="devices-count-badge">0</span></div>
+                <div class="settings-group-label" style="margin-bottom:0;">Устройства <span id="activeDevicesCount" class="devices-count-badge">0</span></div>
                 <button type="button" id="refreshDevicesBtn" class="pill-btn tiny" title="Обновить список устройств">Обновить</button>
               </div>
               <div id="activeDevicesList" class="devices-list">
@@ -1551,24 +1771,79 @@
     </div>
   </div>
 
-  <!-- MODAL: USER PUBLIC PROFILE CARD -->
+  <!-- MODAL: USER PUBLIC PROFILE CARD (MINIMALIST 3D FLIPPABLE CARD) -->
   <div id="userCardModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ucDisplayName">
-    <div class="modal-card small-modal-card user-card-studio">
-      <button class="modal-close" data-close="userCardModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-      <div id="ucCoverBanner" class="uc-cover-banner" data-banner-preset="obsidian"></div>
-      <div class="uc-card-body">
-        <div class="profile-header-box">
-          <div id="ucAvatar" class="profile-big-avatar">🦊</div>
-          <div class="profile-meta-col">
-            <h3 id="ucDisplayName" style="margin:0;">Имя</h3>
-            <div id="ucUsername" class="profile-username">@user</div>
-            <div id="ucMoodBadge" class="profile-mood-badge hidden"></div>
+    <div class="uc-modal-shell">
+      <button class="modal-close uc-shell-close" data-close="userCardModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      <div class="cinema-pass-scene uc-pass-scene" id="ucCardStudio" data-card-style="obsidian">
+        <div class="cinema-pass-flipper" id="ucPassFlipper">
+          <!-- FRONT FACE (NOTE: no .modal-card class here so 3D flip is never flattened!) -->
+          <div class="uc-pass-card user-card-studio oulo-cinema-pass cinema-pass-face cinema-pass-front">
+            <div class="pass-foil-layer" aria-hidden="true"></div>
+            <div class="pass-glare-layer" aria-hidden="true"></div>
+            <div id="ucCoverBanner" class="uc-cover-banner" data-banner-preset="adaptive" data-banner-pos="center" data-banner-overlay="medium">
+              <div class="uc-cover-actions">
+                <button type="button" id="ucFlipFrontBtn" class="banner-action-btn icon-chip" title="Перевернуть карту (код)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="uc-card-body">
+              <div class="profile-header-box">
+                <div id="ucAvatar" class="profile-big-avatar"><svg class="avatar-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div>
+                <div class="profile-meta-col">
+                  <h3 id="ucDisplayName" data-name-style="gradient" style="margin:0;">Имя</h3>
+                  <div class="profile-submeta-row">
+                    <span id="ucUsername" class="profile-username">@user</span>
+                    <span id="ucCinemaTagBadge" class="profile-inline-meta hidden"></span>
+                    <span id="ucLocation" class="profile-inline-meta hidden"></span>
+                    <a id="ucSocialLink" class="profile-inline-meta accent hidden" target="_blank" rel="noopener noreferrer"></a>
+                  </div>
+                  <div id="ucMoodBadge" class="profile-mood-badge hidden"></div>
+                </div>
+              </div>
+              <p id="ucBio" class="uc-bio"></p>
+              <div id="ucCinemaTicket" class="cinema-ticket-minimal clickable hidden" role="button" tabindex="0">
+                <div id="ucTicketBackdrop" class="hidden" aria-hidden="true"></div>
+                <div id="ucTicketPosterWrap" class="cinema-mini-poster-wrap hidden">
+                  <img id="ucTicketPoster" class="cinema-mini-poster" src="" alt="" />
+                </div>
+                <div class="cinema-ticket-content">
+                  <div class="cinema-mini-head">
+                    <div id="ucFavTitle" class="cinema-mini-title hidden"></div>
+                    <div id="ucTicketKicker" class="cinema-mini-meta"></div>
+                  </div>
+                  <div id="ucFavQuote" class="cinema-mini-quote hidden"></div>
+                </div>
+              </div>
+              <div id="ucFavGenres" class="uc-fav-genres hidden"></div>
+              <div id="ucTasteMatchBox" class="taste-match-box hidden"></div>
+              <div class="profile-stats-grid minimal-stats" id="ucStatsGrid"></div>
+            </div>
+          </div>
+
+          <!-- BACK FACE (Apple-Card Minimalism) -->
+          <div class="uc-pass-card user-card-studio oulo-cinema-pass cinema-pass-face cinema-pass-back">
+            <div class="pass-foil-layer" aria-hidden="true"></div>
+            <div class="pass-glare-layer" aria-hidden="true"></div>
+            <div class="pass-back-minimal">
+              <div class="pass-back-top">
+                <span class="pass-back-wordmark">oulo</span>
+                <button type="button" id="ucFlipBackBtn" class="banner-action-btn icon-chip" title="Назад">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+                </button>
+              </div>
+              <div class="pass-back-center-min">
+                <button type="button" id="ucCopyPassCodeBtn" class="pass-code-tap" title="Нажмите, чтобы скопировать код">
+                  <code id="ucPassCode" class="pass-code-value">OULO-0000-0000</code>
+                  <svg class="pass-copy-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                </button>
+                <div id="ucBackIdentity" class="pass-back-identity">@user</div>
+              </div>
+              <div class="pass-back-barcode minimal" id="ucPassBarcode" aria-hidden="true"></div>
+            </div>
           </div>
         </div>
-        <p id="ucBio" class="uc-bio"></p>
-        <div id="ucFavGenres" class="uc-fav-genres hidden"></div>
-        <div id="ucTasteMatchBox" class="taste-match-box hidden"></div>
-        <div class="profile-stats-grid" id="ucStatsGrid"></div>
       </div>
     </div>
   </div>
@@ -1735,7 +2010,7 @@
         <div class="room-settings-tab-pane active" data-rset-pane="room">
         <!-- Section: Friends & Communication -->
         <div class="settings-group">
-          <div class="settings-group-label">Связь и друзья</div>
+          <div class="settings-group-label">Связь</div>
           <div class="settings-item">
             <div class="settings-item-left">
               <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg></span>
@@ -1765,7 +2040,7 @@
 
         <!-- Section: Host Only Settings -->
         <div class="settings-group" id="settingsHostGroup">
-          <div class="settings-group-label">Настройки создателя</div>
+          <div class="settings-group-label">Создатель</div>
 
           <div class="settings-item settings-item-col">
             <div class="settings-item-top">
@@ -1800,7 +2075,7 @@
             <div class="settings-item-left">
               <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
               <div class="settings-item-info">
-                <span class="settings-item-title">Только создатель управляет</span>
+                <span class="settings-item-title">Только создатель</span>
                 <span class="settings-item-sub" id="settingsHostOnlySub">Зрители могут ставить паузу и менять видео</span>
               </div>
             </div>
@@ -1822,12 +2097,12 @@
         <div class="room-settings-tab-pane" data-rset-pane="media">
         <!-- Section: Stream & Tools -->
         <div class="settings-group">
-          <div class="settings-group-label">Плеер и поток</div>
+          <div class="settings-group-label">Плеер</div>
           <div class="settings-item">
             <div class="settings-item-left">
               <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M4.93 4.93l1.41 1.41"/><path d="M17.66 17.66l1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="M6.34 17.66l-1.41 1.41"/><path d="M19.07 4.93l-1.41 1.41"/></svg></span>
               <div class="settings-item-info">
-                <span class="settings-item-title">Эмбиент-подсветка</span>
+                <span class="settings-item-title">Эмбиент</span>
                 <span class="settings-item-sub">Мягкое свечение вокруг видео</span>
               </div>
             </div>
@@ -1841,7 +2116,7 @@
             <div class="settings-item-left">
               <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h2"/><path d="M6 8v8"/><path d="M10 4v16"/><path d="M14 7v10"/><path d="M18 9v6"/><path d="M22 12h-2"/></svg></span>
               <div class="settings-item-info">
-                <span class="settings-item-title">Бас-импульс эмбиента</span>
+                <span class="settings-item-title">Бас-эмбиент</span>
                 <span class="settings-item-sub">Свет мягко реагирует на взрывы и глубокий бас</span>
               </div>
             </div>
@@ -1950,7 +2225,7 @@
             <div class="settings-item-left">
               <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></span>
               <div class="settings-item-info">
-                <span class="settings-item-title">Своё видео / Ссылка</span>
+                <span class="settings-item-title">Своё видео</span>
                 <span class="settings-item-sub">Включить свой файл с устройства или ссылку</span>
               </div>
             </div>
@@ -1981,7 +2256,7 @@
               </div>
             </div>
             <button type="button" id="settingsTvRemoteBtn" class="pill-btn tiny">
-              <span>Открыть пульт</span>
+              <span>Пульт</span>
             </button>
           </div>
         </div>
@@ -1989,7 +2264,7 @@
 
         <div class="room-settings-tab-pane" data-rset-pane="fx">
         <div class="settings-group">
-          <div class="settings-group-label">4D Эффекты и умный дом</div>
+          <div class="settings-group-label">4D FX</div>
           <!-- 4D Effects: AI YAMNet + CLIP Vision WebVTT sync, 8 Cinema Effects, Smartphone Haptics, WLED & Home Assistant -->
           <div class="settings-item settings-item-col" id="roomFxEngineCard">
             <div class="settings-item-top">
@@ -2065,7 +2340,7 @@
             <div class="settings-item-left">
               <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>
               <div class="settings-item-info">
-                <span class="settings-item-title">Скример-эффект (Jumpscare) <span class="pro-badge tiny">PRO</span></span>
+                <span class="settings-item-title">Скример <span class="pro-badge tiny">PRO</span></span>
                 <span class="settings-item-sub">Микро-зум и резкий импульс при внезапном крике</span>
               </div>
             </div>
@@ -2079,7 +2354,7 @@
             <div class="settings-item-left">
               <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M2 12h6"/><path d="M16 12h6"/><path d="M12 5v2"/><path d="M12 17v2"/></svg></span>
               <div class="settings-item-info">
-                <span class="settings-item-title">IMAX Динамика и блики <span class="pro-badge tiny">PRO</span></span>
+                <span class="settings-item-title">IMAX-блики <span class="pro-badge tiny">PRO</span></span>
                 <span class="settings-item-sub">Плавный IMAX-зум на экшене и оптические анаморфные блики</span>
               </div>
             </div>
@@ -2093,7 +2368,7 @@
             <div class="settings-item-left">
               <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg></span>
               <div class="settings-item-info">
-                <span class="settings-item-title">4D Ветер по картинке <span class="pro-badge tiny">PRO</span></span>
+                <span class="settings-item-title">4D Ветер <span class="pro-badge tiny">PRO</span></span>
                 <span class="settings-item-sub">Потоки воздуха и пыли вокруг экрана по движению и цвету кадра</span>
               </div>
             </div>
@@ -2108,7 +2383,7 @@
               <div class="settings-item-left">
                 <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M2 8v8"/><path d="M22 8v8"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
                 <div class="settings-item-info">
-                  <span class="settings-item-title">Вибрация смартфона</span>
+                  <span class="settings-item-title">Вибрация</span>
                   <span class="settings-item-sub" id="roomHapticSub">Тактильная отдача при выстрелах и взрывах (Web Vibration)</span>
                 </div>
               </div>
@@ -2129,7 +2404,7 @@
               <div class="settings-item-left">
                 <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></span>
                 <div class="settings-item-info">
-                  <span class="settings-item-title">Умный свет (WLED / Home Assistant)</span>
+                  <span class="settings-item-title">Умный свет</span>
                   <span class="settings-item-sub">RGB-ленты и вебхуки в такт взрывам и сценам</span>
                 </div>
               </div>
@@ -2259,35 +2534,22 @@
   <!-- TELEGRAM-STYLE FLOATING REACTION & MESSAGE CONTEXT MENU -->
   <div id="tgMsgOverlay" class="tg-msg-overlay hidden">
     <div id="tgMsgPopup" class="tg-msg-popup">
-      <div id="tgReactionStrip" class="tg-reaction-strip">
-        <button type="button" class="tg-rx-btn" data-tg-rx="❤️">❤️</button>
-        <button type="button" class="tg-rx-btn" data-tg-rx="🔥">🔥</button>
-        <button type="button" class="tg-rx-btn" data-tg-rx="😂">😂</button>
-        <button type="button" class="tg-rx-btn" data-tg-rx="👍">👍</button>
-        <button type="button" class="tg-rx-btn" data-tg-rx="😱">😱</button>
-        <button type="button" class="tg-rx-btn" data-tg-rx="😢">😢</button>
-        <button type="button" class="tg-rx-btn" data-tg-rx="🥰">🥰</button>
-        <button type="button" class="tg-rx-btn" data-tg-rx="🎉">🎉</button>
-        <button type="button" class="tg-rx-btn" data-tg-rx="👎">👎</button>
-        <button type="button" class="tg-rx-btn" data-tg-rx="💩">💩</button>
-        <button type="button" class="tg-rx-btn" data-tg-rx="🍌">🍌</button>
-        <button type="button" class="tg-rx-btn" data-tg-rx="🤡">🤡</button>
-      </div>
+      <div id="tgReactionStrip" class="tg-reaction-strip hidden"></div>
       <div class="tg-menu-card">
         <button type="button" class="tg-menu-item" id="tgMenuReplyBtn">
-          <span class="tg-menu-icon">↩️</span>
+          <span class="tg-menu-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg></span>
           <span>Ответить</span>
         </button>
         <button type="button" class="tg-menu-item" id="tgMenuCopyBtn">
-          <span class="tg-menu-icon">📋</span>
+          <span class="tg-menu-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>
           <span>Копировать текст</span>
         </button>
         <button type="button" class="tg-menu-item hidden" id="tgMenuEditBtn">
-          <span class="tg-menu-icon">✏️</span>
+          <span class="tg-menu-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></span>
           <span>Изменить</span>
         </button>
         <button type="button" class="tg-menu-item danger hidden" id="tgMenuDeleteBtn">
-          <span class="tg-menu-icon">🗑️</span>
+          <span class="tg-menu-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></span>
           <span>Удалить</span>
         </button>
       </div>
@@ -2299,7 +2561,7 @@
     <div class="modal-card tv-remote-card">
       <button class="modal-close" data-close="tvRemoteModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       <div class="tv-remote-header">
-        <div class="tv-remote-badge">📺 ПУЛЬТ УПРАВЛЕНИЯ ТВ</div>
+        <div class="tv-remote-badge">ПУЛЬТ УПРАВЛЕНИЯ ТВ</div>
         <h3 id="tvRemoteMovieTitle">Управление видео в комнате</h3>
         <p class="modal-sub">Управляйте видео кнопками пульта телевизора (стрелки ◀ ▶ ▲ ▼ и OK) или с телефона (если телевизор открыт в этой же комнате)</p>
       </div>
@@ -2314,56 +2576,56 @@
       <div class="tv-remote-pad">
         <div class="tv-remote-row">
           <button type="button" class="tv-rbtn" data-tv-cmd="seek_-30">
-            <span class="tv-rbtn-ico">⏪</span>
+            <span class="tv-rbtn-ico"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="11 19 2 12 11 5 11 19"/><polygon points="22 19 13 12 22 5 22 19"/></svg></span>
             <span class="tv-rbtn-lbl">-30 сек</span>
           </button>
           <button type="button" class="tv-rbtn" data-tv-cmd="seek_-10">
-            <span class="tv-rbtn-ico">◀</span>
+            <span class="tv-rbtn-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></span>
             <span class="tv-rbtn-lbl">-10 сек</span>
           </button>
           <button type="button" class="tv-rbtn primary-circle" data-tv-cmd="toggle_play" id="tvRemotePlayBtn">
-            <span class="tv-rbtn-ico" id="tvRemotePlayIcon">⏯</span>
+            <span class="tv-rbtn-ico" id="tvRemotePlayIcon"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>
             <span class="tv-rbtn-lbl" id="tvRemotePlayLbl">Плей / Пауза</span>
           </button>
           <button type="button" class="tv-rbtn" data-tv-cmd="seek_+10">
-            <span class="tv-rbtn-ico">▶</span>
+            <span class="tv-rbtn-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
             <span class="tv-rbtn-lbl">+10 сек</span>
           </button>
           <button type="button" class="tv-rbtn" data-tv-cmd="seek_+30">
-            <span class="tv-rbtn-ico">⏩</span>
+            <span class="tv-rbtn-ico"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/></svg></span>
             <span class="tv-rbtn-lbl">+30 сек</span>
           </button>
         </div>
 
         <div class="tv-remote-row">
           <button type="button" class="tv-rbtn" data-tv-cmd="prev_ep">
-            <span class="tv-rbtn-ico">⏮</span>
+            <span class="tv-rbtn-ico"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><rect x="5" y="4" width="2.5" height="16" rx="1"/></svg></span>
             <span class="tv-rbtn-lbl">Пред. серия</span>
           </button>
           <button type="button" class="tv-rbtn" data-tv-cmd="vol_down">
-            <span class="tv-rbtn-ico">🔉</span>
+            <span class="tv-rbtn-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg></span>
             <span class="tv-rbtn-lbl">Тише</span>
           </button>
           <button type="button" class="tv-rbtn" data-tv-cmd="toggle_mute">
-            <span class="tv-rbtn-ico">🔇</span>
+            <span class="tv-rbtn-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg></span>
             <span class="tv-rbtn-lbl">Без звука</span>
           </button>
           <button type="button" class="tv-rbtn" data-tv-cmd="vol_up">
-            <span class="tv-rbtn-ico">🔊</span>
+            <span class="tv-rbtn-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg></span>
             <span class="tv-rbtn-lbl">Громче</span>
           </button>
           <button type="button" class="tv-rbtn" data-tv-cmd="next_ep">
-            <span class="tv-rbtn-ico">⏭</span>
+            <span class="tv-rbtn-ico"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><rect x="16.5" y="4" width="2.5" height="16" rx="1"/></svg></span>
             <span class="tv-rbtn-lbl">След. серия</span>
           </button>
         </div>
 
         <div class="tv-remote-row actions-row">
           <button type="button" class="btn glass full" data-tv-cmd="toggle_tv_mode" id="tvModeToggleBtn">
-            🖥️ Режим Smart TV (крупные кнопки для пульта)
+            Режим Smart TV (крупные кнопки для пульта)
           </button>
           <button type="button" class="btn glass full" data-tv-cmd="open_z01">
-            🎞️ Выбрать озвучку / серию / сезон
+            Выбрать озвучку / серию / сезон
           </button>
         </div>
       </div>
@@ -2384,7 +2646,7 @@
         <div id="photoViewerTimerBar" class="photo-viewer-timer-bar"></div>
       </div>
       <button class="modal-close" data-close="photoViewerModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-      <div id="photoViewerBadge" class="photo-viewer-badge hidden">🔥 Одноразовое фото — исчезнет после закрытия</div>
+      <div id="photoViewerBadge" class="photo-viewer-badge hidden">Одноразовое фото — исчезнет после закрытия</div>
       <img id="photoViewerImg" class="photo-viewer-img" src="" alt="Фото" />
       <div id="photoViewerCaption" class="photo-viewer-caption"></div>
     </div>
@@ -2393,6 +2655,33 @@
 
   <!-- Audio container for WebRTC remote peers -->
   <div id="remoteAudioContainer" style="display:none;"></div>
+
+  <!-- Hardware-accelerated SVG Bump-Map & Specular Lighting Filters for Realistic Foil & Metal Cards -->
+  <svg width="0" height="0" style="position:absolute;width:0;height:0;pointer-events:none;" aria-hidden="true">
+    <defs>
+      <!-- Crinkled Metallic Foil Pack Bump Map (driven dynamically by cursor fePointLight) -->
+      <filter id="ouloFoilBumpFilter" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.011 0.019" numOctaves="3" seed="11" result="crinkle" />
+        <feSpecularLighting in="crinkle" surfaceScale="6" specularConstant="0.85" specularExponent="32" lighting-color="#dbe4f0" result="spec">
+          <fePointLight id="ouloFoilPointLight" x="220" y="130" z="210" />
+        </feSpecularLighting>
+      </filter>
+      <!-- Fine Brushed Anisotropic Liquid Metal Bump Map -->
+      <filter id="ouloMetalBumpFilter" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.006 0.22" numOctaves="2" seed="4" result="brush" />
+        <feSpecularLighting in="brush" surfaceScale="4" specularConstant="0.78" specularExponent="38" lighting-color="#e2e8f0" result="metalSpec">
+          <fePointLight id="ouloMetalPointLight" x="220" y="130" z="230" />
+        </feSpecularLighting>
+      </filter>
+      <!-- Crystalline Starlight Cosmos Micro-Glint Filter -->
+      <filter id="ouloCosmosBumpFilter" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+        <feTurbulence type="turbulence" baseFrequency="0.14 0.14" numOctaves="2" seed="19" result="stars" />
+        <feSpecularLighting in="stars" surfaceScale="6" specularConstant="1.6" specularExponent="64" lighting-color="#e0f2fe" result="starSpec">
+          <fePointLight id="ouloCosmosPointLight" x="220" y="130" z="145" />
+        </feSpecularLighting>
+      </filter>
+    </defs>
+  </svg>
 
   <!-- Toast Container (also shows interactive room invites) -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
@@ -2414,13 +2703,15 @@
     </div>
   </div>
 
-  <!-- Custom Morphing Cinema Cursor (GPU compositor-only, 0ms direct tracking, zero reflows) -->
+  <!-- Custom Magnetic Morphing Cinema Cursor (snaps ring to button walls + independent 0ms aiming dot) -->
   <div id="ouloCursor" class="oulo-cursor" aria-hidden="true">
     <div class="oulo-cursor-mover" id="ouloCursorMover">
       <div class="oulo-cursor-ring" id="ouloCursorRing">
         <span class="oulo-cursor-icon icon-play"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="7 5 20 12 7 19 7 5"/></svg></span>
         <span class="oulo-cursor-icon icon-pause"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg></span>
       </div>
+    </div>
+    <div class="oulo-cursor-dot-mover" id="ouloCursorDotMover">
       <div class="oulo-cursor-dot" id="ouloCursorDot"></div>
     </div>
   </div>
@@ -2460,7 +2751,7 @@
           typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.closest === 'function' &&
           typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
-      var v = '20261216_oulo_163';
+      var v = '20261217_oulo_182';
       function loadSeq(src) {
         var el = document.createElement('script');
         el.src = src;
