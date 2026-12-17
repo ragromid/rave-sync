@@ -25,7 +25,7 @@ export function normalizeVideoUrl(input) {
 
   if (!SUPPORTED_HOST_RE.test(parsed.hostname)) {
     throw new Error(
-      `Неподдерживаемый домен: ${parsed.hostname}. Ожидается pornhub.com, pornhubpremium.com или thumbzilla.com.`
+      `Неподдерживаемый домен для автоконвертации: ${parsed.hostname}`
     );
   }
 

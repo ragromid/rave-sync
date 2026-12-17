@@ -16,11 +16,11 @@
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_182" />
+  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_184" />
   <link rel="preload" as="script" href="/socket.io/socket.io.js" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_182" />
+  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_184" />
 </head>
 <body>
   <!-- Full-Viewport Seamless Ambient Lighting Canvas (EMA low-pass blurred 160x90 — zero clipping edges) -->
@@ -1012,6 +1012,10 @@
                     <div class="profile-cover-vignette" aria-hidden="true"></div>
                     <div class="profile-cover-actions">
                       <input type="file" id="profileBannerInput" accept="image/*" hidden />
+                      <button type="button" id="profileGyroBtn" class="banner-action-btn pass-gyro-btn hidden" title="Включить 3D-гироскоп">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(-24 12 12)"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg>
+                        <span>3D</span>
+                      </button>
                       <button type="button" id="profileFlipFrontBtn" class="banner-action-btn icon-chip" title="Перевернуть карту (код)">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
                       </button>
@@ -1783,6 +1787,10 @@
             <div class="pass-glare-layer" aria-hidden="true"></div>
             <div id="ucCoverBanner" class="uc-cover-banner" data-banner-preset="adaptive" data-banner-pos="center" data-banner-overlay="medium">
               <div class="uc-cover-actions">
+                <button type="button" id="ucGyroBtn" class="banner-action-btn pass-gyro-btn hidden" title="Включить 3D-гироскоп">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(-24 12 12)"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg>
+                  <span>3D</span>
+                </button>
                 <button type="button" id="ucFlipFrontBtn" class="banner-action-btn icon-chip" title="Перевернуть карту (код)">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
                 </button>
@@ -1910,7 +1918,7 @@
 
       <!-- TAB 2: URL / M3U LINK -->
       <div id="customLinkPane" class="custom-modal-pane hidden">
-        <p class="modal-hint">Поддерживаются YouTube, PornHub (автоконвертация в .m3u8), HLS-потоки (.m3u8), плейлисты (.m3u) и видео (.mp4)</p>
+        <p class="modal-hint">Поддерживаются YouTube, автоконвертация ссылок в .m3u8, HLS-потоки (.m3u8), плейлисты (.m3u) и видео (.mp4)</p>
         <form id="customLinkForm" class="auth-form">
           <div class="form-group">
             <label for="customLinkTitle">Название (необязательно)</label>
@@ -1970,9 +1978,9 @@
           </div>
         </div>
         <div class="form-group">
-          <label for="createRoomVideoUrlInput">Видео по ссылке / PornHub → M3U8 (необязательно)</label>
+          <label for="createRoomVideoUrlInput">Видео по ссылке / M3U8 (необязательно)</label>
           <div class="create-room-url-row">
-            <input type="text" id="createRoomVideoUrlInput" autocomplete="off" placeholder="https://pornhub.com/view_video.php?viewkey=... или .m3u8 / YouTube" />
+            <input type="text" id="createRoomVideoUrlInput" autocomplete="off" placeholder="https://... (ссылка на видео, .m3u8 или YouTube)" />
             <button type="button" id="createRoomConvertPhBtn" class="btn glass create-room-convert-btn" title="Извлечь .m3u8 качества">M3U8</button>
           </div>
           <div id="createRoomPhResult" class="create-room-ph-box hidden">
@@ -2751,7 +2759,7 @@
           typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.closest === 'function' &&
           typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
-      var v = '20261217_oulo_182';
+      var v = '20261217_oulo_184';
       function loadSeq(src) {
         var el = document.createElement('script');
         el.src = src;

@@ -182,7 +182,7 @@
     'Управление плеером': 'Oynatıcı Kontrolü',
     'Все зрители': 'Tüm İzleyiciler',
     'Только создатель': 'Sadece Oda Sahibi',
-    'Видео по ссылке / PornHub → M3U8 (необязательно)': 'Video Bağlantısı / PornHub → M3U8 (isteğe bağlı)',
+    'Видео по ссылке / M3U8 (необязательно)': 'Video Bağlantısı / M3U8 (isteğe bağlı)',
     'Копировать .m3u8': '.m3u8 kopyala',
     'Извлекаем .m3u8 качества...': '.m3u8 kaliteleri alınıyor...',
     'Конвертация в .m3u8...': '.m3u8 formatına dönüştürülüyor...',

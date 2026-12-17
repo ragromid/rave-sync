@@ -1862,6 +1862,174 @@
     }
   }
 
+  // Shared Mobile Gyroscope Engine (iOS 13+ Safari/Chrome permission gate + Android auto-tilt + screen-orientation aware)
+  const ouloGyro = (() => {
+    const subscribers = new Set();
+    let permissionState = 'unknown'; // 'unknown' | 'granted' | 'denied' | 'auto' | 'unsupported'
+    let listening = false;
+    let hasReading = false;
+    let baseLR = null;
+    let baseFB = null;
+    let pendingRequest = null;
+
+    const hasDeviceOrientation = () => typeof window !== 'undefined' && typeof window.DeviceOrientationEvent !== 'undefined';
+    const needsIosPermission = () => hasDeviceOrientation() && typeof window.DeviceOrientationEvent.requestPermission === 'function';
+
+    const syncButtons = () => {
+      const showBtn = needsIosPermission() && permissionState === 'unknown' && !hasReading;
+      document.querySelectorAll('.pass-gyro-btn').forEach((btn) => {
+        btn.classList.toggle('hidden', !showBtn);
+      });
+    };
+
+    const getScreenAngle = () => {
+      if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.angle === 'number') {
+        return ((screen.orientation.angle % 360) + 360) % 360;
+      }
+      if (typeof window !== 'undefined' && typeof window.orientation === 'number') {
+        return ((window.orientation % 360) + 360) % 360;
+      }
+      return 0;
+    };
+
+    const extractScreenTilt = (beta, gamma) => {
+      const a = getScreenAngle();
+      if (a === 90) return { lr: beta, fb: -gamma };
+      if (a === 270) return { lr: -beta, fb: gamma };
+      if (a === 180) return { lr: -gamma, fb: -beta };
+      return { lr: gamma, fb: beta };
+    };
+
+    const angleDelta = (cur, base) => {
+      let d = cur - base;
+      while (d > 180) d -= 360;
+      while (d < -180) d += 360;
+      return d;
+    };
+
+    const recalibrate = () => {
+      baseLR = null;
+      baseFB = null;
+    };
+
+    const onDeviceOrientation = (ev) => {
+      if (typeof ev.beta !== 'number' || typeof ev.gamma !== 'number' || !Number.isFinite(ev.beta) || !Number.isFinite(ev.gamma)) return;
+
+      // Only compute while at least one profile card scene is actually visible (0 battery cost otherwise)
+      const visibleSubs = [];
+      subscribers.forEach((sub) => {
+        if (sub.isVisible()) visibleSubs.push(sub);
+      });
+      if (!visibleSubs.length) {
+        recalibrate();
+        return;
+      }
+
+      if (!hasReading) {
+        hasReading = true;
+        if (permissionState === 'unknown') permissionState = 'auto';
+        syncButtons();
+      }
+
+      const { lr, fb } = extractScreenTilt(ev.beta, ev.gamma);
+      if (baseLR === null || baseFB === null) {
+        baseLR = lr;
+        baseFB = fb;
+      }
+
+      const dLR = angleDelta(lr, baseLR);
+      const dFB = angleDelta(fb, baseFB);
+
+      // Gentle adaptive resting-angle drift so changing posture naturally re-centers without freezing tilt
+      baseLR += dLR * 0.0045;
+      baseFB += dFB * 0.0045;
+
+      // Full silky optical sweep within a comfortable +/-23 deg wrist tilt
+      const normX = Math.max(0.02, Math.min(0.98, 0.5 + dLR / 46));
+      const normY = Math.max(0.02, Math.min(0.98, 0.5 + dFB / 46));
+
+      for (let i = 0; i < visibleSubs.length; i++) {
+        visibleSubs[i].onGyro(normX, normY);
+      }
+    };
+
+    const startListening = () => {
+      if (listening || !hasDeviceOrientation()) return;
+      listening = true;
+      window.addEventListener('deviceorientation', onDeviceOrientation, { passive: true });
+      window.addEventListener('orientationchange', recalibrate, { passive: true });
+    };
+
+    // Must be called synchronously inside a direct click/touchend gesture on iOS 13+!
+    const requestPermission = (silent = false) => {
+      if (!hasDeviceOrientation()) {
+        permissionState = 'unsupported';
+        syncButtons();
+        return Promise.resolve('unsupported');
+      }
+      if (!needsIosPermission()) {
+        permissionState = 'auto';
+        startListening();
+        syncButtons();
+        return Promise.resolve('granted');
+      }
+      if (permissionState === 'granted') {
+        startListening();
+        syncButtons();
+        return Promise.resolve('granted');
+      }
+      if (pendingRequest) return pendingRequest;
+
+      try {
+        // Call requestPermission synchronously inside the user gesture!
+        const req = window.DeviceOrientationEvent.requestPermission();
+        pendingRequest = Promise.resolve(req).then((res) => {
+          pendingRequest = null;
+          if (res === 'granted') {
+            permissionState = 'granted';
+            recalibrate();
+            startListening();
+            syncButtons();
+            if (!silent) showToast('3D-гироскоп включён');
+            return 'granted';
+          }
+          permissionState = 'denied';
+          syncButtons();
+          if (!silent) showToast('Гироскоп отклонён — проведите пальцем по карте');
+          return 'denied';
+        }).catch(() => {
+          pendingRequest = null;
+          permissionState = 'denied';
+          syncButtons();
+          if (!silent) showToast('Для гироскопа на iPhone нужен HTTPS');
+          return 'denied';
+        });
+        return pendingRequest;
+      } catch {
+        permissionState = 'denied';
+        syncButtons();
+        return Promise.resolve('denied');
+      }
+    };
+
+    const subscribe = (sub) => {
+      subscribers.add(sub);
+      if (hasDeviceOrientation() && !needsIosPermission()) {
+        startListening();
+      }
+      syncButtons();
+    };
+
+    return {
+      subscribe,
+      requestPermission,
+      recalibrate,
+      needsIosPermission,
+      syncButtons,
+      getState: () => permissionState
+    };
+  })();
+
   function bindInteractivePassScene(sceneId, flipFrontId, flipBackId, copyBtnId, codeElId) {
     const scene = $(sceneId);
     if (!scene || scene.dataset.passBound === '1') return;
@@ -1873,6 +2041,7 @@
       scene.classList.remove('is-tilting');
       scene.style.setProperty('--tilt-x', '0deg');
       scene.style.setProperty('--tilt-y', '0deg');
+      ouloGyro.recalibrate();
     };
     $(flipFrontId)?.addEventListener('click', (e) => { e.stopPropagation(); toggleFlip(true); });
     $(flipBackId)?.addEventListener('click', (e) => { e.stopPropagation(); toggleFlip(false); });
@@ -1884,10 +2053,20 @@
       showToast(`Код пропуска скопирован: ${val}`);
     });
 
-    // Silky spring-damped pointer physics (simeydotme + iOS shiny sticker feel + dynamic SVG fePointLight!)
+    // Dedicated iOS 3D gyro activation button inside the card header (auto-hidden on desktop & once active)
+    const gyroBtn = scene.querySelector('.pass-gyro-btn');
+    gyroBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ouloGyro.requestPermission(false);
+    });
+
+    // Silky spring-damped pointer + mobile gyroscope physics + dynamic SVG fePointLight
     let cachedRect = null;
     let springRaf = 0;
     let isHovering = false;
+    let touchActive = false;
+    let gyroEngaged = false;
+    let touchCooldownUntil = 0;
     let flipLockUntil = 0;
     let targetX = 0.34;
     let targetY = 0.26;
@@ -1899,6 +2078,16 @@
     const foilLight = $('ouloFoilPointLight');
     const metalLight = $('ouloMetalPointLight');
     const cosmosLight = $('ouloCosmosPointLight');
+
+    const isSceneVisible = () => {
+      const modal = scene.closest('.modal-backdrop');
+      if (modal && modal.classList.contains('hidden')) return false;
+      const tab = scene.closest('.pfolder-content');
+      if (tab && !tab.classList.contains('active')) return false;
+      const authView = scene.closest('#authProfileView');
+      if (authView && authView.classList.contains('hidden')) return false;
+      return scene.offsetParent !== null;
+    };
 
     const applyOpticalFrame = () => {
       const hoverWeight = Math.max(0, Math.min(1, (curOp - 0.32) / 0.68));
@@ -1946,7 +2135,8 @@
 
     const stepSpring = () => {
       springRaf = 0;
-      const ease = isHovering ? 0.16 : 0.09;
+      const activeControl = isHovering || touchActive || gyroEngaged;
+      const ease = isHovering || touchActive ? 0.16 : (gyroEngaged ? 0.14 : 0.09);
       curX += (targetX - curX) * ease;
       curY += (targetY - curY) * ease;
       curOp += (targetOp - curOp) * ease;
@@ -1962,7 +2152,7 @@
         curY = targetY;
         curOp = targetOp;
         applyOpticalFrame();
-        if (!isHovering) scene.classList.remove('is-tilting');
+        if (!activeControl) scene.classList.remove('is-tilting');
       }
     };
 
@@ -1982,10 +2172,34 @@
     origFlipFront?.addEventListener('click', lockDuringFlip, { capture: true });
     origFlipBack?.addEventListener('click', lockDuringFlip, { capture: true });
 
+    // Subscribe to shared mobile gyroscope (Android auto-starts; iOS activates on 3D button or card tap)
+    ouloGyro.subscribe({
+      isVisible: isSceneVisible,
+      onGyro: (gx, gy) => {
+        if (isHovering || touchActive || Date.now() < touchCooldownUntil) return;
+        if (!cachedRect || !cachedRect.width) cachedRect = scene.getBoundingClientRect();
+        gyroEngaged = true;
+        targetX = gx;
+        targetY = gy;
+        targetOp = 0.96;
+        if (Date.now() > flipLockUntil) scene.classList.add('is-tilting');
+        kickSpring();
+      }
+    });
+
+    // Tapping anywhere on the card surface on iPhone also prompts iOS gyro permission cleanly
+    scene.addEventListener('click', (e) => {
+      if (!ouloGyro.needsIosPermission() || ouloGyro.getState() !== 'unknown') return;
+      if (e.target && e.target.closest('button, a, input, .profile-avatar-wrap, .cinema-ticket-minimal')) return;
+      ouloGyro.requestPermission(false);
+    });
+
+    // Desktop mouse hover physics
     scene.addEventListener('pointerenter', (e) => {
       if (e.pointerType === 'touch') return;
       cachedRect = scene.getBoundingClientRect();
       isHovering = true;
+      gyroEngaged = false;
       targetOp = 1;
       if (Date.now() > flipLockUntil) scene.classList.add('is-tilting');
       kickSpring();
@@ -1994,6 +2208,7 @@
       if (e.pointerType === 'touch') return;
       if (!cachedRect) cachedRect = scene.getBoundingClientRect();
       isHovering = true;
+      gyroEngaged = false;
       targetOp = 1;
       if (Date.now() > flipLockUntil) scene.classList.add('is-tilting');
       targetX = Math.max(0, Math.min(1, (e.clientX - cachedRect.left) / (cachedRect.width || 1)));
@@ -2003,11 +2218,51 @@
     scene.addEventListener('pointerleave', () => {
       isHovering = false;
       cachedRect = null;
-      targetX = 0.34;
-      targetY = 0.26;
-      targetOp = 0.32;
+      if (!gyroEngaged) {
+        targetX = 0.34;
+        targetY = 0.26;
+        targetOp = 0.32;
+      }
       kickSpring();
     }, { passive: true });
+
+    // Passive mobile touch-scrub fallback (never blocks modal scrolling!)
+    const updateFromTouch = (touch) => {
+      if (!touch) return;
+      if (!cachedRect || !cachedRect.width) cachedRect = scene.getBoundingClientRect();
+      targetX = Math.max(0, Math.min(1, (touch.clientX - cachedRect.left) / (cachedRect.width || 1)));
+      targetY = Math.max(0, Math.min(1, (touch.clientY - cachedRect.top) / (cachedRect.height || 1)));
+      targetOp = 1;
+      if (Date.now() > flipLockUntil) scene.classList.add('is-tilting');
+      kickSpring();
+    };
+    scene.addEventListener('touchstart', (e) => {
+      if (!e.touches || !e.touches.length) return;
+      cachedRect = scene.getBoundingClientRect();
+      touchActive = true;
+      touchCooldownUntil = Date.now() + 900;
+      updateFromTouch(e.touches[0]);
+    }, { passive: true });
+    scene.addEventListener('touchmove', (e) => {
+      if (!e.touches || !e.touches.length) return;
+      touchActive = true;
+      touchCooldownUntil = Date.now() + 900;
+      updateFromTouch(e.touches[0]);
+    }, { passive: true });
+    const endTouch = () => {
+      if (!touchActive) return;
+      touchActive = false;
+      touchCooldownUntil = Date.now() + 350;
+      cachedRect = null;
+      if (!gyroEngaged) {
+        targetX = 0.34;
+        targetY = 0.26;
+        targetOp = 0.32;
+        kickSpring();
+      }
+    };
+    scene.addEventListener('touchend', endTouch, { passive: true });
+    scene.addEventListener('touchcancel', endTouch, { passive: true });
   }
 
   function formatSocialHref(raw) {
@@ -5225,7 +5480,7 @@
     return {
       type: 'direct',
       title: finalTitle,
-      balancerName: 'PornHub HLS',
+      balancerName: 'HLS Поток',
       rawUrl,
       proxyUrl,
       recommendedUrl: proxyUrl || rawUrl,
@@ -5403,7 +5658,7 @@
     if (!(await ensureAuthenticated())) return;
     const raw = ($('createRoomVideoUrlInput')?.value || '').trim();
     if (!raw) {
-      showToast('Вставьте ссылку PornHub для конвертации в .m3u8');
+      showToast('Вставьте ссылку на видео для конвертации в .m3u8');
       return;
     }
     await extractCreateRoomPhUrl(raw, false);
@@ -6096,7 +6351,7 @@
     if (rawUrl && isPornhubLink(rawUrl)) {
       try {
         if (state.room) switchView('room');
-        setPlayerOverlay(true, true, 'Конвертируем PornHub в .m3u8...');
+        setPlayerOverlay(true, true, 'Конвертируем ссылку в .m3u8...');
         const phRes = await api('/api/ph/extract', {
           method: 'POST',
           timeoutMs: 18000,
@@ -16652,7 +16907,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_182')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_184')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
