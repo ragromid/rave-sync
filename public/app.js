@@ -17342,7 +17342,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_206')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_207')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
