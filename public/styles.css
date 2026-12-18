@@ -17789,3 +17789,35 @@ body.mobile-landscape .player-wrapper.video-fill-crop video {
   background: rgba(var(--accent-rgb), 0.16) !important;
   border-color: rgba(var(--accent-rgb), 0.35) !important;
 }
+.room-settings-tools-grid {
+  margin-bottom: 10px;
+}
+
+/* ================= SUPPRESS NATIVE MOBILE VIDEO CONTROLS & IOS CUSTOM FULLSCREEN (oulo_211) ================= */
+#mainVideo::-webkit-media-controls,
+#mainVideo::-webkit-media-controls-enclosure,
+#mainVideo::-webkit-media-controls-panel,
+#mainVideo::-webkit-media-controls-start-playback-button {
+  display: none !important;
+  -webkit-appearance: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+body.ios-video-fullscreen {
+  overflow: hidden !important;
+}
+body.ios-video-fullscreen #playerWrapper {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  max-height: none !important;
+  aspect-ratio: auto !important;
+  z-index: 99999 !important;
+  border-radius: 0 !important;
+  background: #000000 !important;
+}
+body.ios-video-fullscreen #playerWrapper .tv-player-osd {
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)) !important;
+}

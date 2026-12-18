@@ -7959,7 +7959,8 @@
     setPlayerOverlay(false, false, '');
     const video = $('mainVideo');
     if (window.__ouloFxEngine) window.__ouloFxEngine.onMediaChanged(media);
-    video.controls = window.innerWidth <= 900 && !state.tvMode;
+    video.controls = false;
+    video.removeAttribute('controls');
     video.volume = audioBoostGain ? 1.0 : Math.min(1, currentVolumeMultiplier);
     video.muted = currentVolumeMultiplier === 0;
     state.justLoadedMediaUntil = Date.now() + 2600;
@@ -9501,9 +9502,20 @@
   document.addEventListener('fullscreenchange', syncFullscreenButtonUi);
   document.addEventListener('webkitfullscreenchange', syncFullscreenButtonUi);
 
+  function toggleIosPseudoFullscreen(force) {
+    const next = typeof force === 'boolean' ? force : !document.body.classList.contains('ios-video-fullscreen');
+    document.body.classList.toggle('ios-video-fullscreen', next);
+    if (typeof syncFullscreenButtonUi === 'function') syncFullscreenButtonUi();
+    wakeTvOsd(false);
+  }
+
   function toggleTvFullscreen() {
     if (state.tvMode) {
       toggleTvCinemaMode();
+      return;
+    }
+    if (document.body.classList.contains('ios-video-fullscreen')) {
+      toggleIosPseudoFullscreen(false);
       return;
     }
     const root = document.documentElement;
@@ -9518,17 +9530,18 @@
         const wrapper = $('playerWrapper');
         if (wrapper && wrapper.requestFullscreen) {
           wrapper.requestFullscreen().then(() => lockEscapeForFullscreen()).catch(() => {
-            if (mainVideo.webkitEnterFullscreen) mainVideo.webkitEnterFullscreen();
+            toggleIosPseudoFullscreen(true);
           });
-        } else if (mainVideo.webkitEnterFullscreen) {
-          mainVideo.webkitEnterFullscreen();
+        } else {
+          toggleIosPseudoFullscreen(true);
         }
       });
     } else if (root && root.webkitRequestFullscreen) {
       root.webkitRequestFullscreen();
       lockEscapeForFullscreen();
-    } else if (mainVideo.webkitEnterFullscreen) {
-      mainVideo.webkitEnterFullscreen();
+    } else {
+      // iPhone Safari: keep custom oulo player & controls instead of native QuickTime player
+      toggleIosPseudoFullscreen(true);
     }
   }
 
@@ -10229,7 +10242,8 @@
   });
   window.addEventListener('resize', () => {
     if (state.loadedStreamKey) {
-      mainVideo.controls = window.innerWidth <= 900;
+      mainVideo.controls = false;
+      mainVideo.removeAttribute('controls');
     }
   });
   function toggleSmartTvOsd() {
@@ -17397,7 +17411,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_209')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_211')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
