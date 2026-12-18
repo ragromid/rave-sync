@@ -17877,29 +17877,11 @@ body.ios-video-fullscreen #playerWrapper .tv-player-osd {
   background: rgba(255, 255, 255, 0.06) !important;
 }
 
-/* ================= ULTRA & MAX GPU-SMOOTHED CINEMA AMBILIGHT (oulo_216) ================= */
+/* ================= 2PX PERIMETER-EDGE AMBILIGHT (ZERO FULLSCREEN CSS BLUR STALL) (oulo_217) ================= */
 .cinema-preset-pills.perf-tier-5col {
   grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
 }
 .cinema-preset-pills.perf-tier-5col .cinema-preset-pill {
   padding: 6px 4px;
   font-size: 0.72rem;
-}
-body.perf-tier-high .yt-cinematics-canvas-full:not(.mobile-css-blur) {
-  top: -28px;
-  left: -28px;
-  width: calc(100vw + 56px);
-  height: calc(100vh + 56px);
-  height: calc(100dvh + 56px);
-  filter: blur(14px) saturate(1.12) brightness(1.03);
-  -webkit-filter: blur(14px) saturate(1.12) brightness(1.03);
-}
-body.perf-tier-max .yt-cinematics-canvas-full:not(.mobile-css-blur) {
-  top: -40px;
-  left: -40px;
-  width: calc(100vw + 80px);
-  height: calc(100vh + 80px);
-  height: calc(100dvh + 80px);
-  filter: blur(22px) saturate(1.18) brightness(1.06);
-  -webkit-filter: blur(22px) saturate(1.18) brightness(1.06);
 }

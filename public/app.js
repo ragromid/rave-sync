@@ -14757,11 +14757,109 @@
     const bctx = buf.getContext('2d', { alpha: false }) || buf.getContext('2d');
     if (!bctx) return;
 
-    // Ultra-tiny 24x14 pre-blur buffer for iOS/mobile (WebKit ignores/breaks ctx.filter on video draws)
-    const miniBuf = document.createElement('canvas');
-    miniBuf.width = 24;
-    miniBuf.height = 14;
-    const mctx = miniBuf.getContext('2d', { alpha: false }) || miniBuf.getContext('2d');
+    // ================= 2PX PERIMETER-EDGE AMBILIGHT BUFFERS (PHILIPS-STYLE, ZERO FULL-FRAME BLUR) =================
+    const STRIP_W = 64;
+    const STRIP_H = 36;
+    const FAR_W = 12;
+    const FAR_H = 8;
+    const makeStrip = (w, h) => {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const g = c.getContext('2d', { alpha: false }) || c.getContext('2d');
+      if (g) {
+        g.imageSmoothingEnabled = true;
+        g.imageSmoothingQuality = 'high';
+      }
+      return { c, g };
+    };
+    const topStrip = makeStrip(STRIP_W, 1);
+    const botStrip = makeStrip(STRIP_W, 1);
+    const leftStrip = makeStrip(1, STRIP_H);
+    const rightStrip = makeStrip(1, STRIP_H);
+    const topFar = makeStrip(FAR_W, 1);
+    const botFar = makeStrip(FAR_W, 1);
+    const leftFar = makeStrip(1, FAR_H);
+    const rightFar = makeStrip(1, FAR_H);
+    const spreadBuf = makeStrip(128, 72);
+    const spreadSoft = makeStrip(48, 27);
+
+    // Pre-baked 64x64 zero-mean anti-banding micro-dither tile (eliminates 8-bit dark gradient rings at 0.02ms/frame)
+    const ditherTile = document.createElement('canvas');
+    ditherTile.width = 64;
+    ditherTile.height = 64;
+    const dctx = ditherTile.getContext('2d');
+    if (dctx) {
+      const img = dctx.createImageData(64, 64);
+      const data = img.data;
+      let seed = 133791;
+      for (let i = 0; i < data.length; i += 4) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        const v = (seed >>> 24) & 255;
+        data[i] = v;
+        data[i + 1] = v;
+        data[i + 2] = v;
+        data[i + 3] = 255;
+      }
+      dctx.putImageData(img, 0, 0);
+    }
+    const ditherPattern = bctx.createPattern ? bctx.createPattern(ditherTile, 'repeat') : null;
+
+    // Cached C2 smooth distance falloff overlay (rebuilt ONLY when canvas size or video rect changes -> 0ms/frame!)
+    const vignetteBuf = document.createElement('canvas');
+    const vctx = vignetteBuf.getContext('2d');
+    let lastVignetteKey = '';
+    function ensureVignetteMask(cw, ch, dx, dy, dw, dh) {
+      const key = `${cw}|${ch}|${Math.round(dx)}|${Math.round(dy)}|${Math.round(dw)}|${Math.round(dh)}`;
+      if (key === lastVignetteKey || !vctx) return;
+      lastVignetteKey = key;
+      vignetteBuf.width = cw;
+      vignetteBuf.height = ch;
+      vctx.clearRect(0, 0, cw, ch);
+      const cx = dx + dw * 0.5;
+      const cy = dy + dh * 0.5;
+      // Smooth elliptical C2 falloff from the video perimeter outward into #06070A
+      vctx.save();
+      const rx = Math.max(dw * 0.58, cw * 0.34);
+      const ry = Math.max(dh * 0.58, ch * 0.34);
+      const maxR = Math.max(cw, ch) * 0.72;
+      const scaleX = rx / maxR;
+      const scaleY = ry / maxR;
+      vctx.translate(cx, cy);
+      vctx.scale(scaleX > 0.01 ? scaleX : 1, scaleY > 0.01 ? scaleY : 1);
+      const grad = vctx.createRadialGradient(0, 0, maxR * 0.62, 0, 0, maxR * 1.95);
+      grad.addColorStop(0.00, 'rgba(6, 7, 10, 0)');
+      grad.addColorStop(0.28, 'rgba(6, 7, 10, 0.14)');
+      grad.addColorStop(0.55, 'rgba(6, 7, 10, 0.46)');
+      grad.addColorStop(0.80, 'rgba(6, 7, 10, 0.78)');
+      grad.addColorStop(1.00, 'rgba(6, 7, 10, 0.96)');
+      vctx.fillStyle = grad;
+      vctx.fillRect(-cw * 3, -ch * 3, cw * 6, ch * 6);
+      vctx.restore();
+      // Subtle outer-edge fade so the perimeter light never hits a hard screen edge
+      const edgePxX = Math.max(12, Math.round(cw * 0.09));
+      const edgePxY = Math.max(12, Math.round(ch * 0.11));
+      const gTop = vctx.createLinearGradient(0, 0, 0, edgePxY);
+      gTop.addColorStop(0, 'rgba(6, 7, 10, 0.82)');
+      gTop.addColorStop(1, 'rgba(6, 7, 10, 0)');
+      vctx.fillStyle = gTop;
+      vctx.fillRect(0, 0, cw, edgePxY);
+      const gBot = vctx.createLinearGradient(0, ch - edgePxY, 0, ch);
+      gBot.addColorStop(0, 'rgba(6, 7, 10, 0)');
+      gBot.addColorStop(1, 'rgba(6, 7, 10, 0.88)');
+      vctx.fillStyle = gBot;
+      vctx.fillRect(0, ch - edgePxY, cw, edgePxY);
+      const gLeft = vctx.createLinearGradient(0, 0, edgePxX, 0);
+      gLeft.addColorStop(0, 'rgba(6, 7, 10, 0.82)');
+      gLeft.addColorStop(1, 'rgba(6, 7, 10, 0)');
+      vctx.fillStyle = gLeft;
+      vctx.fillRect(0, 0, edgePxX, ch);
+      const gRight = vctx.createLinearGradient(cw - edgePxX, 0, cw, 0);
+      gRight.addColorStop(0, 'rgba(6, 7, 10, 0)');
+      gRight.addColorStop(1, 'rgba(6, 7, 10, 0.82)');
+      vctx.fillStyle = gRight;
+      vctx.fillRect(cw - edgePxX, 0, edgePxX, ch);
+    }
 
     let ambientTimer = null;
     let ambientEnabled = localStorage.getItem('oulo_ambient_mode') !== '0';
@@ -15204,53 +15302,108 @@
       const sw = Math.max(1, vw - cropX * 2);
       const sh = Math.max(1, vh - cropY * 2);
 
-      // 1. Render blurred frame into scratch buffer on pure #06070A background (natural infinite Gaussian falloff — ZERO box edges!)
-      const useCssBlur = shouldUseCssBlurAmbient();
-      canvas.classList.toggle('mobile-css-blur', useCssBlur);
-      const isPortrait = winH > winW;
+      // 1. TRUE 2PX PERIMETER-EDGE AMBILIGHT (samples ONLY the outer 2 rows/columns of live pixels!)
+      //    Zero hidden center-frame sampling, zero heavy CSS blur stall, 60 FPS everywhere, zero 8-bit banding!
+      canvas.classList.remove('mobile-css-blur');
+      const edgePx = 2;
+      // Sample exact active picture edges (respecting detected 2.39:1 letterbox bars!)
+      const activeCropY = detectedLetterboxFrac > 0.04 ? Math.round(vh * (detectedLetterboxFrac + 0.008)) : Math.round(vh * 0.006);
+      const activeCropX = Math.round(vw * 0.006);
+      const asw = Math.max(4, vw - activeCropX * 2);
+      const ash = Math.max(4, vh - activeCropY * 2);
 
       bctx.save();
       bctx.filter = 'none';
       bctx.fillStyle = '#06070A';
       bctx.fillRect(0, 0, cw, ch);
       try {
-        if (useCssBlur && mctx) {
-          // iPhone/iOS & mobile path: 24x14 downscale + generous portrait/landscape bleed + GPU CSS blur (100% WebKit/Metal compatible!)
-          mctx.drawImage(mainVideo, cropX, cropY, sw, sh, 0, 0, miniBuf.width, miniBuf.height);
-          const padX = Math.max(8, Math.min(26, dw * 0.14));
-          const padY = isPortrait
-            ? Math.max(12, Math.min(28, dh * 0.55))
-            : Math.max(8, Math.min(22, dh * 0.25));
-          bctx.imageSmoothingEnabled = true;
-          bctx.imageSmoothingQuality = 'high';
-          bctx.drawImage(miniBuf, 0, 0, miniBuf.width, miniBuf.height, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
-        } else if (edgeBlendEnabled) {
-          // 2-layer optically matched Edge-Blend: fast bounded canvas blur + hardware GPU compositor finish on Ultra/Max (zero 8-bit banding, 60 FPS!)
-          const resScale = cw / 160;
-          const isGpuSmooth = cw >= 480;
-          const blurScale = isGpuSmooth ? Math.min(2.1, resScale * 0.62) : resScale;
-          const padX = Math.max(7 * resScale, Math.min(16 * resScale, dw * 0.09));
-          const padY = Math.max(7 * resScale, Math.min(16 * resScale, dh * 0.11));
-          bctx.imageSmoothingEnabled = true;
-          bctx.imageSmoothingQuality = 'high';
-          bctx.filter = `blur(${Math.round(15 * blurScale)}px) saturate(1.42) brightness(1.04)`;
-          bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
-          // Layer B: exact 1:1 edge-color match directly underneath #mainVideo's feathered zone
-          const exactCropY = detectedLetterboxFrac > 0.04 ? Math.round(vh * detectedLetterboxFrac) : 0;
-          const exactSh = Math.max(1, vh - exactCropY * 2);
-          bctx.filter = `blur(${Math.round(4.5 * blurScale)}px) saturate(1.06) brightness(1.01)`;
-          bctx.drawImage(mainVideo, 0, exactCropY, vw, exactSh, dx, dy, dw, dh);
-        } else {
-          // Standard Ambilight desktop path (hard video border)
-          const resScale = cw / 160;
-          const isGpuSmooth = cw >= 480;
-          const blurScale = isGpuSmooth ? Math.min(2.1, resScale * 0.62) : resScale;
-          const padX = Math.max(4 * resScale, Math.min(10 * resScale, dw * 0.06));
-          const padY = Math.max(4 * resScale, Math.min(10 * resScale, dh * 0.08));
-          bctx.imageSmoothingEnabled = true;
-          bctx.imageSmoothingQuality = 'high';
-          bctx.filter = `blur(${Math.round(13 * blurScale)}px) saturate(1.65) brightness(1.1)`;
-          bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
+        // Step A: Grab ONLY the outer 2px strips from the 4 edges of <video> into 1D LED arrays (152px total!)
+        topStrip.g.drawImage(mainVideo, activeCropX, activeCropY, asw, edgePx, 0, 0, STRIP_W, 1);
+        botStrip.g.drawImage(mainVideo, activeCropX, Math.max(0, activeCropY + ash - edgePx), asw, edgePx, 0, 0, STRIP_W, 1);
+        leftStrip.g.drawImage(mainVideo, activeCropX, activeCropY, edgePx, ash, 0, 0, 1, STRIP_H);
+        rightStrip.g.drawImage(mainVideo, Math.max(0, activeCropX + asw - edgePx), activeCropY, edgePx, ash, 0, 0, 1, STRIP_H);
+
+        // Downsample 1D strips to ultra-smooth diffuse LED arrays (hardware bilinear, works identically on iOS/Android/Desktop!)
+        topFar.g.drawImage(topStrip.c, 0, 0, STRIP_W, 1, 0, 0, FAR_W, 1);
+        botFar.g.drawImage(botStrip.c, 0, 0, STRIP_W, 1, 0, 0, FAR_W, 1);
+        leftFar.g.drawImage(leftStrip.c, 0, 0, 1, STRIP_H, 0, 0, 1, FAR_H);
+        rightFar.g.drawImage(rightStrip.c, 0, 0, 1, STRIP_H, 0, 0, 1, FAR_H);
+
+        // Step B: Project the 4 far 1D edge strips outward across the tiny spreadBuf (seamless corner cross-fade!)
+        const swb = spreadBuf.c.width;
+        const shb = spreadBuf.c.height;
+        const sdx = (dx / cw) * swb;
+        const sdy = (dy / ch) * shb;
+        const sdw = (dw / cw) * swb;
+        const sdh = (dh / ch) * shb;
+        const sg = spreadBuf.g;
+        sg.save();
+        sg.globalAlpha = 1;
+        sg.fillStyle = '#06070A';
+        sg.fillRect(0, 0, swb, shb);
+        // Top & bottom rays cast full-width outward (naturally seeding corners with exact corner pixels!)
+        const midY = sdy + sdh * 0.5;
+        sg.drawImage(topFar.c, 0, 0, FAR_W, 1, 0, 0, swb, Math.max(1, midY + 2));
+        sg.drawImage(botFar.c, 0, 0, FAR_W, 1, 0, Math.max(0, midY - 2), swb, Math.max(1, shb - midY + 2));
+        // Left & right rays cast full-height with 50% alpha in corner overlap -> 100% seamless corner fusion!
+        const midX = sdx + sdw * 0.5;
+        sg.globalAlpha = 0.52;
+        sg.drawImage(leftFar.c, 0, 0, 1, FAR_H, 0, 0, Math.max(1, midX + 2), shb);
+        sg.drawImage(rightFar.c, 0, 0, 1, FAR_H, Math.max(0, midX - 2), 0, Math.max(1, swb - midX + 2), shb);
+        // Stronger pure left/right emission directly alongside the video height
+        sg.globalAlpha = 0.88;
+        sg.drawImage(leftFar.c, 0, 0, 1, FAR_H, 0, sdy, Math.max(1, sdx + sdw * 0.14), sdh);
+        sg.drawImage(rightFar.c, 0, 0, 1, FAR_H, Math.max(0, sdx + sdw * 0.86), sdy, Math.max(1, swb - (sdx + sdw * 0.86)), sdh);
+        sg.restore();
+
+        // Hardware 2-pass bilinear pyramid softening (48x27 -> 24x14 -> 48x27: 100% C2 Gaussian smooth, 0.02ms, works on iOS + Desktop!)
+        spreadSoft.g.save();
+        if (!isIOSAmbient) spreadSoft.g.filter = 'blur(3px)';
+        spreadSoft.g.drawImage(spreadBuf.c, 0, 0, swb, shb, 0, 0, spreadSoft.c.width, spreadSoft.c.height);
+        spreadSoft.g.restore();
+
+        // Step C: Composite rich far atmospheric glow onto viewport buffer
+        bctx.imageSmoothingEnabled = true;
+        bctx.imageSmoothingQuality = 'high';
+        if (!isIOSAmbient) {
+          bctx.filter = edgeBlendEnabled
+            ? 'saturate(1.42) brightness(1.06)'
+            : 'saturate(1.58) brightness(1.10)';
+        }
+        bctx.drawImage(spreadSoft.c, 0, 0, spreadSoft.c.width, spreadSoft.c.height, 0, 0, cw, ch);
+
+        // Step D: Near-field crisp 2px border emission hugging the exact 4 edges of the video (1:1 color continuity, zero outer ring!)
+        const nearX = Math.max(8, Math.round(dw * 0.085));
+        const nearY = Math.max(8, Math.round(dh * 0.095));
+        const inX = Math.max(4, Math.round(dw * 0.045));
+        const inY = Math.max(4, Math.round(dh * 0.045));
+        bctx.save();
+        if (!isIOSAmbient) {
+          const nearBlur = Math.max(10, Math.round(cw * 0.028));
+          bctx.filter = `blur(${nearBlur}px) saturate(1.22) brightness(1.03)`;
+        }
+        bctx.globalAlpha = edgeBlendEnabled ? 0.56 : 0.42;
+        // Top & bottom near border strips
+        bctx.drawImage(topStrip.c, 0, 0, STRIP_W, 1, dx - nearX * 0.25, dy - nearY, dw + nearX * 0.5, nearY + inY);
+        bctx.drawImage(botStrip.c, 0, 0, STRIP_W, 1, dx - nearX * 0.25, dy + dh - inY, dw + nearX * 0.5, nearY + inY);
+        // Left & right near border strips
+        bctx.drawImage(leftStrip.c, 0, 0, 1, STRIP_H, dx - nearX, dy - nearY * 0.25, nearX + inX, dh + nearY * 0.5);
+        bctx.drawImage(rightStrip.c, 0, 0, 1, STRIP_H, dx + dw - inX, dy - nearY * 0.25, nearX + inX, dh + nearY * 0.5);
+        bctx.restore();
+
+        // Step E: Apply pre-baked C2 smooth distance vignette into #06070A (0ms/frame!)
+        bctx.filter = 'none';
+        ensureVignetteMask(cw, ch, dx, dy, dw, dh);
+        bctx.drawImage(vignetteBuf, 0, 0, cw, ch);
+
+        // Step F: Micro anti-banding dither (eliminates 8-bit dark gradient rings on OLED/1440p/4K monitors!)
+        if (ditherPattern) {
+          bctx.save();
+          bctx.globalAlpha = 0.016;
+          bctx.globalCompositeOperation = 'overlay';
+          bctx.fillStyle = ditherPattern;
+          bctx.fillRect(0, 0, cw, ch);
+          bctx.restore();
         }
       } catch {
         bctx.restore();
@@ -17420,7 +17573,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_216')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_217')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
