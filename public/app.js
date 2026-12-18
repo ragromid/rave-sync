@@ -14621,10 +14621,11 @@
 
   // ================= DEVICE-ADAPTIVE QUALITY ENGINE (AUTO-TUNED PER DEVICE) =================
   const DEVICE_QUALITY_PROFILES = {
-    tv:   { tier: 'tv',   label: 'Smart TV', ambientW: 160, ambientH: 90,  ambientMs: 90, particleDpr: 0.85, particleMs: 55, particleDensity: 0.40, imaxMaxW: 420, imaxMaxH: 236, imaxFrameMs: 55, imaxProbeMs: 360 },
-    low:  { tier: 'low',  label: 'Эконом',   ambientW: 160, ambientH: 90,  ambientMs: 72, particleDpr: 1.00, particleMs: 48, particleDensity: 0.55, imaxMaxW: 480, imaxMaxH: 270, imaxFrameMs: 48, imaxProbeMs: 300 },
-    mid:  { tier: 'mid',  label: 'Баланс',   ambientW: 240, ambientH: 135, ambientMs: 50, particleDpr: 1.15, particleMs: 33, particleDensity: 0.85, imaxMaxW: 640, imaxMaxH: 360, imaxFrameMs: 36, imaxProbeMs: 220 },
-    high: { tier: 'high', label: 'Ультра',   ambientW: 320, ambientH: 180, ambientMs: 40, particleDpr: 1.35, particleMs: 26, particleDensity: 1.00, imaxMaxW: 800, imaxMaxH: 450, imaxFrameMs: 30, imaxProbeMs: 180 }
+    tv:   { tier: 'tv',   label: 'Smart TV', ambientW: 160, ambientH: 90,  ambientMs: 90, particleDpr: 0.85, particleMs: 55, particleDensity: 0.40, imaxMaxW: 420,  imaxMaxH: 236,  imaxFrameMs: 55, imaxProbeMs: 360 },
+    low:  { tier: 'low',  label: 'Эконом',   ambientW: 160, ambientH: 90,  ambientMs: 72, particleDpr: 1.00, particleMs: 48, particleDensity: 0.55, imaxMaxW: 480,  imaxMaxH: 270,  imaxFrameMs: 48, imaxProbeMs: 300 },
+    mid:  { tier: 'mid',  label: 'Баланс',   ambientW: 240, ambientH: 135, ambientMs: 50, particleDpr: 1.15, particleMs: 33, particleDensity: 0.85, imaxMaxW: 640,  imaxMaxH: 360,  imaxFrameMs: 36, imaxProbeMs: 220 },
+    high: { tier: 'high', label: 'Ультра',   ambientW: 480, ambientH: 270, ambientMs: 22, particleDpr: 1.60, particleMs: 16, particleDensity: 1.10, imaxMaxW: 1280, imaxMaxH: 720,  imaxFrameMs: 20, imaxProbeMs: 140 },
+    max:  { tier: 'max',  label: 'Максимум', ambientW: 640, ambientH: 360, ambientMs: 16, particleDpr: 2.00, particleMs: 16, particleDensity: 1.35, imaxMaxW: 1920, imaxMaxH: 1080, imaxFrameMs: 16, imaxProbeMs: 100 }
   };
 
   function detectDeviceHardwareTier() {
@@ -14669,7 +14670,7 @@
 
   function applyDeviceQualityProfile(modeOverride) {
     const saved = modeOverride || localStorage.getItem('oulo_perf_tier') || 'auto';
-    const mode = ['auto', 'low', 'mid', 'high'].includes(saved) ? saved : 'auto';
+    const mode = ['auto', 'low', 'mid', 'high', 'max'].includes(saved) ? saved : 'auto';
     const effectiveKey = mode === 'auto' ? detectedDeviceTierInfo.tier : mode;
     const profile = DEVICE_QUALITY_PROFILES[effectiveKey] || DEVICE_QUALITY_PROFILES.mid;
     if (modeOverride) {
@@ -14679,7 +14680,7 @@
     }
     window.__ouloQualityProfile = { ...profile, mode, detectedTier: detectedDeviceTierInfo.tier };
 
-    document.body.classList.remove('perf-tier-tv', 'perf-tier-low', 'perf-tier-mid', 'perf-tier-high');
+    document.body.classList.remove('perf-tier-tv', 'perf-tier-low', 'perf-tier-mid', 'perf-tier-high', 'perf-tier-max');
     document.body.classList.add(`perf-tier-${profile.tier}`);
 
     ['roomPerfTierGroup', 'profilePerfTierGroup'].forEach((id) => {
@@ -15224,27 +15225,31 @@
           bctx.imageSmoothingQuality = 'high';
           bctx.drawImage(miniBuf, 0, 0, miniBuf.width, miniBuf.height, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
         } else if (edgeBlendEnabled) {
-          // 2-layer optically matched Edge-Blend scaled cleanly to canvas resolution (320x180 desktop = 4x smoother shadow falloff!)
+          // 2-layer optically matched Edge-Blend: fast bounded canvas blur + hardware GPU compositor finish on Ultra/Max (zero 8-bit banding, 60 FPS!)
           const resScale = cw / 160;
-          const padX = Math.max(7 * resScale, Math.min(14 * resScale, dw * 0.08));
-          const padY = Math.max(7 * resScale, Math.min(14 * resScale, dh * 0.10));
+          const isGpuSmooth = cw >= 480;
+          const blurScale = isGpuSmooth ? Math.min(2.1, resScale * 0.62) : resScale;
+          const padX = Math.max(7 * resScale, Math.min(16 * resScale, dw * 0.09));
+          const padY = Math.max(7 * resScale, Math.min(16 * resScale, dh * 0.11));
           bctx.imageSmoothingEnabled = true;
           bctx.imageSmoothingQuality = 'high';
-          bctx.filter = `blur(${Math.round(16 * resScale)}px) saturate(1.48) brightness(1.04)`;
+          bctx.filter = `blur(${Math.round(15 * blurScale)}px) saturate(1.42) brightness(1.04)`;
           bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
           // Layer B: exact 1:1 edge-color match directly underneath #mainVideo's feathered zone
           const exactCropY = detectedLetterboxFrac > 0.04 ? Math.round(vh * detectedLetterboxFrac) : 0;
           const exactSh = Math.max(1, vh - exactCropY * 2);
-          bctx.filter = `blur(${Math.round(5 * resScale)}px) saturate(1.06) brightness(1.01)`;
+          bctx.filter = `blur(${Math.round(4.5 * blurScale)}px) saturate(1.06) brightness(1.01)`;
           bctx.drawImage(mainVideo, 0, exactCropY, vw, exactSh, dx, dy, dw, dh);
         } else {
           // Standard Ambilight desktop path (hard video border)
           const resScale = cw / 160;
-          const padX = Math.max(3 * resScale, Math.min(8 * resScale, dw * 0.05));
-          const padY = Math.max(3 * resScale, Math.min(8 * resScale, dh * 0.07));
+          const isGpuSmooth = cw >= 480;
+          const blurScale = isGpuSmooth ? Math.min(2.1, resScale * 0.62) : resScale;
+          const padX = Math.max(4 * resScale, Math.min(10 * resScale, dw * 0.06));
+          const padY = Math.max(4 * resScale, Math.min(10 * resScale, dh * 0.08));
           bctx.imageSmoothingEnabled = true;
           bctx.imageSmoothingQuality = 'high';
-          bctx.filter = `blur(${Math.round(13 * resScale)}px) saturate(1.75) brightness(1.12)`;
+          bctx.filter = `blur(${Math.round(13 * blurScale)}px) saturate(1.65) brightness(1.1)`;
           bctx.drawImage(mainVideo, cropX, cropY, sw, sh, dx - padX, dy - padY, dw + padX * 2, dh + padY * 2);
         }
       } catch {
@@ -17415,7 +17420,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_215')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_216')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {

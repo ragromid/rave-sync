@@ -718,7 +718,8 @@
     'Оригинал': 'Original',
     'Обложка': 'Titelbild',
     'Загрузить': 'Hochladen',
-    'Убрать': 'Entfernen'
+    'Убрать': 'Entfernen',
+    'Максимум': 'Max'
   };
 
   var DE_PATTERNS = [

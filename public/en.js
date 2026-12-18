@@ -717,7 +717,8 @@
     'Оригинал': 'Original',
     'Обложка': 'Cover',
     'Загрузить': 'Upload',
-    'Убрать': 'Remove'
+    'Убрать': 'Remove',
+    'Максимум': 'Max'
   };
 
   var EN_PATTERNS = [
