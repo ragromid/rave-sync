@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="theme-color" content="#06070A" />
-  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <meta name="robots" content="noindex, nofollow, noarchive, noai, noimageai" />
+  <meta name="tdm-reservation" content="1" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black" />
@@ -16,11 +17,11 @@
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_184" />
+  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_206" />
   <link rel="preload" as="script" href="/socket.io/socket.io.js" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_184" />
+  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_206" />
 </head>
 <body>
   <!-- Full-Viewport Seamless Ambient Lighting Canvas (EMA low-pass blurred 160x90 — zero clipping edges) -->
@@ -115,10 +116,13 @@
 
     <!-- Telegram-Style Top Floating Notification Cards -->
     <div id="tgTopNotifContainer" class="tg-top-notif-container"></div>
+    <!-- Cinematic Room Digital Pass Entrance Overlay -->
+    <div id="roomPassEntryHost" class="room-pass-entry-host" aria-live="polite" aria-atomic="true"></div>
 
     <!-- Main Layout: Sidebar (Desktop) / Bottom Nav (Mobile) + Content Area -->
     <div class="main-body">
       <nav class="nav-rail">
+        <div class="nav-glass-slider" id="navGlassSlider" aria-hidden="true"></div>
         <button class="nav-item active" data-view="explore">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
           <span>Каталог</span>
@@ -621,6 +625,12 @@
                       </div>
                     </div>
                     <div class="tv-controls-right">
+                      <div class="tv-speed-wrap">
+                        <button type="button" id="tvSpeedBtn" class="tv-ctrl-btn tv-focusable" title="Скорость воспроизведения (&lt; / &gt;)">
+                          <span class="tv-ctrl-lbl" id="tvSpeedLbl">1×</span>
+                        </button>
+                        <div id="tvSpeedMenu" class="tv-subtitle-menu tv-speed-menu hidden" role="menu" aria-label="Скорость воспроизведения"></div>
+                      </div>
                       <div class="tv-sub-wrap">
                         <button type="button" id="tvSubtitlesBtn" class="tv-ctrl-btn tv-focusable hidden" title="Субтитры (C)">
                           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 15h4M13 15h4M7 11h2M11 11h6"/></svg>
@@ -1022,11 +1032,14 @@
                       <button type="button" id="previewPublicProfileBtn" class="banner-action-btn icon-chip" title="Предпросмотр карточки">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                       </button>
-                      <button type="button" id="uploadBannerBtn" class="banner-action-btn" title="Загрузить свою обложку">
+                      <button type="button" id="uploadBannerBtn" class="banner-action-btn icon-chip" title="Загрузить фото обложки">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                        <span>Обложка</span>
                       </button>
                       <button type="button" id="removeBannerBtn" class="banner-action-btn danger hidden" title="Убрать фото обложки" aria-label="Убрать фото обложки">✕</button>
+                      <button type="button" id="toggleCardStudioBtn" class="banner-action-btn card-studio-toggle-btn" title="Оформление карточки">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                        <span>Оформить</span>
+                      </button>
                     </div>
                   </div>
 
@@ -1121,37 +1134,61 @@
             </div>
 
             <form id="profileForm" class="auth-form profile-edit-form">
-              <div class="profile-fields-grid two-col">
-                <div class="form-group">
-                  <label for="profileDisplayName">Имя</label>
-                  <input type="text" id="profileDisplayName" required maxlength="30" placeholder="Ваше имя" />
+              <!-- Core Serious Account Info (Default View) -->
+              <div id="profileAccountCore" class="profile-account-core">
+                <div class="profile-fields-grid two-col">
+                  <div class="form-group">
+                    <label for="profileDisplayName">Имя</label>
+                    <input type="text" id="profileDisplayName" required maxlength="30" placeholder="Ваше имя" />
+                  </div>
+                  <div class="form-group">
+                    <label for="profileUsernameInput">Логин (@)</label>
+                    <input type="text" id="profileUsernameInput" required minlength="3" maxlength="24" pattern="[a-zA-Z0-9_.\-]{3,24}" placeholder="username" autocomplete="off" />
+                  </div>
                 </div>
+
                 <div class="form-group">
-                  <label for="profileUsernameInput">Логин (@)</label>
-                  <input type="text" id="profileUsernameInput" required minlength="3" maxlength="24" pattern="[a-zA-Z0-9_.\-]{3,24}" placeholder="username" autocomplete="off" />
+                  <div class="profile-field-head">
+                    <label for="profileBio">О себе</label>
+                    <span id="profileBioCounter" class="profile-char-counter">0 / 160</span>
+                  </div>
+                  <textarea id="profileBio" class="profile-bio-textarea" rows="2" maxlength="160" placeholder="Коротко о себе и вкусах в кино..."></textarea>
                 </div>
+
+                <!-- Collapsible Security / Change Password -->
+                <details class="profile-studio-card profile-security-details" id="profileSecurityDetails">
+                  <summary class="profile-security-summary">
+                    <span class="profile-sub-label">Сменить пароль</span>
+                    <span class="profile-studio-hint">Безопасность аккаунта</span>
+                  </summary>
+                  <div class="profile-security-body">
+                    <div class="form-group">
+                      <label for="profileCurrentPassword">Текущий пароль</label>
+                      <input type="password" id="profileCurrentPassword" autocomplete="current-password" placeholder="Текущий пароль" />
+                    </div>
+                    <div class="profile-fields-grid two-col">
+                      <div class="form-group">
+                        <label for="profileNewPassword">Новый пароль</label>
+                        <input type="password" id="profileNewPassword" minlength="4" maxlength="128" autocomplete="new-password" placeholder="Минимум 4 символа" />
+                      </div>
+                      <div class="form-group">
+                        <label for="profileConfirmPassword">Повторите пароль</label>
+                        <input type="password" id="profileConfirmPassword" minlength="4" maxlength="128" autocomplete="new-password" placeholder="Повторите новый пароль" />
+                      </div>
+                    </div>
+                    <button type="button" id="changePasswordBtn" class="pill-btn tiny accent">Обновить пароль</button>
+                  </div>
+                </details>
               </div>
 
-              <div class="form-group">
-                <div class="profile-field-head">
-                  <label for="profileBio">О себе</label>
-                  <span id="profileBioCounter" class="profile-char-counter">0 / 160</span>
+              <!-- Separate Card Appearance Editor (opened via "Оформить" button on card) -->
+              <div id="profileCardStudioPanel" class="profile-card-studio-panel hidden">
+                <div class="card-studio-bar">
+                  <span class="card-studio-bar-title">Оформление карточки</span>
+                  <button type="button" id="closeCardStudioBtn" class="card-studio-back-btn">← Аккаунт</button>
                 </div>
-                <textarea id="profileBio" class="profile-bio-textarea" rows="2" maxlength="160" placeholder="Коротко о себе и вкусах в кино..."></textarea>
-              </div>
 
-              <div class="profile-fields-grid two-col">
-                <div class="form-group">
-                  <label for="profileLocation">Город</label>
-                  <input type="text" id="profileLocation" maxlength="36" placeholder="Город или страна" />
-                </div>
-                <div class="form-group">
-                  <label for="profileSocialLink">Ссылка / соцсеть</label>
-                  <input type="text" id="profileSocialLink" maxlength="80" placeholder="@ник или https://..." />
-                </div>
-              </div>
-
-              <!-- Interactive Cinema Spotlight: Movie Poster Picker, Curated Quotes & Cinephile Role -->
+                <!-- Interactive Cinema Spotlight: Movie Poster Picker & Curated Quotes -->
               <div class="profile-studio-card cinema-dossier-editor">
                 <div class="profile-studio-head">
                   <span class="profile-sub-label">Главный фильм с обложкой</span>
@@ -1199,190 +1236,62 @@
                 </div>
               </div>
 
-              <!-- Cinephile Archetype / Role Stamp Selector -->
-              <div class="profile-studio-card">
-                <div class="profile-studio-head">
-                  <span class="profile-sub-label">Кино-роль на пропуске</span>
-                  <span class="profile-studio-hint">Отображается в шапке OULO PASS</span>
-                </div>
-                <div class="profile-style-pills" id="profileCinemaTagPicker" role="radiogroup" aria-label="Кино-роль">
-                  <button type="button" class="style-opt-pill active" data-cinema-tag="">Без роли</button>
-                  <button type="button" class="style-opt-pill" data-cinema-tag="Ночной зритель">Ночной зритель</button>
-                  <button type="button" class="style-opt-pill" data-cinema-tag="Эстет кадра">Эстет кадра</button>
-                  <button type="button" class="style-opt-pill" data-cinema-tag="Охотник за сюжетами">Охотник за сюжетами</button>
-                  <button type="button" class="style-opt-pill" data-cinema-tag="Сериальный марафонец">Сериальный марафонец</button>
-                  <button type="button" class="style-opt-pill" data-cinema-tag="Ценитель звука">Ценитель звука</button>
-                  <button type="button" class="style-opt-pill" data-cinema-tag="Артхаус">Артхаус</button>
-                </div>
-              </div>
-
-              <!-- Live Mood & Custom Status -->
-              <div class="profile-studio-card">
-                <div class="profile-studio-head">
-                  <span class="profile-sub-label">Статус и настроение</span>
-                  <span class="profile-studio-hint">Отображается в профиле</span>
-                </div>
-                <div class="mood-picker-row" id="profileMoodPicker" role="radiogroup" aria-label="Настроение">
-                  <button type="button" class="mood-pill active" data-mood="">Без статуса</button>
-                  <button type="button" class="mood-pill" data-mood="watching">Смотрю кино</button>
-                  <button type="button" class="mood-pill" data-mood="open">Жду компанию</button>
-                  <button type="button" class="mood-pill" data-mood="chill">На чиле</button>
-                  <button type="button" class="mood-pill" data-mood="popcorn">Марафон</button>
-                  <button type="button" class="mood-pill" data-mood="dnd">Не беспокоить</button>
-                </div>
-                <div class="form-group status-text-group">
-                  <input type="text" id="profileStatusText" maxlength="48" placeholder="Статус..." />
-                </div>
-              </div>
-
-              <!-- Display Name Style & Profile Card Style -->
-              <div class="profile-studio-card">
-                <div class="profile-studio-head">
-                  <span class="profile-sub-label">Стиль ника</span>
-                  <span class="profile-studio-hint">Оформление имени</span>
-                </div>
-                <div class="profile-style-pills" id="profileNameStylePicker" role="radiogroup" aria-label="Стиль ника">
-                  <button type="button" class="style-opt-pill active" data-name-style="default"><span data-name-style="default">Обычный</span></button>
-                  <button type="button" class="style-opt-pill" data-name-style="gradient"><span data-name-style="gradient">Градиент</span></button>
-                  <button type="button" class="style-opt-pill" data-name-style="glow"><span data-name-style="glow">Неон</span></button>
-                  <button type="button" class="style-opt-pill" data-name-style="gold"><span data-name-style="gold">Золото</span></button>
-                  <button type="button" class="style-opt-pill" data-name-style="mono"><span data-name-style="mono">Кино</span></button>
-                </div>
-              </div>
-
-              <div class="profile-studio-card">
-                <div class="profile-studio-head">
-                  <span class="profile-sub-label">Покрытие карточки</span>
-                  <span class="profile-studio-hint">Живой блик и 3D-оборот</span>
-                </div>
-                <div class="card-material-grid" id="profileCardStylePicker" role="radiogroup" aria-label="Покрытие карточки">
-                  <button type="button" class="card-mat-btn active" data-card-style="obsidian"><span class="card-mat-swatch" data-mat="obsidian"></span><span>Обсидиан</span></button>
-                  <button type="button" class="card-mat-btn" data-card-style="holo"><span class="card-mat-swatch" data-mat="holo"></span><span>Голограмма</span></button>
-                  <button type="button" class="card-mat-btn" data-card-style="foil"><span class="card-mat-swatch" data-mat="foil"></span><span>Фольга</span></button>
-                  <button type="button" class="card-mat-btn" data-card-style="liquid"><span class="card-mat-swatch" data-mat="liquid"></span><span>Жидкий хром</span></button>
-                  <button type="button" class="card-mat-btn" data-card-style="pearl"><span class="card-mat-swatch" data-mat="pearl"></span><span>Перламутр</span></button>
-                  <button type="button" class="card-mat-btn" data-card-style="cosmos"><span class="card-mat-swatch" data-mat="cosmos"></span><span>Космос</span></button>
-                  <button type="button" class="card-mat-btn" data-card-style="gold"><span class="card-mat-swatch" data-mat="gold"></span><span>Золото</span></button>
-                  <button type="button" class="card-mat-btn" data-card-style="aurora"><span class="card-mat-swatch" data-mat="aurora"></span><span>Аврора</span></button>
-                  <button type="button" class="card-mat-btn" data-card-style="minimal"><span class="card-mat-swatch" data-mat="minimal"></span><span>Монолит</span></button>
-                </div>
-              </div>
-
-              <!-- Cover Banner Preset Picker + Position & Overlay Controls -->
-              <div class="profile-studio-card">
-                <div class="profile-studio-head">
-                  <span class="profile-sub-label">Обложка профиля</span>
-                  <span class="profile-studio-hint">Градиент или фото</span>
-                </div>
-                <div class="banner-preset-grid" id="profileBannerPicker" role="radiogroup" aria-label="Обложка профиля">
-                  <button type="button" class="banner-preset-swatch selected" data-banner-preset="adaptive" title="По цвету профиля" aria-label="По цвету профиля"></button>
-                  <button type="button" class="banner-preset-swatch" data-banner-preset="obsidian" title="Обсидиан" aria-label="Обсидиан"></button>
-                  <button type="button" class="banner-preset-swatch" data-banner-preset="emerald" title="Изумруд" aria-label="Изумруд"></button>
-                  <button type="button" class="banner-preset-swatch" data-banner-preset="crimson" title="Кинозал" aria-label="Кинозал"></button>
-                  <button type="button" class="banner-preset-swatch" data-banner-preset="cyber" title="Кибернеон" aria-label="Кибернеон"></button>
-                  <button type="button" class="banner-preset-swatch" data-banner-preset="gold" title="Премьера" aria-label="Премьера"></button>
-                  <button type="button" class="banner-preset-swatch" data-banner-preset="aurora" title="Сияние" aria-label="Сияние"></button>
-                  <button type="button" class="banner-preset-swatch" data-banner-preset="midnight" title="Полночь" aria-label="Полночь"></button>
-                </div>
-                <div class="banner-fine-controls">
-                  <div class="banner-fine-group">
-                    <span class="banner-fine-label">Фокус</span>
-                    <div class="banner-fine-pills" id="profileBannerPosPicker" role="radiogroup" aria-label="Позиция обложки">
-                      <button type="button" class="fine-pill" data-banner-pos="top">Верх</button>
-                      <button type="button" class="fine-pill active" data-banner-pos="center">Центр</button>
-                      <button type="button" class="fine-pill" data-banner-pos="bottom">Низ</button>
-                    </div>
-                  </div>
-                  <div class="banner-fine-group">
-                    <span class="banner-fine-label">Затемнение</span>
-                    <div class="banner-fine-pills" id="profileBannerOverlayPicker" role="radiogroup" aria-label="Затемнение обложки">
-                      <button type="button" class="fine-pill" data-banner-overlay="soft">Лёгкое</button>
-                      <button type="button" class="fine-pill active" data-banner-overlay="medium">Среднее</button>
-                      <button type="button" class="fine-pill" data-banner-overlay="dark">Глубокое</button>
-                    </div>
+              <!-- Unified Luxury Appearance Sheet (Name Style + PRO Hologram Toggle + Card Tone) -->
+              <div class="card-appearance-sheet">
+                <div class="cas-row cas-row-col">
+                  <span class="cas-label">Стиль ника</span>
+                  <div class="profile-style-pills" id="profileNameStylePicker" role="radiogroup" aria-label="Стиль ника">
+                    <button type="button" class="style-opt-pill active" data-name-style="default"><span data-name-style="default">Обычный</span></button>
+                    <button type="button" class="style-opt-pill" data-name-style="gradient"><span data-name-style="gradient">Градиент</span></button>
+                    <button type="button" class="style-opt-pill" data-name-style="glow"><span data-name-style="glow">Неон</span></button>
+                    <button type="button" class="style-opt-pill" data-name-style="gold"><span data-name-style="gold">Золото</span></button>
+                    <button type="button" class="style-opt-pill" data-name-style="mono"><span data-name-style="mono">Кино</span></button>
                   </div>
                 </div>
-              </div>
 
-              <!-- Avatar Frame Picker -->
-              <div class="profile-studio-card">
-                <div class="profile-studio-head">
-                  <span class="profile-sub-label">Рамка аватара</span>
-                  <span class="profile-studio-hint">Видна в шапке и профиле</span>
-                </div>
-                <div class="avatar-frame-grid" id="profileFramePicker" role="radiogroup" aria-label="Рамка аватара">
-                  <button type="button" class="frame-opt-btn selected" data-avatar-frame="none">
-                    <span class="frame-preview avatar-frame-none"></span>
-                    <span>Нет</span>
-                  </button>
-                  <button type="button" class="frame-opt-btn" data-avatar-frame="emerald">
-                    <span class="frame-preview avatar-frame-emerald"></span>
-                    <span>Изумруд</span>
-                  </button>
-                  <button type="button" class="frame-opt-btn" data-avatar-frame="gold">
-                    <span class="frame-preview avatar-frame-gold"></span>
-                    <span>Золото</span>
-                  </button>
-                  <button type="button" class="frame-opt-btn" data-avatar-frame="neon">
-                    <span class="frame-preview avatar-frame-neon"></span>
-                    <span>Неон</span>
-                  </button>
-                  <button type="button" class="frame-opt-btn" data-avatar-frame="holo">
-                    <span class="frame-preview avatar-frame-holo"></span>
-                    <span>Голо</span>
-                  </button>
-                  <button type="button" class="frame-opt-btn" data-avatar-frame="cinema">
-                    <span class="frame-preview avatar-frame-cinema"></span>
-                    <span>Кино</span>
-                  </button>
-                </div>
-              </div>
-
-              <div class="profile-studio-card">
-                <div class="profile-studio-head">
-                  <span class="profile-sub-label">Цвет профиля</span>
-                  <span class="profile-studio-hint">Палитра или свой HEX</span>
-                </div>
-                <div class="color-picker" id="profileColorPicker">
-                  <button type="button" class="color-swatch selected" data-color="#00e676" aria-label="Изумрудный" style="background:#00e676"></button>
-                  <button type="button" class="color-swatch" data-color="#22d3ee" aria-label="Циан" style="background:#22d3ee"></button>
-                  <button type="button" class="color-swatch" data-color="#8b5cf6" aria-label="Фиолетовый" style="background:#8b5cf6"></button>
-                  <button type="button" class="color-swatch" data-color="#f43f5e" aria-label="Алый" style="background:#f43f5e"></button>
-                  <button type="button" class="color-swatch" data-color="#f59e0b" aria-label="Янтарь" style="background:#f59e0b"></button>
-                  <button type="button" class="color-swatch" data-color="#ffffff" aria-label="Белый" style="background:#ffffff"></button>
-                  <button type="button" class="color-swatch" data-color="#a1a1aa" aria-label="Серебристый" style="background:#a1a1aa"></button>
-                  <button type="button" class="color-swatch" data-color="#27272a" aria-label="Графитовый" style="background:#27272a"></button>
-                  <label class="color-custom-wrap" title="Свой цвет">
-                    <input type="color" id="profileCustomColorInput" value="#00e676" aria-label="Выбрать произвольный цвет" />
-                    <span class="color-custom-hex" id="profileCustomColorHex">#00E676</span>
+                <div class="cas-row">
+                  <div class="cas-label-group">
+                    <span class="cas-label">Голограмма</span>
+                    <span class="tier-pro-tag">PRO</span>
+                  </div>
+                  <label class="switch-ui" title="Голографическое покрытие PRO">
+                    <input type="checkbox" id="profileHoloToggle" />
+                    <span class="switch-slider"></span>
                   </label>
                 </div>
-              </div>
 
-              <!-- Collapsible Security / Change Password Card -->
-              <details class="profile-studio-card profile-security-details" id="profileSecurityDetails">
-                <summary class="profile-security-summary">
-                  <span class="profile-sub-label">Сменить пароль</span>
-                  <span class="profile-studio-hint">Безопасность аккаунта</span>
-                </summary>
-                <div class="profile-security-body">
-                  <div class="form-group">
-                    <label for="profileCurrentPassword">Текущий пароль</label>
-                    <input type="password" id="profileCurrentPassword" autocomplete="current-password" placeholder="Текущий пароль" />
+                <div class="cas-row cas-row-col">
+                  <div class="cas-color-head">
+                    <span class="cas-label">Оттенок карты</span>
+                    <span class="cas-color-readout" id="profileColorReadout">
+                      <span class="cas-readout-dot" id="profileColorReadoutDot"></span>
+                      <span class="cas-readout-name" id="profileColorReadoutName">Изумруд</span>
+                    </span>
                   </div>
-                  <div class="profile-fields-grid two-col">
-                    <div class="form-group">
-                      <label for="profileNewPassword">Новый пароль</label>
-                      <input type="password" id="profileNewPassword" minlength="4" maxlength="128" autocomplete="new-password" placeholder="Минимум 4 символа" />
-                    </div>
-                    <div class="form-group">
-                      <label for="profileConfirmPassword">Повторите пароль</label>
-                      <input type="password" id="profileConfirmPassword" minlength="4" maxlength="128" autocomplete="new-password" placeholder="Повторите новый пароль" />
-                    </div>
+                  <div class="color-picker cas-finish-tray" id="profileColorPicker" role="radiogroup" aria-label="Оттенок карты">
+                    <button type="button" class="color-swatch cas-finish-tile" data-color="#27272a" data-name="Обсидиан" aria-label="Обсидиан" style="--sw:#27272a;--sw-hi:#52525b;--sw-lo:#18181b"></button>
+                    <button type="button" class="color-swatch cas-finish-tile" data-color="#a1a1aa" data-name="Титан" aria-label="Титан" style="--sw:#a1a1aa;--sw-hi:#e4e4e7;--sw-lo:#52525b"></button>
+                    <button type="button" class="color-swatch cas-finish-tile selected" data-color="#10b981" data-name="Изумруд" aria-label="Изумруд" style="--sw:#10b981;--sw-hi:#34d399;--sw-lo:#065f46"></button>
+                    <button type="button" class="color-swatch cas-finish-tile" data-color="#3b82f6" data-name="Кобальт" aria-label="Кобальт" style="--sw:#3b82f6;--sw-hi:#60a5fa;--sw-lo:#1e40af"></button>
+                    <button type="button" class="color-swatch cas-finish-tile" data-color="#8b5cf6" data-name="Аметист" aria-label="Аметист" style="--sw:#8b5cf6;--sw-hi:#a78bfa;--sw-lo:#5b21b6"></button>
+                    <button type="button" class="color-swatch cas-finish-tile" data-color="#e11d48" data-name="Кармин" aria-label="Кармин" style="--sw:#e11d48;--sw-hi:#fb7185;--sw-lo:#881337"></button>
+                    <button type="button" class="color-swatch cas-finish-tile" data-color="#d97706" data-name="Янтарь" aria-label="Янтарь" style="--sw:#d97706;--sw-hi:#fbbf24;--sw-lo:#78350f"></button>
                   </div>
-                  <button type="button" id="changePasswordBtn" class="pill-btn tiny accent">Обновить пароль</button>
+                  <div class="cas-spectrum-row">
+                    <div class="cas-spectrum-track-wrap">
+                      <input type="range" id="profileHueSlider" class="cas-hue-slider" min="0" max="360" value="160" aria-label="Плавный выбор оттенка" />
+                    </div>
+                    <label class="cas-fine-picker-btn" title="Точная палитра">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path>
+                      </svg>
+                      <input type="color" id="profileCustomColorInput" value="#10b981" aria-label="Выбрать произвольный цвет" />
+                      <span class="color-custom-hex hidden" id="profileCustomColorHex">#10B981</span>
+                    </label>
+                  </div>
                 </div>
-              </details>
+              </div>
+              </div>
 
               <div class="profile-actions">
                 <button type="submit" class="btn primary profile-save-btn">Сохранить изменения</button>
@@ -2759,7 +2668,7 @@
           typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.closest === 'function' &&
           typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
-      var v = '20261217_oulo_184';
+      var v = '20261217_oulo_206';
       function loadSeq(src) {
         var el = document.createElement('script');
         el.src = src;

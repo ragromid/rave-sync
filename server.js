@@ -191,11 +191,36 @@ if (PUBLIC_ORIGIN) {
   }
 }
 
-// Защита от индексации поисковиками и DMCA-ботами + базовые security-заголовки
+// Защита от индексации, AI-скраперов, клонирования сайта и базовые security-заголовки
+const AI_SCRAPER_UA_RE = /(?:GPTBot|ChatGPT-User|OAI-SearchBot|ClaudeBot|Claude-Web|anthropic-ai|Google-Extended|PerplexityBot|Perplexity-User|CCBot|Bytespider|Applebot-Extended|Meta-ExternalAgent|Meta-ExternalFetcher|Amazonbot|Diffbot|YouBot|cohere-ai|ImagesiftBot|Omgilibot|Scrapy|HTTrack|WebCopier|SiteSucker|Teleport|Wget|curl\/|python-requests|python-urllib|aiohttp|httpx|Go-http-client|libwww-perl|HeadlessChrome|PhantomJS|SlimerJS|Playwright|Puppeteer)/i;
+const RAW_SOURCE_BLOCK_RE = /^\/(?:app\.js|styles\.css|en\.js|de\.js|tr\.js|.*\.map|(?:\.|src\/|scripts\/))/i;
+
 app.use((req, res, next) => {
-  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet, noai, noimageai');
+  res.setHeader('TDM-Reservation', '1');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  if (!req.path.startsWith('/msx/') && req.path !== '/api/stream-proxy' && !req.path.startsWith('/api/uploads/stream/')) {
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  }
+
+  // Always allow robots.txt so compliant crawlers see explicit Disallow rules
+  if (req.path === '/robots.txt') return next();
+
+  // Block raw unminified source files, source maps, and dotfiles everywhere
+  if (RAW_SOURCE_BLOCK_RE.test(req.path)) {
+    return res.status(404).end();
+  }
+
+  // Block automated AI scrapers / site cloners on public production traffic (exempt localhost for dev/testing)
+  const hostHeader = String(req.headers.host || '').split(':')[0].toLowerCase();
+  const isLocalReq = hostHeader === '127.0.0.1' || hostHeader === 'localhost';
+  if (!isLocalReq && req.path !== '/api/stream-proxy') {
+    const ua = String(req.headers['user-agent'] || '').trim();
+    if (!ua || AI_SCRAPER_UA_RE.test(ua)) {
+      return res.status(403).type('text/plain').send('Access denied');
+    }
+  }
   next();
 });
 
@@ -604,6 +629,17 @@ function buildRoomParticipant(socketId, user, prev = null) {
     accentTheme: user.accentTheme || 'emerald',
     bio: user.bio || '',
     color: user.color,
+    bannerPreset: user.bannerPreset || 'adaptive',
+    bannerUrl: user.bannerUrl || '',
+    bannerPosition: user.bannerPosition || 'center',
+    bannerOverlay: user.bannerOverlay || 'medium',
+    nameStyle: user.nameStyle || 'gradient',
+    favoriteTitle: user.favoriteTitle || '',
+    favoriteQuote: user.favoriteQuote || '',
+    favoriteMovie: user.favoriteMovie || null,
+    cardStyle: user.cardStyle || 'obsidian',
+    passCode: user.passCode || '',
+    isPremium: !!(user.isPremium || user.isAdmin || String(user.username || '').toLowerCase() === 'rashid'),
     inVoice: prev ? !!prev.inVoice : false,
     muted: prev ? !!prev.muted : false
   };
@@ -3789,7 +3825,7 @@ app.post('/api/rooms/:code/sync', authMiddleware, (req, res) => {
           ...room.playback,
           playing: typeof playing === 'boolean' ? playing : room.playback.playing,
           currentTime: typeof currentTime === 'number' && !isNaN(currentTime) ? Math.max(0, currentTime) : effectiveNow,
-          rate: typeof rate === 'number' ? rate : (room.playback.rate || 1),
+          rate: typeof rate === 'number' && Number.isFinite(rate) ? Math.max(0.25, Math.min(3, rate)) : (room.playback.rate || 1),
           updatedAt: Date.now()
         };
         if (action !== 'heartbeat') {
@@ -4184,6 +4220,7 @@ io.on('connection', (socket) => {
     io.to(cleanCode).emit('room:participants', getUniqueParticipants(room));
     if (!wasAlreadyInRoom) {
       addSystemMessage(room, `${currentUser.avatar} ${currentUser.displayName} в комнате`);
+      socket.to(cleanCode).emit('room:pass_entry', buildRoomParticipant(socket.id, currentUser));
     }
 
     broadcastPublicRooms();
@@ -4225,7 +4262,7 @@ io.on('connection', (socket) => {
       ...room.playback,
       playing: typeof playing === 'boolean' ? playing : room.playback.playing,
       currentTime: typeof currentTime === 'number' && !isNaN(currentTime) ? Math.max(0, currentTime) : effectiveNow,
-      rate: typeof rate === 'number' ? rate : (room.playback.rate || 1),
+      rate: typeof rate === 'number' && Number.isFinite(rate) ? Math.max(0.25, Math.min(3, rate)) : (room.playback.rate || 1),
       updatedAt: Date.now(),
       lastAction: remoteCmd || action || 'sync',
       lastActionId: 'act_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
@@ -4283,7 +4320,7 @@ io.on('connection', (socket) => {
       ...room.playback,
       playing: typeof playing === 'boolean' ? playing : room.playback.playing,
       currentTime: Math.max(0, currentTime),
-      rate: typeof rate === 'number' ? rate : (room.playback.rate || 1),
+      rate: typeof rate === 'number' && Number.isFinite(rate) ? Math.max(0.25, Math.min(3, rate)) : (room.playback.rate || 1),
       updatedAt: Date.now()
     };
 

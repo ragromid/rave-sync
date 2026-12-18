@@ -1228,6 +1228,59 @@
     });
   }
 
+  // VisionOS Floating Topbar Scroll-Glass State & Apple Liquid Glass Sliding Nav Pill
+  document.body.classList.add('on-explore-view');
+  const exploreViewScrollEl = $('view-explore');
+  const mainTopbarEl = $('mainTopbar');
+  const navGlassSliderEl = $('navGlassSlider');
+  let navGlideTimer = null;
+
+  function syncNavGlassSlider(instant = false) {
+    if (!navGlassSliderEl || window.innerWidth <= 768) return;
+    const activeTab = document.querySelector('.nav-rail .nav-item[data-view].active');
+    if (!activeTab) {
+      navGlassSliderEl.classList.remove('is-ready');
+      return;
+    }
+    const left = activeTab.offsetLeft;
+    const width = activeTab.offsetWidth;
+    if (!width) return;
+
+    if (instant || !navGlassSliderEl.classList.contains('is-ready')) {
+      navGlassSliderEl.classList.add('no-transition');
+      navGlassSliderEl.style.width = `${width}px`;
+      navGlassSliderEl.style.transform = `translate3d(${left}px, 0, 0)`;
+      navGlassSliderEl.classList.add('is-ready');
+      void navGlassSliderEl.offsetWidth;
+      navGlassSliderEl.classList.remove('no-transition');
+      return;
+    }
+
+    navGlassSliderEl.classList.add('is-gliding');
+    navGlassSliderEl.style.width = `${width}px`;
+    navGlassSliderEl.style.transform = `translate3d(${left}px, 0, 0)`;
+    clearTimeout(navGlideTimer);
+    navGlideTimer = setTimeout(() => {
+      navGlassSliderEl.classList.remove('is-gliding');
+    }, 360);
+  }
+
+  requestAnimationFrame(() => syncNavGlassSlider(true));
+  window.addEventListener('resize', () => syncNavGlassSlider(true), { passive: true });
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => syncNavGlassSlider(true)).catch(() => {});
+  }
+  window.__ouloSyncNavPill = syncNavGlassSlider;
+
+  if (exploreViewScrollEl && mainTopbarEl) {
+    exploreViewScrollEl.addEventListener('scroll', () => {
+      mainTopbarEl.classList.toggle('is-scrolled', exploreViewScrollEl.scrollTop > 36);
+    }, { passive: true });
+  }
+  $('globalSearchForm')?.addEventListener('click', (e) => {
+    if (!e.target.closest('#clearSearchBtn')) $('globalSearchInput')?.focus();
+  });
+
   function switchView(viewName, opts = {}) {
     const safeView = VALID_VIEWS.has(viewName) ? viewName : 'explore';
     const prevView = state.currentView;
@@ -1236,6 +1289,11 @@
 
     state.currentView = safeView;
     document.body.classList.toggle('in-room-view', safeView === 'room');
+    document.body.classList.toggle('on-explore-view', safeView === 'explore');
+    if (mainTopbarEl) {
+      mainTopbarEl.classList.toggle('is-scrolled', safeView !== 'explore' || (exploreViewScrollEl ? exploreViewScrollEl.scrollTop > 36 : false));
+    }
+    requestAnimationFrame(() => syncNavGlassSlider(opts.animate === false));
     if (safeView !== 'room') {
       state.tvCinemaMode = false;
       document.body.classList.remove('tv-cinema-mode', 'cinema-reveal-top', 'cinema-reveal-right', 'cinema-reveal-left', 'cinema-lights-dim', 'cursor-hidden');
@@ -1873,7 +1931,9 @@
     let pendingRequest = null;
 
     const hasDeviceOrientation = () => typeof window !== 'undefined' && typeof window.DeviceOrientationEvent !== 'undefined';
-    const needsIosPermission = () => hasDeviceOrientation() && typeof window.DeviceOrientationEvent.requestPermission === 'function';
+    const isMobileOrTouch = () => (typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || ''))
+      || (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    const needsIosPermission = () => isMobileOrTouch() && hasDeviceOrientation() && typeof window.DeviceOrientationEvent.requestPermission === 'function';
 
     const syncButtons = () => {
       const showBtn = needsIosPermission() && permissionState === 'unknown' && !hasReading;
@@ -2501,10 +2561,139 @@
     }, 260);
   }
 
-  function isUserPremium() {
-    if (!state.user) return false;
-    return !!(state.user.isPremium || state.user.isAdmin || String(state.user.username || '').toLowerCase() === 'rashid');
+  function isTargetUserPremium(u) {
+    if (!u) return false;
+    return !!(u.isPremium || u.isAdmin || String(u.username || '').toLowerCase() === 'rashid');
   }
+
+  function isUserPremium() {
+    return isTargetUserPremium(state.user);
+  }
+
+  function resolveEffectiveCardStyle(u, requestedStyle) {
+    if (!isTargetUserPremium(u)) return 'obsidian';
+    return requestedStyle === 'obsidian' ? 'obsidian' : 'holo';
+  }
+
+  let lastPassEntryRoomCode = '';
+  let roomPassStackHovered = false;
+  let roomPassHostBound = false;
+
+  function reindexRoomPassStack() {
+    const host = $('roomPassEntryHost');
+    if (!host) return;
+    const activeCards = Array.from(host.querySelectorAll('.room-pass-entry:not(.is-leaving)'));
+    // Newest card is at the front (index 0), older cards peek behind (1, 2, 3) like iPhone screenshots
+    const total = activeCards.length;
+    activeCards.forEach((el, i) => {
+      const idx = total - 1 - i;
+      el.style.setProperty('--stack-idx', String(idx));
+    });
+  }
+
+  function scheduleRoomPassDismiss(card, delayMs = 3400) {
+    if (!card || !card.isConnected) return;
+    clearTimeout(card._dismissTimer);
+    card._dismissTimer = setTimeout(() => {
+      if (roomPassStackHovered) {
+        scheduleRoomPassDismiss(card, 1200);
+        return;
+      }
+      card.classList.add('is-leaving');
+      reindexRoomPassStack();
+      setTimeout(() => {
+        card.remove();
+        reindexRoomPassStack();
+      }, 420);
+    }, delayMs);
+  }
+
+  function showRoomPassEntry(userObj, isSelf = false) {
+    const host = $('roomPassEntryHost');
+    if (!host || !userObj) return;
+    if (!roomPassHostBound) {
+      roomPassHostBound = true;
+      host.addEventListener('pointerenter', () => { roomPassStackHovered = true; }, { passive: true });
+      host.addEventListener('pointerleave', () => {
+        roomPassStackHovered = false;
+        host.querySelectorAll('.room-pass-entry:not(.is-leaving)').forEach((el, idx) => {
+          scheduleRoomPassDismiss(el, 1800 + idx * 350);
+        });
+      }, { passive: true });
+    }
+
+    const isPro = isTargetUserPremium(userObj);
+    const displayName = userObj.displayName || userObj.username || 'Зритель';
+    const username = userObj.username ? `@${userObj.username}` : '';
+    const passCode = userObj.passCode || '';
+    const hex = userObj.color || '#00e676';
+    const bioOrQuote = (userObj.favoriteQuote ? `«${userObj.favoriteQuote}»` : '') || userObj.bio || '';
+
+    const card = document.createElement('div');
+    card.className = 'room-pass-entry is-entering';
+    card.dataset.pro = isPro ? '1' : '0';
+    applyProfileChromaticVars(card, hex);
+
+    const avatarHtml = userObj.avatarUrl
+      ? `<img src="${esc(userObj.avatarUrl)}" alt="" />`
+      : esc((displayName[0] || 'U').toUpperCase());
+
+    const statusLine = isSelf ? 'Ваш пропуск в зал' : 'Вошёл в зал';
+    const tierBadge = isPro ? 'PRO PASS' : 'OULO PASS';
+    card.innerHTML = `
+      <div class="room-pass-banner profile-cover-banner">
+        <span class="room-pass-tier">${tierBadge}</span>
+      </div>
+      <div class="room-pass-body">
+        <div class="room-pass-head">
+          <div class="room-pass-avatar">${avatarHtml}</div>
+          <div class="room-pass-meta">
+            <div class="room-pass-name" data-name-style="${esc(userObj.nameStyle || 'gradient')}">${esc(displayName)}</div>
+            ${username ? `<div class="room-pass-handle">${esc(username)}</div>` : ''}
+          </div>
+        </div>
+        ${bioOrQuote ? `<div class="room-pass-bio">${esc(bioOrQuote)}</div>` : ''}
+        <div class="room-pass-footer">
+          <span>${esc(statusLine)}</span>
+          ${passCode ? `<span class="room-pass-code">${esc(passCode)}</span>` : ''}
+        </div>
+      </div>
+    `;
+
+    card.addEventListener('click', () => {
+      if (typeof renderUserCardModal === 'function') {
+        renderUserCardModal(userObj);
+        openModal('userCardModal');
+      }
+    });
+
+    const bannerEl = card.querySelector('.room-pass-banner');
+    if (bannerEl) {
+      applyBannerElement(
+        bannerEl,
+        userObj.bannerPreset || 'adaptive',
+        userObj.bannerUrl || '',
+        userObj.bannerPosition || 'center',
+        userObj.bannerOverlay || 'medium'
+      );
+    }
+
+    // Keep up to 4 cards stacked neatly like iPhone screenshots
+    const existing = host.querySelectorAll('.room-pass-entry:not(.is-leaving)');
+    if (existing.length >= 4) {
+      existing[0].remove();
+    }
+    host.appendChild(card);
+    reindexRoomPassStack();
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        card.classList.remove('is-entering');
+      });
+    });
+
+    scheduleRoomPassDismiss(card, 3800);
+  }
+  window.__ouloShowRoomPassEntry = showRoomPassEntry;
 
   function updatePremiumUi() {
     const pro = isUserPremium();
@@ -2523,6 +2712,8 @@
       proNav.classList.toggle('is-active-pro', pro);
       proNav.title = pro ? tr('oulo PRO активен') : 'oulo PRO';
     }
+    $('userMenuBtn')?.classList.toggle('is-pro-user', pro);
+    document.querySelector('#profileCardStylePicker .pro-tier-opt')?.classList.toggle('is-locked', !pro);
     if (proNavLbl) proNavLbl.textContent = 'PRO';
     if (proChipBadge) proChipBadge.classList.add('hidden');
     if (banner) banner.classList.toggle('is-pro', pro);
@@ -2819,6 +3010,7 @@
   });
 
   async function openAuthModal(defaultTab = 'profile') {
+    if (typeof setCardStudioMode === 'function') setCardStudioMode(false);
     const modal = $('authModal');
     modal.classList.remove('hidden');
     if (state.user) {
@@ -2847,12 +3039,16 @@
       renderSelectedFavMovieBar();
       renderFavQuickShelf();
 
-      // Hydrate Cover Banner, Position, Overlay, Styles, Cinema Role, Avatar Frame, Mood & Status
+      // Hydrate Cover Banner, Position, Overlay, Styles (2-Tier Standard vs PRO Hologram) & Dynamic PRO Border
+      const isProMe = isUserPremium();
+      const effectiveStyle = resolveEffectiveCardStyle(state.user, prefs.cardStyle);
       applyBannerElement($('profileCoverBanner'), prefs.bannerPreset, prefs.bannerUrl, prefs.bannerPosition, prefs.bannerOverlay);
       if ($('profileHeroCard')) {
-        $('profileHeroCard').dataset.cardStyle = prefs.cardStyle || 'obsidian';
+        $('profileHeroCard').dataset.cardStyle = effectiveStyle;
+        $('profileHeroCard').dataset.proPass = isProMe ? '1' : '0';
         $('profileHeroCard').classList.remove('is-flipped');
       }
+      $('profileBigAvatar')?.classList.toggle('is-pro-border', isProMe);
       bindInteractivePassScene('profileHeroCard', 'profileFlipFrontBtn', 'profileFlipBackBtn', 'profileCopyPassCodeBtn', 'profilePassCode');
       $('removeBannerBtn')?.classList.toggle('hidden', !prefs.bannerUrl);
       document.querySelectorAll('#profileBannerPicker .banner-preset-swatch').forEach(b => {
@@ -2867,9 +3063,9 @@
       document.querySelectorAll('#profileNameStylePicker .style-opt-pill').forEach(b => {
         b.classList.toggle('active', b.dataset.nameStyle === (prefs.nameStyle || 'gradient'));
       });
-      document.querySelectorAll('#profileCardStylePicker .card-mat-btn').forEach(b => {
-        b.classList.toggle('active', b.dataset.cardStyle === (prefs.cardStyle || 'obsidian'));
-      });
+      if ($('profileHoloToggle')) {
+        $('profileHoloToggle').checked = isProMe && effectiveStyle === 'holo';
+      }
       document.querySelectorAll('#profileCinemaTagPicker .style-opt-pill').forEach(b => {
         b.classList.toggle('active', (b.dataset.cinemaTag || '') === (prefs.cinemaTag || ''));
       });
@@ -3163,10 +3359,65 @@
 
   var pendingFavoriteMovie = null;
 
-  function syncProfileColorChrome(hex) {
+  function hexToHue(hex) {
+    const clean = String(hex || '').replace('#', '');
+    if (clean.length !== 6) return 160;
+    const r = parseInt(clean.slice(0, 2), 16) / 255;
+    const g = parseInt(clean.slice(2, 4), 16) / 255;
+    const b = parseInt(clean.slice(4, 6), 16) / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    const d = max - min;
+    if (d === 0) return 0;
+    let h = 0;
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    return Math.round((h * 60 + 360) % 360);
+  }
+
+  function hslToHex(h, s, l) {
+    const ss = s / 100, ll = l / 100;
+    const c = (1 - Math.abs(2 * ll - 1)) * ss;
+    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    const m = ll - c / 2;
+    let r = 0, g = 0, b = 0;
+    if (h < 60) { r = c; g = x; }
+    else if (h < 120) { r = x; g = c; }
+    else if (h < 180) { g = c; b = x; }
+    else if (h < 240) { g = x; b = c; }
+    else if (h < 300) { r = x; b = c; }
+    else { r = c; b = x; }
+    const toHex = (v) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+    return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+  }
+
+  function syncProfileColorChrome(hex, explicitName) {
     applyProfileChromaticVars($('profileHeroCard'), hex);
     applyProfileChromaticVars($('profileNameStylePicker'), hex);
     applyProfileChromaticVars(document.querySelector('#profileBannerPicker .banner-preset-swatch[data-banner-preset="adaptive"]'), hex);
+    const sheet = document.querySelector('.card-appearance-sheet');
+    if (sheet && hex) sheet.style.setProperty('--cas-active-color', hex);
+    const dot = $('profileColorReadoutDot');
+    if (dot && hex) {
+      dot.style.background = hex;
+      dot.style.boxShadow = `0 0 8px ${hex}`;
+    }
+    const nameEl = $('profileColorReadoutName');
+    if (nameEl) {
+      if (explicitName) {
+        nameEl.textContent = explicitName;
+      } else {
+        const norm = String(hex || '').toLowerCase();
+        const match = Array.from(document.querySelectorAll('#profileColorPicker .color-swatch')).find(
+          sw => String(sw.dataset.color || '').toLowerCase() === norm
+        );
+        nameEl.textContent = match?.dataset.name || 'Свой оттенок';
+      }
+    }
+    const hueSlider = $('profileHueSlider');
+    if (hueSlider && document.activeElement !== hueSlider && /^#[0-9a-f]{6}$/i.test(hex || '')) {
+      hueSlider.value = String(hexToHue(hex));
+    }
   }
 
   function getActiveProfileColor() {
@@ -3321,7 +3572,7 @@
     const socialVal = ($('profileSocialLink')?.value || '').trim();
     const favQuoteVal = ($('profileFavoriteQuote')?.value || '').trim();
     const nameStyle = document.querySelector('#profileNameStylePicker .style-opt-pill.active')?.dataset.nameStyle || 'gradient';
-    const cardStyle = document.querySelector('#profileCardStylePicker .card-mat-btn.active')?.dataset.cardStyle || 'obsidian';
+    const cardStyle = ($('profileHoloToggle')?.checked && isUserPremium()) ? 'holo' : 'obsidian';
     const cinemaTag = document.querySelector('#profileCinemaTagPicker .style-opt-pill.active')?.dataset.cinemaTag || '';
 
     if ($('profileDisplayPreview')) {
@@ -3445,10 +3696,12 @@
     syncProfileHeroLivePreview();
   });
 
-  $('profileCardStylePicker')?.addEventListener('click', (e) => {
-    const pill = e.target.closest('.card-mat-btn');
-    if (!pill) return;
-    document.querySelectorAll('#profileCardStylePicker .card-mat-btn').forEach(b => b.classList.toggle('active', b === pill));
+  $('profileHoloToggle')?.addEventListener('change', (e) => {
+    if (e.target.checked && !isUserPremium()) {
+      e.target.checked = false;
+      openPremiumModal('Эксклюзивная голографическая карта доступна с подпиской oulo PRO');
+      return;
+    }
     syncProfileHeroLivePreview();
   });
   bindInteractivePassScene('profileHeroCard', 'profileFlipFrontBtn', 'profileFlipBackBtn', 'profileCopyPassCodeBtn', 'profilePassCode');
@@ -3468,13 +3721,47 @@
     if ($('profileCoverBanner')) $('profileCoverBanner').dataset.bannerOverlay = pill.dataset.bannerOverlay || 'medium';
   });
 
+  $('profileHueSlider')?.addEventListener('input', (e) => {
+    const hue = Math.max(0, Math.min(360, Number(e.target.value) || 0));
+    const hex = hslToHex(hue, 72, 54);
+    document.querySelectorAll('#profileColorPicker .color-swatch').forEach(b => b.classList.remove('selected'));
+    if ($('profileCustomColorInput')) $('profileCustomColorInput').value = hex;
+    if ($('profileCustomColorHex')) $('profileCustomColorHex').textContent = hex.toUpperCase();
+    if ($('profileBigAvatar')) $('profileBigAvatar').style.background = hex;
+    syncProfileColorChrome(hex, 'Свой оттенок');
+  });
+
   $('profileCustomColorInput')?.addEventListener('input', (e) => {
     const hex = String(e.target.value || '#00e676');
     document.querySelectorAll('#profileColorPicker .color-swatch').forEach(b => b.classList.remove('selected'));
     e.target.closest('.color-custom-wrap')?.classList.add('selected');
     if ($('profileCustomColorHex')) $('profileCustomColorHex').textContent = hex.toUpperCase();
     if ($('profileBigAvatar')) $('profileBigAvatar').style.background = hex;
-    syncProfileColorChrome(hex);
+    syncProfileColorChrome(hex, 'Свой оттенок');
+  });
+
+  // Toggle between Serious Account Info and Card Appearance Editor ("Оформить")
+  function setCardStudioMode(open) {
+    const core = $('profileAccountCore');
+    const studio = $('profileCardStudioPanel');
+    const toggleBtn = $('toggleCardStudioBtn');
+    const isOpen = Boolean(open);
+    if (core) core.classList.toggle('hidden', isOpen);
+    if (studio) studio.classList.toggle('hidden', !isOpen);
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('active', isOpen);
+      const lbl = toggleBtn.querySelector('span');
+      if (lbl) lbl.textContent = isOpen ? 'Готово' : 'Оформить';
+    }
+  }
+  $('toggleCardStudioBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = !$('profileCardStudioPanel')?.classList.contains('hidden');
+    setCardStudioMode(!isOpen);
+  });
+  $('closeCardStudioBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setCardStudioMode(false);
   });
 
   $('previewPublicProfileBtn')?.addEventListener('click', () => {
@@ -3487,13 +3774,13 @@
       avatar: (state.user.displayName || state.user.username || 'U').charAt(0).toUpperCase(),
       avatarUrl: pendingAvatarUrl !== null ? pendingAvatarUrl : state.user.avatarUrl,
       color: getActiveProfileColor(),
-      bannerPreset: pendingBannerUrl ? 'custom' : (document.querySelector('#profileBannerPicker .banner-preset-swatch.selected')?.dataset.bannerPreset || state.user.bannerPreset || 'adaptive'),
+      bannerPreset: pendingBannerUrl ? 'custom' : 'adaptive',
       bannerUrl: pendingBannerUrl !== null ? pendingBannerUrl : (state.user.bannerUrl || ''),
       bannerPosition: document.querySelector('#profileBannerPosPicker .fine-pill.active')?.dataset.bannerPos || 'center',
       bannerOverlay: document.querySelector('#profileBannerOverlayPicker .fine-pill.active')?.dataset.bannerOverlay || 'medium',
       avatarFrame: document.querySelector('#profileFramePicker .frame-opt-btn.selected')?.dataset.avatarFrame || 'none',
       nameStyle: document.querySelector('#profileNameStylePicker .style-opt-pill.active')?.dataset.nameStyle || 'gradient',
-      cardStyle: document.querySelector('#profileCardStylePicker .card-mat-btn.active')?.dataset.cardStyle || 'obsidian',
+      cardStyle: ($('profileHoloToggle')?.checked && isUserPremium()) ? 'holo' : 'obsidian',
       moodStatus: document.querySelector('#profileMoodPicker .mood-pill.active')?.dataset.mood || '',
       statusText: ($('profileStatusText')?.value || '').trim(),
       location: ($('profileLocation')?.value || '').trim(),
@@ -3556,7 +3843,7 @@
       $('profileCustomColorHex').textContent = sw.dataset.color.toUpperCase();
     }
     $('profileBigAvatar').style.background = sw.dataset.color;
-    syncProfileColorChrome(sw.dataset.color || '#00e676');
+    syncProfileColorChrome(sw.dataset.color || '#10b981', sw.dataset.name || '');
   });
 
   document.querySelectorAll('.auth-tab').forEach(tab => {
@@ -3651,12 +3938,12 @@
     const cinemaTag = document.querySelector('#profileCinemaTagPicker .style-opt-pill.active')?.dataset.cinemaTag || '';
     const avatar = (displayName || username || state.user.username || 'U').charAt(0).toUpperCase();
     const color = getActiveProfileColor();
-    const selectedBannerPreset = document.querySelector('#profileBannerPicker .banner-preset-swatch.selected')?.dataset.bannerPreset || (pendingBannerUrl ? 'custom' : (state.user?.bannerPreset || 'adaptive'));
+    const selectedBannerPreset = pendingBannerUrl ? 'custom' : 'adaptive';
     const bannerPosition = document.querySelector('#profileBannerPosPicker .fine-pill.active')?.dataset.bannerPos || 'center';
     const bannerOverlay = document.querySelector('#profileBannerOverlayPicker .fine-pill.active')?.dataset.bannerOverlay || 'medium';
     const avatarFrame = document.querySelector('#profileFramePicker .frame-opt-btn.selected')?.dataset.avatarFrame || 'none';
     const nameStyle = document.querySelector('#profileNameStylePicker .style-opt-pill.active')?.dataset.nameStyle || 'gradient';
-    const cardStyle = document.querySelector('#profileCardStylePicker .card-mat-btn.active')?.dataset.cardStyle || 'obsidian';
+    const cardStyle = ($('profileHoloToggle')?.checked && isUserPremium()) ? 'holo' : 'obsidian';
     const moodStatus = document.querySelector('#profileMoodPicker .mood-pill.active')?.dataset.mood || '';
     const statusText = ($('profileStatusText')?.value || '').trim().slice(0, 48);
     const accentTheme = document.querySelector('#profileAccentPicker .accent-theme-btn.active')?.dataset.accentTheme || localStorage.getItem(ACCENT_THEME_KEY) || 'emerald';
@@ -3741,13 +4028,16 @@
   // Public User Card Modal (inspect any user's profile & stats OR preview own draft)
   function renderUserCardModal(u, tasteMatch = null) {
     if (!u) return;
-    const cardStyle = u.cardStyle || 'obsidian';
+    const isPro = isTargetUserPremium(u);
+    const cardStyle = resolveEffectiveCardStyle(u, u.cardStyle);
     if ($('ucCardStudio')) {
       $('ucCardStudio').dataset.cardStyle = cardStyle;
+      $('ucCardStudio').dataset.proPass = isPro ? '1' : '0';
       $('ucCardStudio').classList.remove('is-flipped');
       applyProfileChromaticVars($('ucCardStudio'), u.color || '#00e676');
       bindInteractivePassScene('ucCardStudio', 'ucFlipFrontBtn', 'ucFlipBackBtn', 'ucCopyPassCodeBtn', 'ucPassCode');
     }
+    $('ucAvatar')?.classList.toggle('is-pro-border', isPro);
     populatePassBack('uc', u, cardStyle, String(u.cinemaTag || '').trim());
     applyBannerElement($('ucCoverBanner'), u.bannerPreset || 'adaptive', u.bannerUrl || '', u.bannerPosition || 'center', u.bannerOverlay || 'medium');
     setAvatarElement($('ucAvatar'), u);
@@ -7515,15 +7805,121 @@
 
   $('tvSubtitlesBtn')?.addEventListener('click', (e) => {
     e.stopPropagation();
+    $('tvSpeedMenu')?.classList.add('hidden');
     const menu = $('tvSubtitleMenu');
     if (!menu || !currentSubList.length) return;
     menu.classList.toggle('hidden');
     wakeTvOsd(false);
   });
+
+  // ================= PLAYBACK SPEED CONTROL (0.5x .. 2x, HTML5 + YouTube + Room Sync) =================
+  const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  let currentPlaybackRate = 1;
+
+  function formatSpeedLabel(rate) {
+    const num = Number(rate) || 1;
+    const rounded = Math.round(num * 100) / 100;
+    return `${rounded}×`;
+  }
+
+  function updateTvSpeedUi(rate) {
+    const safe = Math.max(0.25, Math.min(3, Math.round((Number(rate) || 1) * 100) / 100));
+    currentPlaybackRate = safe;
+    const lbl = $('tvSpeedLbl');
+    const btn = $('tvSpeedBtn');
+    if (lbl) lbl.textContent = formatSpeedLabel(safe);
+    if (btn) btn.classList.toggle('active', Math.abs(safe - 1) > 0.01);
+    const menu = $('tvSpeedMenu');
+    if (menu) {
+      menu.querySelectorAll('.tv-sub-opt[data-speed]').forEach((opt) => {
+        const val = Number(opt.dataset.speed);
+        opt.classList.toggle('active', Math.abs(val - safe) < 0.01);
+      });
+    }
+  }
+
+  function renderTvSpeedMenu() {
+    const menu = $('tvSpeedMenu');
+    if (!menu) return;
+    const tr = typeof window.__ouloTr === 'function' ? window.__ouloTr : (s) => s;
+    menu.innerHTML = PLAYBACK_SPEEDS.map((spd) => {
+      const isAct = Math.abs(spd - currentPlaybackRate) < 0.01;
+      const normalTag = spd === 1 ? `<span class="speed-tag">${esc(tr('Обычная'))}</span>` : '';
+      return `<button type="button" class="tv-sub-opt tv-focusable${isAct ? ' active' : ''}" data-speed="${spd}" role="menuitemradio" aria-checked="${isAct}"><span>${formatSpeedLabel(spd)}${normalTag}</span><span class="sub-check">✓</span></button>`;
+    }).join('');
+    menu.querySelectorAll('.tv-sub-opt[data-speed]').forEach((opt) => {
+      opt.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const val = Number(opt.dataset.speed) || 1;
+        setPlayerPlaybackRate(val);
+        menu.classList.add('hidden');
+      });
+    });
+  }
+
+  function setPlayerPlaybackRate(rate, opts = {}) {
+    const { silentHud = false, fromRemote = false } = opts;
+    const safe = Math.max(0.25, Math.min(3, Math.round((Number(rate) || 1) * 100) / 100));
+
+    if (!fromRemote && state.room && state.room.hostOnlyControl && state.user && state.room.hostId !== state.user.id) {
+      showToast('Только создатель комнаты может управлять плеером');
+      return;
+    }
+
+    const isYt = Boolean(state.room?.media?.streamType === 'youtube' || state.room?.media?.youtubeId);
+    updateTvSpeedUi(safe);
+
+    if (isYt && state.ytReady && state.ytPlayer && typeof state.ytPlayer.setPlaybackRate === 'function') {
+      try { state.ytPlayer.setPlaybackRate(safe); } catch {}
+      if (!fromRemote) emitPlayerSync('rate', { rate: safe });
+    } else if (mainVideo) {
+      try {
+        if ('preservesPitch' in mainVideo) mainVideo.preservesPitch = true;
+        else if ('webkitPreservesPitch' in mainVideo) mainVideo.webkitPreservesPitch = true;
+      } catch {}
+      const changed = Math.abs((mainVideo.playbackRate || 1) - safe) > 0.005;
+      if (fromRemote) {
+        mainVideo.playbackRate = safe;
+      } else {
+        mainVideo.playbackRate = safe;
+        if (!changed) emitPlayerSync('rate', { rate: safe });
+      }
+    }
+
+    if (!silentHud) {
+      showTvCenterFeedback('speed', formatSpeedLabel(safe));
+      wakeTvOsd(false);
+    }
+  }
+
+  function stepPlayerPlaybackRate(delta) {
+    let idx = PLAYBACK_SPEEDS.findIndex((s) => Math.abs(s - currentPlaybackRate) < 0.01);
+    if (idx < 0) {
+      idx = PLAYBACK_SPEEDS.reduce((best, s, i) => (Math.abs(s - currentPlaybackRate) < Math.abs(PLAYBACK_SPEEDS[best] - currentPlaybackRate) ? i : best), 2);
+    }
+    const nextIdx = Math.max(0, Math.min(PLAYBACK_SPEEDS.length - 1, idx + delta));
+    setPlayerPlaybackRate(PLAYBACK_SPEEDS[nextIdx]);
+  }
+
+  renderTvSpeedMenu();
+  $('tvSpeedBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    $('tvSubtitleMenu')?.classList.add('hidden');
+    const menu = $('tvSpeedMenu');
+    if (!menu) return;
+    if (menu.classList.contains('hidden')) renderTvSpeedMenu();
+    menu.classList.toggle('hidden');
+    wakeTvOsd(false);
+  });
+
   document.addEventListener('click', (e) => {
     const menu = $('tvSubtitleMenu');
     if (menu && !menu.classList.contains('hidden') && !e.target.closest('.tv-sub-wrap')) {
       menu.classList.add('hidden');
+    }
+    const speedMenu = $('tvSpeedMenu');
+    if (speedMenu && !speedMenu.classList.contains('hidden') && !e.target.closest('.tv-speed-wrap')) {
+      speedMenu.classList.add('hidden');
     }
   });
 
@@ -7967,7 +8363,7 @@
       action,
       playing: typeof extra.playing === 'boolean' ? extra.playing : !mainVideo.paused,
       currentTime: curPos,
-      rate: isYt ? 1 : (mainVideo.playbackRate || 1),
+      rate: isYt ? currentPlaybackRate : (mainVideo.playbackRate || 1),
       clientId: state.clientId,
       ...extra
     };
@@ -8011,10 +8407,21 @@
     saveWatchState(false);
   });
   mainVideo.addEventListener('loadedmetadata', () => {
+    if (Math.abs(currentPlaybackRate - 1) > 0.01 && Math.abs((mainVideo.playbackRate || 1) - currentPlaybackRate) > 0.01) {
+      state.suppressSyncEmit = true;
+      mainVideo.playbackRate = currentPlaybackRate;
+      setTimeout(() => { state.suppressSyncEmit = false; }, 120);
+    }
+    updateTvSpeedUi(mainVideo.playbackRate || currentPlaybackRate);
     updateTvOsdUi(true);
     saveWatchState(true);
   });
-  mainVideo.addEventListener('ratechange', () => emitPlayerSync('rate'));
+  mainVideo.addEventListener('ratechange', () => {
+    if (!state.suppressSyncEmit) {
+      updateTvSpeedUi(mainVideo.playbackRate || 1);
+      emitPlayerSync('rate');
+    }
+  });
   mainVideo.addEventListener('volumechange', () => {
     if (!mainVideo.muted) $('unmuteSyncBtn').classList.add('hidden');
     updateTvOsdUi(true);
@@ -8152,6 +8559,10 @@
         if (Math.abs(targetTime - ytCur) > (isHeartbeat ? 2.5 : 1.5)) {
           state.ytPlayer.seekTo(targetTime, true);
         }
+        if (typeof data.rate === 'number' && data.rate > 0 && typeof state.ytPlayer.setPlaybackRate === 'function') {
+          state.ytPlayer.setPlaybackRate(data.rate);
+          updateTvSpeedUi(data.rate);
+        }
         if (data.playing && ytState !== 1) state.ytPlayer.playVideo();
         else if (!data.playing && ytState === 1 && !isHeartbeat) state.ytPlayer.pauseVideo();
       } catch {}
@@ -8190,8 +8601,15 @@
       }
     }
 
-    if (data.rate && !isHeartbeat && mainVideo.playbackRate !== data.rate) {
-      mainVideo.playbackRate = data.rate;
+    if (data.rate && !isHeartbeat) {
+      if (mainVideo.playbackRate !== data.rate) {
+        mainVideo.playbackRate = data.rate;
+      }
+      updateTvSpeedUi(data.rate);
+      if (data.action === 'rate' && data.actor) {
+        showSyncBadge(`${data.actor.displayName}: ${formatSpeedLabel(data.rate)}`);
+        showTvCenterFeedback('speed', formatSpeedLabel(data.rate));
+      }
     }
 
     if (data.playing && mainVideo.paused) {
@@ -8259,6 +8677,7 @@
     cinema: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V16a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-1.3A7 7 0 0 0 12 2z"/></svg>',
     spatial: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>',
     night: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
+    speed: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>',
     film: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="18" rx="2.2"/><line x1="7" y1="3" x2="7" y2="21"/><line x1="17" y1="3" x2="17" y2="21"/><line x1="2" y1="12" x2="22" y2="12"/></svg>'
   };
 
@@ -8277,6 +8696,7 @@
     if (s === '💡' || s === 'theater') return { svg: HUD_ICONS.cinema, mode: 'mode-pill' };
     if (s === '🎧' || s === 'spatial') return { svg: HUD_ICONS.spatial, mode: 'mode-pill' };
     if (s === '🌙' || s === 'night') return { svg: HUD_ICONS.night, mode: 'mode-pill' };
+    if (s === 'speed') return { svg: HUD_ICONS.speed, mode: 'mode-pill' };
     if (s === '🎬' || s === 'film') return { svg: HUD_ICONS.film, mode: 'mode-pill' };
     return { svg: HUD_ICONS.film, mode: 'mode-pill' };
   }
@@ -10930,7 +11350,12 @@
           wakeTvOsd(false);
           return;
         }
-        if ((kCode === 'Comma' || kCode === 'Period') && mainVideo && mainVideo.paused && Number.isFinite(mainVideo.duration)) {
+        if (e.shiftKey && (kCode === 'Comma' || kCode === 'Period' || key === '<' || key === '>')) {
+          e.preventDefault();
+          stepPlayerPlaybackRate((kCode === 'Period' || key === '>') ? 1 : -1);
+          return;
+        }
+        if ((kCode === 'Comma' || kCode === 'Period') && !e.shiftKey && mainVideo && mainVideo.paused && Number.isFinite(mainVideo.duration)) {
           e.preventDefault();
           const step = kCode === 'Period' ? 0.04 : -0.04;
           const targetSec = Math.max(0, Math.min(mainVideo.duration, mainVideo.currentTime + step));
@@ -11097,6 +11522,10 @@
     if (!isRejoin) {
       setMobileRoomTab(savedTab || state.pendingInitialTab || 'chat');
       state.pendingInitialTab = '';
+      if (state.user && lastPassEntryRoomCode !== room.code) {
+        lastPassEntryRoomCode = room.code;
+        setTimeout(() => showRoomPassEntry(state.user, true), 180);
+      }
     }
 
     renderRoomHeader(room);
@@ -11147,6 +11576,12 @@
   }
 
   socket.on('room:joined', handleRoomJoined);
+  socket.on('room:pass_entry', (participant) => {
+    if (!participant || (state.user && participant.id === state.user.id)) return;
+    if (state.currentView === 'room') {
+      showRoomPassEntry(participant, false);
+    }
+  });
 
   socket.on('room:state', (room) => {
     state.room = room;
@@ -16907,7 +17342,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_184')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_206')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
@@ -17180,7 +17615,7 @@
       if (el.closest('.hero-peek, .poster-card, .room-card, .modal-sim-card')) return 'card';
       if (el.closest('button, a, .brand, label.switch-ui, .switch-slider, select, [role="button"], .z01-seg, .z01-opt, .ep-btn, .side-tab, .m-rtab, .cat-pill, .nav-item, .user-chip, .cinema-preset-pill, .dm-friend-meta, .user-row, .cw-card')) return 'pointer';
       if (el.closest('#playerWrapper') && !el.closest('.tv-player-osd, .player-overlay, .next-ep-prompt, .unmute-sync-btn') && state.loadedStreamKey) {
-        return mainVideo && mainVideo.paused ? 'video-play' : 'video-pause';
+        return 'default';
       }
       return 'default';
     }

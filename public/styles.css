@@ -8507,16 +8507,9 @@ body.in-room-view.dynamic-accent-on .oulo-cursor-dot {
   background: var(--scene-accent);
 }
 
-/* Pre-rendered icons toggled purely by opacity/transform (zero innerHTML DOM churn!) */
+/* Pre-rendered icons disabled so cursor never overlaps itself with Play/Pause badges */
 .oulo-cursor-icon {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  transform: scale(0.55);
-  transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  display: none !important;
 }
 .oulo-cursor-icon svg {
   width: 18px;
@@ -8769,10 +8762,40 @@ video::cue {
   line-height: 1.38;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
 }
-.tv-sub-wrap {
+.tv-sub-wrap,
+.tv-speed-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
+}
+#tvSpeedBtn {
+  min-width: 42px;
+  padding: 0 9px;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+#tvSpeedBtn.active {
+  color: var(--scene-accent);
+  background: rgba(var(--scene-accent-rgb), 0.16);
+  border-color: rgba(var(--scene-accent-rgb), 0.38);
+}
+.tv-speed-menu {
+  min-width: 146px;
+  max-width: 174px;
+  max-height: 320px;
+}
+.tv-speed-menu .tv-sub-opt {
+  padding: 6px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.tv-speed-menu .speed-tag {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: rgba(243, 245, 248, 0.48);
+  margin-left: 6px;
+}
+.tv-speed-menu .tv-sub-opt.active .speed-tag {
+  color: rgba(var(--scene-accent-rgb), 0.8);
 }
 #tvSubtitlesBtn.active {
   color: var(--scene-accent);
@@ -15093,6 +15116,9 @@ body.touch-device * {
   border-color: rgba(var(--accent-rgb), 0.5) !important;
   color: #ffffff !important;
 }
+.pass-gyro-btn.hidden {
+  display: none !important;
+}
 .pass-gyro-btn svg {
   width: 14px;
   height: 14px;
@@ -15170,7 +15196,7 @@ body.touch-device * {
   --profile-color-lo: inherit;
 }
 
-/* 3-Layer Optical Stack (Foil Diffraction + Counter-Parallax + Directional Specular Glare) */
+/* 3-Layer Optical Stack (Subtle Luxury Foil + Counter-Parallax + Delicate Satin Glare) */
 .pass-foil-layer,
 .pass-glare-layer {
   position: absolute;
@@ -15182,21 +15208,36 @@ body.touch-device * {
 .pass-foil-layer {
   z-index: 4;
 }
-/* Overhead Studio Specular Reflection Band (glides across card from 3D tilt, NEVER glued to cursor dot!) */
+/* Keep profile body cleanly readable above foil textures while letting material shimmer through */
+.cinema-pass-scene .profile-hero-body,
+.cinema-pass-scene .uc-card-body {
+  position: relative;
+  z-index: 6;
+  background: linear-gradient(180deg, rgba(10, 12, 18, 0.44) 0%, rgba(8, 10, 15, 0.6) 100%);
+  text-shadow: 0 1px 7px rgba(0, 0, 0, 0.68);
+}
+.cinema-pass-scene[data-card-style="obsidian"] .profile-hero-body,
+.cinema-pass-scene[data-card-style="obsidian"] .uc-card-body,
+.cinema-pass-scene[data-card-style="minimal"] .profile-hero-body,
+.cinema-pass-scene[data-card-style="minimal"] .uc-card-body {
+  background: transparent;
+  text-shadow: none;
+}
+/* Balanced overhead studio satin reflection (clearly visible shimmer without washing out profile) */
 .pass-glare-layer {
-  z-index: 5;
+  z-index: 7;
   mix-blend-mode: overlay;
-  opacity: var(--card-opacity);
+  opacity: calc(var(--card-opacity) * 0.72);
   background-image:
     linear-gradient(
       var(--sheen-angle),
-      hsla(0, 0%, 0%, 0.24) 0%,
-      transparent 24%,
-      hsla(0, 0%, 100%, 0.16) 43%,
-      hsla(0, 0%, 100%, 0.42) 50%,
-      hsla(0, 0%, 100%, 0.14) 57%,
-      transparent 76%,
-      hsla(0, 0%, 0%, 0.28) 100%
+      hsla(0, 0%, 0%, 0.18) 0%,
+      transparent 26%,
+      hsla(0, 0%, 100%, 0.12) 44%,
+      hsla(0, 0%, 100%, 0.3) 50%,
+      hsla(0, 0%, 100%, 0.11) 56%,
+      transparent 74%,
+      hsla(0, 0%, 0%, 0.2) 100%
     );
   background-size: 240% 240%;
   background-position: var(--sheen-pos) var(--light-y);
@@ -15212,24 +15253,24 @@ body.touch-device * {
   opacity: 0;
 }
 
-/* 1. OBSIDIAN — Calm velvety matte obsidian with soft cursor directional spotlight */
+/* 1. OBSIDIAN — Calm velvety matte obsidian with soft studio sheen */
 .cinema-pass-scene[data-card-style="obsidian"] .cinema-pass-face {
   background: linear-gradient(165deg, #12151e 0%, #090b10 100%) !important;
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
 }
 .cinema-pass-scene[data-card-style="obsidian"] .pass-glare-layer {
-  opacity: calc(var(--card-opacity) * 0.45);
+  opacity: calc(var(--card-opacity) * 0.36);
 }
 
-/* 2. HOLO — Authentic iOS Shiny Sticker / pokemon-cards-css Sunpillar Diffraction (100% cursor-driven!) */
+/* 2. HOLO — Balanced prismatic diffraction (vivid shimmer with crystal-clear profile) */
 .cinema-pass-scene[data-card-style="holo"] .cinema-pass-face {
-  background: linear-gradient(155deg, #161829 0%, #0c0e18 55%, #151126 100%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.28) !important;
-  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.72), 0 0 32px -12px rgba(var(--profile-color-rgb), 0.35) !important;
+  background: linear-gradient(155deg, #161829 0%, #0c0e18 55%, #141124 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.25) !important;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.72), 0 0 30px -13px rgba(var(--profile-color-rgb), 0.32) !important;
 }
 .cinema-pass-scene[data-card-style="holo"] .pass-foil-layer {
   mix-blend-mode: color-dodge;
-  opacity: calc(0.18 + var(--card-opacity) * 0.68);
+  opacity: calc(0.14 + var(--card-opacity) * 0.5);
   background-image:
     repeating-linear-gradient(
       0deg,
@@ -15245,25 +15286,25 @@ body.touch-device * {
       133deg,
       #0e152e 0%,
       hsl(180, 10%, 62%) 3.8%,
-      hsl(180, 32%, 70%) 4.5%,
+      hsl(180, 30%, 69%) 4.5%,
       hsl(180, 10%, 62%) 5.2%,
       #0e152e 10%,
       #0e152e 12%
     ),
     radial-gradient(
       farthest-corner circle at var(--light-x) var(--light-y),
-      hsla(0, 0%, 0%, 0.06) 12%,
-      hsla(0, 0%, 0%, 0.16) 30%,
-      hsla(0, 0%, 0%, 0.34) 120%
+      hsla(0, 0%, 0%, 0.07) 12%,
+      hsla(0, 0%, 0%, 0.18) 32%,
+      hsla(0, 0%, 0%, 0.36) 120%
     );
   background-blend-mode: hue, hard-light;
   background-size: 200% 700%, 300% 100%, 200% 100%;
   background-position: 0% var(--bg-y), var(--bg-x) var(--bg-y), var(--light-x) var(--light-y);
-  filter: brightness(calc((var(--pfc) * 0.36) + 0.54)) contrast(2.2) saturate(0.95);
+  filter: brightness(calc((var(--pfc) * 0.28) + 0.53)) contrast(1.82) saturate(0.92);
 }
-/* Counter-parallax holographic moire layer (the signature iOS shiny sticker depth!) */
+/* Counter-parallax holographic moire layer */
 .cinema-pass-scene[data-card-style="holo"] .pass-foil-layer::after {
-  opacity: 0.78;
+  opacity: 0.6;
   mix-blend-mode: exclusion;
   background-image:
     repeating-linear-gradient(
@@ -15279,157 +15320,153 @@ body.touch-device * {
     repeating-linear-gradient(
       133deg,
       #0e152e 0%,
-      hsl(180, 12%, 60%) 3.8%,
-      hsl(180, 34%, 68%) 4.5%,
-      hsl(180, 12%, 60%) 5.2%,
+      hsl(180, 11%, 59%) 3.8%,
+      hsl(180, 31%, 66%) 4.5%,
+      hsl(180, 11%, 59%) 5.2%,
       #0e152e 10%,
       #0e152e 12%
     );
   background-blend-mode: hue, hard-light;
   background-size: 200% 420%, 210% 100%;
   background-position: 0% calc(100% - var(--bg-y)), calc(100% - var(--bg-x)) calc(100% - var(--bg-y));
-  filter: brightness(calc((var(--pfc) * 0.32) + 0.56)) contrast(2.1) saturate(1.1);
+  filter: brightness(calc((var(--pfc) * 0.26) + 0.55)) contrast(1.75) saturate(1.0);
 }
 .cinema-pass-scene[data-card-style="holo"] .pass-glare-layer {
   background-image: linear-gradient(
     var(--sheen-angle),
-    hsla(0, 0%, 0%, 0.24) 0%,
-    transparent 24%,
-    hsla(200, 100%, 88%, 0.2) 44%,
-    hsla(0, 0%, 100%, 0.52) 50%,
-    hsla(285, 90%, 86%, 0.18) 56%,
-    transparent 76%,
-    hsla(0, 0%, 0%, 0.3) 100%
+    hsla(0, 0%, 0%, 0.18) 0%,
+    transparent 26%,
+    hsla(200, 95%, 88%, 0.14) 44%,
+    hsla(0, 0%, 100%, 0.34) 50%,
+    hsla(285, 88%, 86%, 0.13) 56%,
+    transparent 74%,
+    hsla(0, 0%, 0%, 0.22) 100%
   );
   background-size: 240% 240%;
   background-position: var(--sheen-pos) var(--light-y);
 }
 
-/* 3. FOIL — Real SVG feTurbulence + feSpecularLighting 3D Crinkled Metallic Foil Pack! */
+/* 3. FOIL — Balanced 3D Crinkled Metallic Foil Pack */
 .cinema-pass-scene[data-card-style="foil"] .cinema-pass-face {
-  background: linear-gradient(140deg, #1b202b 0%, #2d3545 34%, #131720 66%, #242b38 100%) !important;
-  border: 1px solid rgba(226, 232, 240, 0.42) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 24px 56px rgba(0, 0, 0, 0.78) !important;
+  background: linear-gradient(140deg, #1a1f29 0%, #2a3240 34%, #12161f 66%, #222835 100%) !important;
+  border: 1px solid rgba(226, 232, 240, 0.38) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 24px 56px rgba(0, 0, 0, 0.78) !important;
 }
 .cinema-pass-scene[data-card-style="foil"] .profile-hero-body,
 .cinema-pass-scene[data-card-style="foil"] .uc-card-body {
-  position: relative;
-  z-index: 6;
-  background: linear-gradient(180deg, rgba(11, 14, 21, 0.56) 0%, rgba(11, 14, 21, 0.72) 100%);
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.75);
+  background: linear-gradient(180deg, rgba(11, 14, 21, 0.5) 0%, rgba(10, 13, 19, 0.66) 100%);
 }
 /* Real bump-mapped 3D foil crinkles lit by overhead reflected fePointLight */
 .cinema-pass-scene[data-card-style="foil"] .pass-foil-layer::before {
-  opacity: calc(0.2 + var(--card-opacity) * 0.34);
+  opacity: calc(0.15 + var(--card-opacity) * 0.28);
   background: #808080;
-  filter: url(#ouloFoilBumpFilter) contrast(1.18);
+  filter: url(#ouloFoilBumpFilter) contrast(1.14);
   mix-blend-mode: screen;
 }
 .cinema-pass-scene[data-card-style="foil"] .cinema-pass-back .pass-foil-layer::before {
-  opacity: calc(0.28 + var(--card-opacity) * 0.42);
+  opacity: calc(0.22 + var(--card-opacity) * 0.34);
 }
 /* Tilt-shifted liquid-silver metallic fold highlight tinted subtly with chosen profile color */
 .cinema-pass-scene[data-card-style="foil"] .pass-foil-layer::after {
-  opacity: calc(0.18 + var(--card-opacity) * 0.48);
+  opacity: calc(0.14 + var(--card-opacity) * 0.36);
   mix-blend-mode: color-dodge;
   background-image:
     linear-gradient(
       var(--sheen-angle),
-      transparent 16%,
-      rgba(226, 232, 240, 0.14) 34%,
-      rgba(255, 255, 255, 0.48) 48%,
-      rgba(var(--profile-color-rgb), 0.28) 54%,
-      rgba(226, 232, 240, 0.14) 63%,
+      transparent 18%,
+      rgba(226, 232, 240, 0.12) 36%,
+      rgba(255, 255, 255, 0.38) 49%,
+      rgba(var(--profile-color-rgb), 0.22) 55%,
+      rgba(226, 232, 240, 0.11) 64%,
       transparent 80%
     );
   background-size: 250% 250%;
   background-position: var(--sheen-pos) var(--light-y);
 }
 .cinema-pass-scene[data-card-style="foil"] .pass-glare-layer {
-  z-index: 7;
   background-image: linear-gradient(
     var(--sheen-angle),
-    hsla(220, 20%, 6%, 0.34) 0%,
-    transparent 24%,
-    hsla(215, 25%, 86%, 0.18) 44%,
-    hsla(210, 35%, 98%, 0.44) 50%,
-    hsla(215, 25%, 82%, 0.14) 56%,
-    transparent 76%,
-    hsla(220, 20%, 6%, 0.34) 100%
+    hsla(220, 20%, 6%, 0.24) 0%,
+    transparent 26%,
+    hsla(215, 25%, 86%, 0.14) 44%,
+    hsla(210, 35%, 98%, 0.32) 50%,
+    hsla(215, 25%, 82%, 0.11) 56%,
+    transparent 74%,
+    hsla(220, 20%, 6%, 0.24) 100%
   );
   background-size: 240% 240%;
   background-position: var(--sheen-pos) var(--light-y);
 }
 
-/* 4. LIQUID — Brushed Anisotropic Liquid Metal reacting to card tilt in your profile color */
+/* 4. LIQUID — Balanced Brushed Anisotropic Liquid Metal in your profile color */
 .cinema-pass-scene[data-card-style="liquid"] .cinema-pass-face {
-  background: linear-gradient(155deg, #101521 0%, #192131 48%, #090c14 100%) !important;
-  border: 1px solid rgba(var(--profile-color-rgb), 0.45) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 22px 56px rgba(0, 0, 0, 0.74) !important;
+  background: linear-gradient(155deg, #101521 0%, #18202f 48%, #090c14 100%) !important;
+  border: 1px solid rgba(var(--profile-color-rgb), 0.4) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 22px 56px rgba(0, 0, 0, 0.74) !important;
 }
 .cinema-pass-scene[data-card-style="liquid"] .pass-foil-layer::before {
-  opacity: calc(0.2 + var(--card-opacity) * 0.42);
+  opacity: calc(0.15 + var(--card-opacity) * 0.32);
   background: #808080;
-  filter: url(#ouloMetalBumpFilter) contrast(1.2);
+  filter: url(#ouloMetalBumpFilter) contrast(1.15);
   mix-blend-mode: screen;
 }
 .cinema-pass-scene[data-card-style="liquid"] .pass-foil-layer::after {
-  opacity: calc(0.24 + var(--card-opacity) * 0.66);
+  opacity: calc(0.18 + var(--card-opacity) * 0.5);
   mix-blend-mode: color-dodge;
   background-image:
     linear-gradient(
       var(--sheen-angle),
-      transparent 16%,
-      rgba(var(--profile-color-rgb), 0.3) 38%,
-      rgba(255, 255, 255, 0.5) 50%,
-      rgba(var(--profile-color-rgb), 0.28) 62%,
-      transparent 82%
+      transparent 18%,
+      rgba(var(--profile-color-rgb), 0.24) 38%,
+      rgba(255, 255, 255, 0.4) 50%,
+      rgba(var(--profile-color-rgb), 0.22) 62%,
+      transparent 81%
     ),
     radial-gradient(
       ellipse 95% 58% at var(--light-x) var(--light-y),
-      rgba(var(--profile-color-rgb), 0.34) 0%,
+      rgba(var(--profile-color-rgb), 0.27) 0%,
       transparent 74%
     );
   background-size: 250% 250%, 100% 100%;
   background-position: var(--sheen-pos) var(--bg-y), 0 0;
 }
 
-/* 5. PEARL — Opalescent Mother-of-Pearl / iOS Silk Pearl Sticker (overhead reflected tilt!) */
+/* 5. PEARL — Balanced Opalescent Silk Pearl */
 .cinema-pass-scene[data-card-style="pearl"] .cinema-pass-face {
-  background: linear-gradient(148deg, #1d1b28 0%, #161a24 46%, #1c1823 100%) !important;
-  border: 1px solid rgba(244, 232, 255, 0.34) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 22px 54px rgba(0, 0, 0, 0.7) !important;
+  background: linear-gradient(148deg, #1c1a27 0%, #151923 46%, #1b1722 100%) !important;
+  border: 1px solid rgba(244, 232, 255, 0.3) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.31), 0 22px 54px rgba(0, 0, 0, 0.7) !important;
 }
 .cinema-pass-scene[data-card-style="pearl"] .pass-foil-layer {
   mix-blend-mode: color-dodge;
-  opacity: calc(0.22 + var(--card-opacity) * 0.6);
+  opacity: calc(0.17 + var(--card-opacity) * 0.45);
   background-image:
     linear-gradient(
       var(--sheen-angle),
-      rgba(253, 230, 196, 0.16) 0%,
-      rgba(249, 168, 212, 0.28) 28%,
-      rgba(255, 248, 240, 0.42) 48%,
-      rgba(165, 243, 252, 0.3) 68%,
-      rgba(216, 180, 254, 0.22) 100%
+      rgba(253, 230, 196, 0.13) 0%,
+      rgba(249, 168, 212, 0.22) 28%,
+      rgba(255, 248, 240, 0.34) 48%,
+      rgba(165, 243, 252, 0.24) 68%,
+      rgba(216, 180, 254, 0.18) 100%
     ),
     radial-gradient(
       ellipse 95% 65% at var(--light-x) var(--light-y),
-      rgba(255, 245, 238, 0.32) 0%,
-      rgba(196, 181, 253, 0.18) 54%,
+      rgba(255, 245, 238, 0.26) 0%,
+      rgba(196, 181, 253, 0.15) 54%,
       transparent 90%
     );
   background-size: 250% 250%, 100% 100%;
   background-position: var(--sheen-pos) var(--bg-y), 0 0;
-  filter: brightness(calc((var(--pfc) * 0.22) + 0.72)) saturate(1.12);
+  filter: brightness(calc((var(--pfc) * 0.19) + 0.7)) saturate(1.04);
 }
 .cinema-pass-scene[data-card-style="pearl"] .pass-foil-layer::after {
-  opacity: calc(0.18 + var(--card-opacity) * 0.42);
+  opacity: calc(0.14 + var(--card-opacity) * 0.32);
   mix-blend-mode: soft-light;
   background: linear-gradient(
     calc(var(--sheen-angle) + 38deg),
-    transparent 20%,
-    rgba(255, 237, 213, 0.42) 50%,
-    rgba(192, 132, 252, 0.24) 68%,
+    transparent 22%,
+    rgba(255, 237, 213, 0.34) 50%,
+    rgba(192, 132, 252, 0.19) 68%,
     transparent 88%
   );
   background-size: 240% 240%;
@@ -15438,162 +15475,152 @@ body.touch-device * {
 .cinema-pass-scene[data-card-style="pearl"] .pass-glare-layer {
   background-image: linear-gradient(
     var(--sheen-angle),
-    hsla(240, 20%, 6%, 0.24) 0%,
-    transparent 24%,
-    hsla(290, 60%, 88%, 0.22) 44%,
-    hsla(32, 100%, 96%, 0.5) 50%,
-    hsla(195, 70%, 88%, 0.18) 56%,
-    transparent 76%,
-    hsla(240, 20%, 6%, 0.28) 100%
+    hsla(240, 20%, 6%, 0.18) 0%,
+    transparent 26%,
+    hsla(290, 58%, 88%, 0.16) 44%,
+    hsla(32, 98%, 96%, 0.34) 50%,
+    hsla(195, 68%, 88%, 0.13) 56%,
+    transparent 74%,
+    hsla(240, 20%, 6%, 0.22) 100%
   );
   background-size: 240% 240%;
   background-position: var(--sheen-pos) var(--light-y);
 }
 
-/* 6. COSMOS — Deep Space Galaxy Foil with Real Tilt-Reflected Micro-Starlight Glints! */
+/* 6. COSMOS — Balanced Deep Space Galaxy Micro-Starlight */
 .cinema-pass-scene[data-card-style="cosmos"] .cinema-pass-face {
-  background: radial-gradient(ellipse 110% 80% at 20% 10%, #151430 0%, #090b15 58%, #05060c 100%) !important;
-  border: 1px solid rgba(147, 197, 253, 0.34) !important;
-  box-shadow: inset 0 1px 0 rgba(191, 219, 254, 0.28), 0 24px 58px rgba(0, 0, 0, 0.78) !important;
+  background: radial-gradient(ellipse 110% 80% at 20% 10%, #15142e 0%, #090b15 58%, #05060c 100%) !important;
+  border: 1px solid rgba(147, 197, 253, 0.31) !important;
+  box-shadow: inset 0 1px 0 rgba(191, 219, 254, 0.25), 0 24px 58px rgba(0, 0, 0, 0.78) !important;
 }
 .cinema-pass-scene[data-card-style="cosmos"] .profile-hero-body,
 .cinema-pass-scene[data-card-style="cosmos"] .uc-card-body {
-  position: relative;
-  z-index: 6;
-  background: linear-gradient(180deg, rgba(8, 10, 22, 0.56) 0%, rgba(6, 8, 17, 0.74) 100%);
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.78);
+  background: linear-gradient(180deg, rgba(8, 10, 22, 0.52) 0%, rgba(6, 8, 17, 0.68) 100%);
 }
 .cinema-pass-scene[data-card-style="cosmos"] .pass-foil-layer::before {
-  opacity: calc(0.24 + var(--card-opacity) * 0.54);
+  opacity: calc(0.19 + var(--card-opacity) * 0.42);
   background: #808080;
-  filter: url(#ouloCosmosBumpFilter) contrast(1.45) brightness(1.08);
+  filter: url(#ouloCosmosBumpFilter) contrast(1.38) brightness(1.04);
   mix-blend-mode: screen;
 }
-.cinema-pass-scene[data-card-style="cosmos"] .pass-glare-layer {
-  z-index: 7;
-}
 .cinema-pass-scene[data-card-style="cosmos"] .pass-foil-layer::after {
-  opacity: calc(0.22 + var(--card-opacity) * 0.62);
+  opacity: calc(0.17 + var(--card-opacity) * 0.45);
   mix-blend-mode: color-dodge;
   background-image:
     linear-gradient(
       var(--sheen-angle),
-      transparent 16%,
-      rgba(125, 211, 252, 0.24) 38%,
-      rgba(var(--profile-color-rgb), 0.36) 50%,
-      rgba(168, 85, 247, 0.24) 64%,
+      transparent 18%,
+      rgba(125, 211, 252, 0.2) 38%,
+      rgba(var(--profile-color-rgb), 0.29) 50%,
+      rgba(168, 85, 247, 0.19) 64%,
       transparent 84%
     ),
     radial-gradient(
       ellipse 90% 60% at var(--light-x) var(--light-y),
-      rgba(125, 211, 252, 0.28) 0%,
-      rgba(244, 114, 182, 0.16) 46%,
+      rgba(125, 211, 252, 0.22) 0%,
+      rgba(244, 114, 182, 0.13) 46%,
       transparent 82%
     );
   background-size: 250% 250%, 100% 100%;
   background-position: var(--sheen-pos) var(--bg-y), 0 0;
 }
 
-/* 7. GOLD — Brushed 24K Dark Gold Collector Bullion Foil (overhead sheen band!) */
+/* 7. GOLD — Balanced Satin Dark 24K Gold Foil */
 .cinema-pass-scene[data-card-style="gold"] .cinema-pass-face {
-  background: linear-gradient(138deg, #271e0e 0%, #443214 34%, #181208 66%, #33250f 100%) !important;
-  border: 1px solid rgba(251, 191, 36, 0.5) !important;
-  box-shadow: inset 0 1px 0 rgba(254, 240, 138, 0.48), 0 24px 56px rgba(0, 0, 0, 0.78), 0 0 34px -14px rgba(245, 158, 11, 0.38) !important;
+  background: linear-gradient(138deg, #241c0d 0%, #3e2e13 34%, #171108 66%, #2f220e 100%) !important;
+  border: 1px solid rgba(251, 191, 36, 0.45) !important;
+  box-shadow: inset 0 1px 0 rgba(254, 240, 138, 0.4), 0 24px 56px rgba(0, 0, 0, 0.78), 0 0 30px -15px rgba(245, 158, 11, 0.32) !important;
 }
 .cinema-pass-scene[data-card-style="gold"] .profile-hero-body,
 .cinema-pass-scene[data-card-style="gold"] .uc-card-body {
-  position: relative;
-  z-index: 6;
-  background: linear-gradient(180deg, rgba(16, 12, 6, 0.42) 0%, rgba(14, 10, 5, 0.62) 100%);
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.72);
+  background: linear-gradient(180deg, rgba(16, 12, 6, 0.44) 0%, rgba(14, 10, 5, 0.62) 100%);
 }
 .cinema-pass-scene[data-card-style="gold"] .pass-foil-layer::before {
-  opacity: calc(0.2 + var(--card-opacity) * 0.36);
+  opacity: calc(0.15 + var(--card-opacity) * 0.29);
   background: #808080;
-  filter: url(#ouloMetalBumpFilter) sepia(1) saturate(2.6) hue-rotate(-8deg) brightness(0.95);
+  filter: url(#ouloMetalBumpFilter) sepia(1) saturate(2.4) hue-rotate(-8deg) brightness(0.92);
   mix-blend-mode: screen;
 }
 .cinema-pass-scene[data-card-style="gold"] .pass-foil-layer::after {
-  opacity: calc(0.24 + var(--card-opacity) * 0.62);
+  opacity: calc(0.18 + var(--card-opacity) * 0.46);
   mix-blend-mode: color-dodge;
   background-image:
     linear-gradient(
       var(--sheen-angle),
-      transparent 16%,
-      rgba(217, 119, 6, 0.24) 34%,
-      rgba(254, 240, 138, 0.54) 49%,
-      rgba(245, 158, 11, 0.3) 58%,
+      transparent 18%,
+      rgba(217, 119, 6, 0.2) 35%,
+      rgba(254, 240, 138, 0.42) 49%,
+      rgba(245, 158, 11, 0.24) 58%,
       transparent 78%
     );
   background-size: 250% 250%;
   background-position: var(--sheen-pos) var(--bg-y);
 }
 .cinema-pass-scene[data-card-style="gold"] .pass-glare-layer {
-  z-index: 7;
   background-image: linear-gradient(
     var(--sheen-angle),
-    hsla(30, 40%, 4%, 0.32) 0%,
-    transparent 24%,
-    hsla(40, 85%, 64%, 0.2) 44%,
-    hsla(48, 100%, 92%, 0.5) 50%,
-    hsla(40, 85%, 64%, 0.16) 56%,
-    transparent 76%,
-    hsla(30, 40%, 4%, 0.34) 100%
+    hsla(30, 40%, 4%, 0.22) 0%,
+    transparent 26%,
+    hsla(40, 82%, 64%, 0.15) 44%,
+    hsla(48, 98%, 92%, 0.34) 50%,
+    hsla(40, 82%, 64%, 0.12) 56%,
+    transparent 74%,
+    hsla(30, 40%, 4%, 0.24) 100%
   );
   background-size: 240% 240%;
   background-position: var(--sheen-pos) var(--light-y);
 }
 
-/* 8. AURORA — Silky Tilt-Bending Northern Lights Veil */
+/* 8. AURORA — Balanced Northern Lights Veil */
 .cinema-pass-scene[data-card-style="aurora"] .cinema-pass-face {
   background: linear-gradient(160deg, #0b141c 0%, #090e18 52%, #0d0b1a 100%) !important;
-  border: 1px solid rgba(52, 211, 153, 0.32) !important;
-  box-shadow: inset 0 1px 0 rgba(167, 243, 208, 0.24), 0 22px 54px rgba(0, 0, 0, 0.74) !important;
+  border: 1px solid rgba(52, 211, 153, 0.29) !important;
+  box-shadow: inset 0 1px 0 rgba(167, 243, 208, 0.21), 0 22px 54px rgba(0, 0, 0, 0.74) !important;
 }
 .cinema-pass-scene[data-card-style="aurora"] .pass-foil-layer {
   mix-blend-mode: screen;
-  opacity: calc(0.24 + var(--card-opacity) * 0.58);
+  opacity: calc(0.19 + var(--card-opacity) * 0.44);
   background-image:
     linear-gradient(
       var(--sheen-angle),
-      transparent 10%,
-      rgba(16, 185, 129, 0.26) 28%,
-      rgba(56, 189, 248, 0.36) 48%,
-      rgba(168, 85, 247, 0.28) 68%,
-      transparent 90%
+      transparent 13%,
+      rgba(16, 185, 129, 0.21) 30%,
+      rgba(56, 189, 248, 0.29) 48%,
+      rgba(168, 85, 247, 0.22) 67%,
+      transparent 88%
     ),
     radial-gradient(
       ellipse 100% 54% at var(--light-x) var(--light-y),
-      rgba(52, 211, 153, 0.34) 0%,
-      rgba(34, 211, 238, 0.22) 42%,
+      rgba(52, 211, 153, 0.27) 0%,
+      rgba(34, 211, 238, 0.18) 42%,
       transparent 82%
     );
   background-size: 240% 240%, 100% 100%;
   background-position: var(--sheen-pos) var(--bg-y), 0 0;
-  filter: blur(2px) saturate(1.18);
+  filter: blur(2px) saturate(1.12);
 }
 .cinema-pass-scene[data-card-style="aurora"] .pass-foil-layer::after {
-  opacity: calc(0.16 + var(--card-opacity) * 0.42);
+  opacity: calc(0.12 + var(--card-opacity) * 0.32);
   mix-blend-mode: color-dodge;
   background: linear-gradient(
     calc(var(--sheen-angle) - 24deg),
-    transparent 20%,
-    rgba(var(--profile-color-rgb), 0.34) 50%,
-    rgba(52, 211, 153, 0.2) 66%,
+    transparent 22%,
+    rgba(var(--profile-color-rgb), 0.27) 50%,
+    rgba(52, 211, 153, 0.16) 66%,
     transparent 86%
   );
   background-size: 240% 240%;
   background-position: calc(100% - var(--sheen-pos)) var(--bg-y);
 }
 
-/* 6. MINIMAL — Pure architectural matte stealth */
+/* 9. MINIMAL — Pure architectural matte stealth */
 .cinema-pass-scene[data-card-style="minimal"] .cinema-pass-face {
   background: #08090d !important;
   border: 1px solid rgba(255, 255, 255, 0.08) !important;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.62) !important;
 }
 .cinema-pass-scene[data-card-style="minimal"] .pass-glare-layer {
-  opacity: calc(var(--card-opacity) * 0.22);
+  opacity: calc(var(--card-opacity) * 0.18);
 }
 
 /* ===== MINIMALIST INLINE METADATA, FAVORITE FILM ROW & QUIET STATS ===== */
@@ -15863,4 +15890,1666 @@ body.touch-device * {
 
 @media (max-width: 520px) {
   .card-material-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ================= APPLE TV+ / VISIONOS SPATIAL SHELL & FULL-BLEED CINEMA HERO (oulo_188) ================= */
+@media (min-width: 769px) {
+  .app-shell {
+    position: relative;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  .main-body {
+    display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+    position: relative;
+  }
+
+  .view-container {
+    width: 100% !important;
+    height: 100% !important;
+  }
+
+  /* Floating transparent cinema header -> frosted VisionOS glass on scroll / non-hero views */
+  #mainTopbar.topbar,
+  .topbar {
+    position: fixed !important;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 74px !important;
+    padding: 0 28px !important;
+    z-index: 60 !important;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    background: transparent !important;
+    border-bottom: none !important;
+    box-shadow: none !important;
+    transition: background-color 0.28s ease, border-color 0.28s ease, backdrop-filter 0.28s ease, transform 0.28s ease, opacity 0.24s ease;
+  }
+
+  #mainTopbar.topbar.is-scrolled,
+  .topbar.is-scrolled,
+  body:not(.on-explore-view) #mainTopbar.topbar,
+  body:not(.on-explore-view) .topbar,
+  body.in-room-view #mainTopbar.topbar,
+  body.in-room-view .topbar {
+    background: rgba(8, 10, 16, 0.78) !important;
+    backdrop-filter: blur(22px) saturate(165%);
+    -webkit-backdrop-filter: blur(22px) saturate(165%);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35) !important;
+  }
+
+  /* Compact frosted glass search pill tucked gracefully on the right */
+  .topbar .search-box {
+    margin-left: auto !important;
+    margin-right: 4px !important;
+    flex: 0 0 auto !important;
+    width: 176px !important;
+    min-width: 0 !important;
+    max-width: 176px !important;
+    height: 38px !important;
+    border-radius: 999px !important;
+    background: rgba(16, 20, 30, 0.56) !important;
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    transition: width 0.26s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.26s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, background-color 0.2s ease;
+  }
+
+  .topbar .search-box:focus-within {
+    width: 230px !important;
+    max-width: 230px !important;
+    background: rgba(18, 23, 35, 0.88) !important;
+    border-color: rgba(var(--accent-rgb), 0.65) !important;
+  }
+
+  /* Floating VisionOS Liquid-Glass Navigation Pill centered at top (NO left sidebar!) */
+  .nav-rail {
+    --apple-spring: cubic-bezier(0.28, 1.22, 0.42, 1);
+    position: fixed !important;
+    top: 15px !important;
+    left: 50% !important;
+    bottom: auto !important;
+    right: auto !important;
+    transform: translateX(-50%) !important;
+    z-index: 65 !important;
+    width: auto !important;
+    height: 44px !important;
+    padding: 4px !important;
+    display: inline-flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 2px !important;
+    border-radius: 999px !important;
+    background: rgba(15, 19, 28, 0.66) !important;
+    backdrop-filter: blur(28px) saturate(190%) !important;
+    -webkit-backdrop-filter: blur(28px) saturate(190%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    border-right: 1px solid rgba(255, 255, 255, 0.14) !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 14px 36px rgba(0, 0, 0, 0.5) !important;
+    transition: left 0.36s cubic-bezier(0.22, 1, 0.36, 1), transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+  }
+
+  /* Apple iOS 26 / VisionOS Liquid Glass Spring-Sliding Active Capsule */
+  .nav-glass-slider {
+    position: absolute;
+    top: 4px;
+    left: 0;
+    height: 36px;
+    width: 0;
+    border-radius: 999px;
+    z-index: 0;
+    pointer-events: none;
+    opacity: 0;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.19) 0%, rgba(255, 255, 255, 0.085) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.36),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.22),
+      0 6px 20px -4px rgba(0, 0, 0, 0.45),
+      0 0 18px -6px rgba(var(--accent-rgb), 0.34);
+    will-change: transform, width;
+    transition:
+      transform 0.52s cubic-bezier(0.28, 1.24, 0.42, 1),
+      width 0.46s cubic-bezier(0.28, 1.24, 0.42, 1),
+      opacity 0.22s ease,
+      box-shadow 0.3s ease;
+  }
+  .nav-glass-slider.is-ready {
+    opacity: 1;
+  }
+  .nav-glass-slider.no-transition {
+    transition: none !important;
+  }
+  .nav-glass-slider.is-gliding {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.11) 100%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.48),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+      0 8px 24px -4px rgba(0, 0, 0, 0.5),
+      0 0 24px -5px rgba(var(--accent-rgb), 0.48);
+  }
+
+  .nav-rail .nav-item {
+    position: relative;
+    z-index: 1;
+    width: auto !important;
+    height: 36px !important;
+    padding: 0 14px !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 7px !important;
+    border-radius: 999px !important;
+    font-size: 0.81rem !important;
+    font-weight: 600 !important;
+    color: rgba(226, 232, 240, 0.74) !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    white-space: nowrap;
+    transition: color 0.24s ease, background-color 0.22s ease, transform 0.28s cubic-bezier(0.28, 1.28, 0.42, 1);
+  }
+
+  .nav-rail .nav-item:active {
+    transform: scale(0.95);
+  }
+
+  .nav-rail .nav-item svg {
+    width: 15px !important;
+    height: 15px !important;
+    flex-shrink: 0;
+    transition: color 0.28s ease, transform 0.42s cubic-bezier(0.28, 1.32, 0.42, 1), filter 0.28s ease;
+  }
+
+  .nav-rail .nav-item > span:not(.nav-badge) {
+    font-size: inherit !important;
+    line-height: 1 !important;
+    letter-spacing: 0 !important;
+  }
+
+  .nav-rail .nav-item:hover:not(.active) {
+    color: #ffffff !important;
+    background: rgba(255, 255, 255, 0.065) !important;
+  }
+
+  .nav-rail .nav-item.active {
+    color: #ffffff !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .nav-rail .nav-item.active svg {
+    color: var(--accent) !important;
+    transform: scale(1.08);
+    filter: drop-shadow(0 0 8px rgba(var(--accent-rgb), 0.52));
+  }
+
+  .nav-rail .nav-item.active::before,
+  .nav-rail .nav-item.active::after {
+    display: none !important;
+  }
+
+  .nav-rail .nav-badge {
+    position: static !important;
+    top: auto !important;
+    right: auto !important;
+    transform: none !important;
+    margin-left: 2px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 5px;
+    font-size: 0.65rem;
+    line-height: 17px;
+  }
+
+  .nav-rail .nav-rail-bottom {
+    position: relative;
+    z-index: 1;
+    margin: 0 0 0 4px !important;
+    padding: 0 0 0 6px !important;
+    border-top: none !important;
+    border-left: 1px solid rgba(255, 255, 255, 0.12) !important;
+    display: inline-flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    align-self: center !important;
+    justify-content: center !important;
+    gap: 0 !important;
+    width: auto !important;
+    height: 22px !important;
+  }
+
+  .nav-rail .nav-rail-bottom::before {
+    display: none !important;
+  }
+
+  .nav-rail .nav-item-utility {
+    margin: 0 !important;
+    padding: 0 11px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    align-self: center !important;
+    border: none !important;
+    border-radius: 999px !important;
+    background: transparent !important;
+    font-size: 0.76rem !important;
+    gap: 6px !important;
+    color: rgba(203, 213, 225, 0.82) !important;
+  }
+
+  .nav-rail .nav-item-utility:hover {
+    background: rgba(255, 255, 255, 0.08) !important;
+    border: none !important;
+    color: #ffffff !important;
+  }
+
+  /* View container offsets below floating top bar */
+  .view-page:not(.view-explore-page):not(.friends-view-page):not(.room-view) {
+    padding: 94px 44px 72px !important;
+  }
+
+  .view-page.friends-view-page,
+  .view-page.room-view {
+    padding-top: 74px !important;
+  }
+
+  .view-page.view-explore-page {
+    padding: 0 0 76px !important;
+  }
+
+  /* Fullscreen & Cinema mode cleanly hide floating header + nav pill */
+  body.tv-cinema-mode.in-room-view .topbar,
+  body.is-page-fullscreen.in-room-view .topbar {
+    transform: translateY(-100%) !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+  body.tv-cinema-mode.in-room-view .nav-rail,
+  body.is-page-fullscreen.in-room-view .nav-rail {
+    transform: translateX(-50%) translateY(-140%) !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+  body.tv-cinema-mode.in-room-view .view-page.room-view,
+  body.is-page-fullscreen.in-room-view .view-page.room-view {
+    padding-top: 0 !important;
+  }
+
+  /* Full-Bleed Edge-to-Edge Apple TV+ Cinema Hero Stage */
+  .hero-banner {
+    --hero-h: clamp(540px, 74vh, 740px);
+    padding: 0 !important;
+    margin-bottom: -22px;
+    background: #06070A;
+  }
+
+  .hero-carousel-stage {
+    max-width: none !important;
+    width: 100% !important;
+    margin: 0 !important;
+    gap: 0 !important;
+    height: var(--hero-h);
+  }
+
+  .hero-peek {
+    display: none !important;
+  }
+
+  .hero-card {
+    width: 100% !important;
+    height: 100% !important;
+    border-radius: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+
+  .hero-backdrop,
+  .hero-backdrop-prev {
+    background-position: center 20% !important;
+  }
+
+  .hero-gradient {
+    background:
+      linear-gradient(90deg, rgba(6, 7, 10, 0.9) 0%, rgba(6, 7, 10, 0.58) 36%, rgba(6, 7, 10, 0.14) 68%, transparent 100%),
+      linear-gradient(180deg, rgba(6, 7, 10, 0.62) 0%, transparent 24%, transparent 56%, rgba(6, 7, 10, 0.84) 84%, #06070A 100%) !important;
+  }
+
+  .hero-stage-inner {
+    padding: 96px 52px 58px !important;
+    max-width: 1680px;
+    margin: 0 auto;
+  }
+
+  .hero-content {
+    max-width: 600px !important;
+  }
+
+  .hero-title {
+    font-size: clamp(2.1rem, 3.5vw, 3.3rem) !important;
+    letter-spacing: -0.035em !important;
+    line-height: 1.04 !important;
+  }
+
+  .explore-body {
+    padding: 0 44px !important;
+    max-width: 1760px;
+    margin: 0 auto;
+    position: relative;
+    z-index: 4;
+  }
+}
+
+/* Narrow desktop / laptop adaptation: compact search icon pill expanding on focus */
+@media (min-width: 769px) and (max-width: 1360px) {
+  .topbar {
+    padding: 0 18px !important;
+  }
+  .topbar .search-box {
+    width: 38px !important;
+    max-width: 38px !important;
+    padding: 0 10px !important;
+    cursor: pointer;
+  }
+  .topbar .search-box:not(:focus-within) input {
+    width: 0 !important;
+    opacity: 0;
+    padding: 0 !important;
+    pointer-events: none;
+  }
+  .topbar .search-box:not(:focus-within) .search-kbd-hint {
+    display: none !important;
+  }
+  .topbar .search-box:focus-within {
+    width: 210px !important;
+    max-width: 210px !important;
+    padding: 0 12px !important;
+  }
+  .topbar .search-box:focus-within input {
+    width: 100% !important;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .nav-rail .nav-item {
+    padding: 0 11px !important;
+    font-size: 0.77rem !important;
+    gap: 5px !important;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1120px) {
+  .nav-rail .nav-item > span:not(.nav-badge):not(#navLangBtn) {
+    display: none !important;
+  }
+  .nav-rail .nav-item {
+    padding: 0 11px !important;
+  }
+}
+
+/* VisionOS Frosted Glass Category Pills + Apple Spring Tactile Motion */
+.nav-glass-slider {
+  display: none;
+}
+@media (min-width: 769px) {
+  .nav-glass-slider {
+    display: block;
+  }
+}
+.cat-pill {
+  background: rgba(255, 255, 255, 0.05) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  color: rgba(226, 232, 240, 0.82) !important;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: transform 0.34s cubic-bezier(0.28, 1.26, 0.42, 1), background-color 0.24s ease, border-color 0.24s ease, color 0.24s ease, box-shadow 0.28s ease !important;
+}
+.cat-pill:active,
+.pro-nav-pill:active,
+.user-chip:active,
+.brand:active {
+  transform: scale(0.95) !important;
+}
+.cat-pill:hover:not(.active) {
+  background: rgba(255, 255, 255, 0.1) !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+  color: #ffffff !important;
+}
+.cat-pill.active {
+  background: rgba(var(--accent-rgb), 0.2) !important;
+  border-color: rgba(var(--accent-rgb), 0.6) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 24px -8px rgba(var(--accent-rgb), 0.45) !important;
+}
+
+/* Hide visible scrollbar tracks cleanly across scrolling views (native smooth scroll preserved!) */
+.view-page,
+.view-container,
+.category-bar,
+.continue-row,
+.horizontal-shelf {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.view-page::-webkit-scrollbar,
+.view-container::-webkit-scrollbar,
+.category-bar::-webkit-scrollbar,
+.continue-row::-webkit-scrollbar,
+.horizontal-shelf::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Mobile Topbar Symmetry & Proportions (uniform 36px control height, perfect circle avatar, zero scrollbar) */
+@media (max-width: 768px) {
+  html, body {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  .topbar {
+    height: 54px !important;
+    padding: 0 12px !important;
+    gap: 8px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    background: rgba(8, 10, 16, 0.88) !important;
+    backdrop-filter: blur(22px) saturate(165%);
+    -webkit-backdrop-filter: blur(22px) saturate(165%);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07) !important;
+  }
+
+  .topbar .brand {
+    padding: 0 !important;
+    margin: 0 !important;
+    gap: 0 !important;
+    flex-shrink: 0 !important;
+  }
+
+  .topbar .brand-icon {
+    width: 36px !important;
+    height: 36px !important;
+    border-radius: 11px !important;
+  }
+
+  .topbar .search-box {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    width: auto !important;
+    max-width: none !important;
+    height: 36px !important;
+    padding: 0 12px !important;
+    margin: 0 !important;
+    border-radius: 999px !important;
+  }
+
+  .topbar .search-box input {
+    font-size: 0.84rem !important;
+  }
+
+  .topbar .topbar-actions {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .topbar .pro-nav-pill {
+    height: 36px !important;
+    padding: 0 11px !important;
+    border-radius: 999px !important;
+    font-size: 0.72rem !important;
+    gap: 4px !important;
+  }
+
+  .topbar .user-chip {
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+    padding: 0 !important;
+    gap: 0 !important;
+    border-radius: 50% !important;
+    justify-content: center !important;
+    align-items: center !important;
+  }
+
+  .topbar .user-chip .header-avatar-wrap {
+    margin: 0 !important;
+    width: 32px !important;
+    height: 32px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+
+  .topbar .user-chip .avatar-circle {
+    width: 32px !important;
+    height: 32px !important;
+    font-size: 0.82rem !important;
+  }
+
+  .topbar .user-chip .pro-badge {
+    display: none !important;
+  }
+
+  /* Compact proportional poster badges on narrow mobile cards so rating & type never collide */
+  .poster-rating {
+    top: 6px !important;
+    left: 6px !important;
+    padding: 2px 5px !important;
+    font-size: 0.6rem !important;
+    line-height: 1.2 !important;
+    border-radius: 6px !important;
+  }
+  .poster-type {
+    top: 6px !important;
+    right: 6px !important;
+    padding: 2px 5px !important;
+    font-size: 0.54rem !important;
+    line-height: 1.2 !important;
+    letter-spacing: 0.02em !important;
+    border-radius: 6px !important;
+  }
+}
+
+/* ================= APPLE / VISIONOS MINIMALIST PROFILE & SETTINGS SHEET (oulo_193) ================= */
+#authModal:has(#authProfileView:not(.hidden)) #authGuestView,
+#authModal:has(#authProfileView:not(.hidden)) .auth-modal-ambient {
+  display: none !important;
+}
+
+#authModal:has(#authProfileView:not(.hidden)) .modal-card {
+  background: rgba(11, 13, 19, 0.94) !important;
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  box-shadow: 0 32px 84px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+  padding: 20px 22px 22px !important;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+#authModal:has(#authProfileView:not(.hidden)) .modal-card::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.profile-modal-header {
+  padding-bottom: 14px !important;
+  margin-bottom: 6px !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.065) !important;
+}
+
+.profile-modal-heading h3 {
+  font-size: 1.12rem !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.025em !important;
+  color: #f8fafc !important;
+}
+
+.profile-studio-tag,
+.profile-studio-hint {
+  display: none !important;
+}
+
+/* Quiet VisionOS Frosted Segmented Tabs */
+.profile-folders-nav {
+  margin-top: 12px !important;
+  padding: 3px !important;
+  gap: 3px !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid rgba(255, 255, 255, 0.075) !important;
+  border-radius: 999px !important;
+}
+
+.profile-folders-nav .pfolder-tab {
+  height: 34px !important;
+  padding: 0 12px !important;
+  border-radius: 999px !important;
+  font-size: 0.78rem !important;
+  font-weight: 600 !important;
+  color: rgba(203, 213, 225, 0.68) !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  transition: color 0.2s ease, background-color 0.22s ease, transform 0.24s cubic-bezier(0.28, 1.25, 0.42, 1) !important;
+}
+
+.profile-folders-nav .pfolder-tab:active {
+  transform: scale(0.96);
+}
+
+.profile-folders-nav .pfolder-tab.active {
+  background: rgba(255, 255, 255, 0.13) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 12px rgba(0, 0, 0, 0.28) !important;
+}
+
+.profile-folders-nav .pfolder-tab.active .pfolder-ico {
+  color: var(--accent) !important;
+}
+
+.profile-folders-nav .pfolder-ico {
+  width: 14px !important;
+  height: 14px !important;
+}
+
+/* Clean Scrollable Area Without Scrollbar Chrome */
+.profile-modal-scroll,
+.quote-picker-strip,
+.fav-quick-shelf {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.profile-modal-scroll::-webkit-scrollbar,
+.quote-picker-strip::-webkit-scrollbar,
+.fav-quick-shelf::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Flatten heavy boxed studio cards into sleek Apple Settings hairline sections */
+#authProfileView .profile-edit-form {
+  gap: 14px !important;
+  margin-top: 16px !important;
+}
+
+#authProfileView .profile-studio-card,
+#authProfileView .settings-section-card {
+  background: transparent !important;
+  border: none !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.065) !important;
+  border-radius: 0 !important;
+  padding: 14px 0 2px !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+}
+
+#authProfileView .profile-studio-head {
+  margin-bottom: 10px !important;
+}
+
+#authProfileView .profile-sub-label,
+#authProfileView .form-group label {
+  font-size: 0.7rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.045em !important;
+  text-transform: uppercase !important;
+  color: rgba(203, 213, 225, 0.52) !important;
+}
+
+#authProfileView input[type="text"],
+#authProfileView input[type="password"],
+#authProfileView textarea {
+  background: rgba(255, 255, 255, 0.032) !important;
+  border: 1px solid rgba(255, 255, 255, 0.075) !important;
+  border-radius: 10px !important;
+  padding: 9px 12px !important;
+  font-size: 0.84rem !important;
+  color: #f8fafc !important;
+  box-shadow: none !important;
+  transition: border-color 0.2s ease, background-color 0.2s ease !important;
+}
+
+#authProfileView input[type="text"]:focus,
+#authProfileView input[type="password"]:focus,
+#authProfileView textarea:focus {
+  background: rgba(255, 255, 255, 0.055) !important;
+  border-color: rgba(var(--accent-rgb), 0.58) !important;
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12) !important;
+}
+
+/* Minimalist segmented controls & borderless micro-controls inside Profile Editor */
+#authProfileView .profile-studio-card {
+  padding: 12px 0 2px !important;
+}
+#authProfileView .profile-studio-head {
+  margin-bottom: 8px !important;
+}
+
+/* 1. Name Style -> sleek single Apple Segmented Control */
+#profileNameStylePicker.profile-style-pills {
+  display: inline-flex !important;
+  flex-wrap: nowrap !important;
+  gap: 2px !important;
+  padding: 2px !important;
+  border-radius: 9px !important;
+  background: rgba(255, 255, 255, 0.035) !important;
+  border: 1px solid rgba(255, 255, 255, 0.065) !important;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+}
+#profileNameStylePicker .style-opt-pill {
+  height: 26px !important;
+  padding: 0 11px !important;
+  border-radius: 7px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  font-size: 0.72rem !important;
+  font-weight: 600 !important;
+  color: rgba(203, 213, 225, 0.68) !important;
+}
+#profileNameStylePicker .style-opt-pill.active {
+  background: rgba(255, 255, 255, 0.12) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28) !important;
+}
+
+/* 2. Card Material -> ultra-clean borderless 3-column hardware strip */
+#profileCardStylePicker.card-material-grid {
+  gap: 4px !important;
+}
+#authProfileView .card-mat-btn {
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  border-radius: 8px !important;
+  padding: 5px 7px !important;
+  gap: 7px !important;
+  font-size: 0.72rem !important;
+  font-weight: 500 !important;
+  color: rgba(203, 213, 225, 0.72) !important;
+}
+#authProfileView .card-mat-btn:hover:not(.active) {
+  background: rgba(255, 255, 255, 0.04) !important;
+  color: #ffffff !important;
+}
+#authProfileView .card-mat-btn.active {
+  background: rgba(255, 255, 255, 0.09) !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+#authProfileView .card-mat-swatch {
+  width: 22px !important;
+  height: 14px !important;
+  border-radius: 4px !important;
+}
+
+/* 3. Cover Banner -> single 8-item clean strip + ultra-slim segmented Focus/Overlay */
+#profileBannerPicker.banner-preset-grid {
+  display: grid !important;
+  grid-template-columns: repeat(8, minmax(0, 1fr)) !important;
+  gap: 6px !important;
+}
+#authProfileView .banner-preset-swatch {
+  height: 22px !important;
+  border-radius: 6px !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+}
+#authProfileView .banner-preset-swatch.selected {
+  box-shadow: 0 0 0 2px #0b0d13, 0 0 0 3.5px rgba(255, 255, 255, 0.85) !important;
+  border-color: transparent !important;
+}
+#authProfileView .banner-fine-controls {
+  margin-top: 10px !important;
+  gap: 12px !important;
+}
+#authProfileView .banner-fine-label {
+  font-size: 0.68rem !important;
+  color: rgba(203, 213, 225, 0.48) !important;
+}
+#authProfileView .banner-fine-pills {
+  display: inline-flex !important;
+  gap: 2px !important;
+  padding: 2px !important;
+  border-radius: 8px !important;
+  background: rgba(255, 255, 255, 0.035) !important;
+  border: 1px solid rgba(255, 255, 255, 0.065) !important;
+}
+#authProfileView .fine-pill {
+  height: 23px !important;
+  padding: 0 8px !important;
+  border-radius: 6px !important;
+  border: none !important;
+  background: transparent !important;
+  font-size: 0.69rem !important;
+  font-weight: 500 !important;
+  color: rgba(203, 213, 225, 0.65) !important;
+}
+#authProfileView .fine-pill.active {
+  background: rgba(255, 255, 255, 0.12) !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+
+/* 4. Avatar Frame -> minimal borderless ring circles in one clean row */
+#profileFramePicker.avatar-frame-grid {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 4px !important;
+}
+#profileFramePicker .frame-opt-btn {
+  flex: 1 1 0 !important;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  border-radius: 9px !important;
+  padding: 6px 4px !important;
+  gap: 5px !important;
+  box-shadow: none !important;
+}
+#profileFramePicker .frame-opt-btn:hover:not(.selected) {
+  background: rgba(255, 255, 255, 0.04) !important;
+}
+#profileFramePicker .frame-opt-btn.selected {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+#profileFramePicker .frame-preview {
+  width: 22px !important;
+  height: 22px !important;
+}
+#profileFramePicker .frame-opt-btn > span:last-child {
+  font-size: 0.66rem !important;
+  font-weight: 500 !important;
+  color: rgba(203, 213, 225, 0.68) !important;
+}
+#profileFramePicker .frame-opt-btn.selected > span:last-child {
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+
+/* 5. Profile Color -> precision 20px dots + compact inline HEX chip */
+#profileColorPicker.color-picker {
+  display: flex !important;
+  align-items: center !important;
+  flex-wrap: wrap !important;
+  gap: 8px !important;
+}
+#profileColorPicker .color-swatch {
+  width: 20px !important;
+  height: 20px !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow: none !important;
+}
+#profileColorPicker .color-swatch.selected {
+  transform: scale(1.06);
+  box-shadow: 0 0 0 2px #0b0d13, 0 0 0 3.5px rgba(255, 255, 255, 0.88) !important;
+}
+#profileColorPicker .color-custom-wrap {
+  height: 24px !important;
+  padding: 0 8px 0 4px !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  gap: 5px !important;
+}
+#profileColorPicker .color-custom-wrap input[type="color"] {
+  width: 16px !important;
+  height: 16px !important;
+}
+#profileColorPicker .color-custom-hex {
+  font-size: 0.68rem !important;
+  letter-spacing: 0.03em !important;
+  color: rgba(226, 232, 240, 0.72) !important;
+}
+
+#authProfileView .quote-pick-card {
+  background: rgba(255, 255, 255, 0.025) !important;
+  border: 1px solid rgba(255, 255, 255, 0.07) !important;
+  border-radius: 10px !important;
+  padding: 8px 11px !important;
+}
+
+#authProfileView .quote-pick-card.active {
+  background: rgba(var(--accent-rgb), 0.12) !important;
+  border-color: rgba(var(--accent-rgb), 0.55) !important;
+}
+
+/* Settings tab minimalist rows */
+#ptab-settings .settings-group,
+#ptab-settings .settings-row {
+  border-color: rgba(255, 255, 255, 0.065) !important;
+}
+
+/* Separate Account Core vs Card Appearance Editor */
+.profile-account-core {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.profile-card-studio-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.profile-account-core.hidden,
+.profile-card-studio-panel.hidden {
+  display: none !important;
+}
+.card-studio-toggle-btn.active {
+  background: rgba(var(--accent-rgb), 0.24) !important;
+  border-color: rgba(var(--accent-rgb), 0.65) !important;
+  color: #ffffff !important;
+}
+.card-studio-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 6px;
+}
+.card-studio-bar-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #f8fafc;
+  letter-spacing: -0.01em;
+}
+.card-studio-back-btn {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.86);
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+.card-studio-back-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+/* ================= PRO EXCLUSIVE HOLOGRAM, DYNAMIC LUMINOUS BORDER & ROOM PASS ENTRANCE (oulo_197) ================= */
+@property --pro-border-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+@keyframes proBorderSpin {
+  0% { --pro-border-angle: 0deg; }
+  100% { --pro-border-angle: 360deg; }
+}
+
+/* 2-Tier Minimalist Card Selector: Standard vs Exclusive PRO Hologram */
+#profileCardStylePicker.card-material-grid.two-tier {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+}
+/* Minimalist Hologram PRO Toggle Row */
+#authProfileView .profile-holo-toggle-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  padding: 13px 0 4px !important;
+}
+.profile-holo-toggle-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.profile-holo-toggle-meta .tier-pro-tag {
+  margin-left: 0;
+}
+.tier-pro-tag {
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.25), rgba(168, 85, 247, 0.28));
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+#profileCardStylePicker .pro-tier-opt.is-locked {
+  opacity: 0.72;
+}
+
+/* Standard Pass: Clean Thin Minimalist Frame */
+.cinema-pass-scene[data-pro-pass="0"] .cinema-pass-face {
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+}
+
+/* PRO Pass: Dynamic Animated Neon-Flame / Iridescent Luminous Border */
+.cinema-pass-scene[data-pro-pass="1"] .cinema-pass-face {
+  border: 1px solid transparent !important;
+  box-shadow:
+    0 24px 58px rgba(0, 0, 0, 0.78),
+    0 0 32px -12px rgba(var(--profile-color-rgb), 0.42) !important;
+}
+.cinema-pass-scene[data-pro-pass="1"] .cinema-pass-face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  z-index: 8;
+  background: conic-gradient(
+    from var(--pro-border-angle),
+    rgba(255, 255, 255, 0.14) 0deg,
+    rgba(var(--profile-color-rgb), 0.95) 55deg,
+    rgba(251, 146, 60, 0.92) 115deg,
+    rgba(236, 72, 153, 0.92) 175deg,
+    rgba(56, 189, 248, 0.92) 235deg,
+    rgba(var(--profile-color-rgb), 0.85) 295deg,
+    rgba(255, 255, 255, 0.14) 360deg
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  animation: proBorderSpin 5.5s linear infinite;
+}
+
+/* PRO Dynamic Luminous Ring on Avatars */
+.profile-big-avatar.is-pro-border,
+.user-chip.is-pro-user .avatar-circle {
+  position: relative;
+  box-shadow:
+    0 0 0 2px rgba(var(--profile-color-rgb, var(--accent-rgb)), 0.75),
+    0 0 18px -2px rgba(var(--profile-color-rgb, var(--accent-rgb)), 0.55) !important;
+}
+
+/* Cinematic Room Digital Pass Stack (Bottom-Left iPhone Screenshot Stack + Hover Fan-Out!) */
+.room-pass-entry-host {
+  position: fixed;
+  bottom: 20px;
+  left: 20px;
+  top: auto;
+  transform: none;
+  z-index: 120;
+  width: 272px;
+  height: 146px;
+  pointer-events: none;
+  perspective: 1100px;
+}
+.room-pass-entry-host:not(:empty) {
+  pointer-events: auto;
+}
+.room-pass-entry {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 272px;
+  border-radius: 17px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(160deg, #12151f 0%, #090b10 100%);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transform-origin: left bottom;
+  --stack-idx: 0;
+  z-index: calc(20 - var(--stack-idx));
+  opacity: calc(1 - var(--stack-idx) * 0.1);
+  transform:
+    translate3d(calc(var(--stack-idx) * 9px), calc(var(--stack-idx) * -9px), 0)
+    scale(calc(1 - var(--stack-idx) * 0.045))
+    rotate(calc(var(--stack-idx) * 1.4deg));
+  transition:
+    transform 0.48s cubic-bezier(0.22, 1.18, 0.36, 1),
+    opacity 0.3s ease,
+    box-shadow 0.28s ease;
+  cursor: pointer;
+}
+.room-pass-entry.is-entering {
+  opacity: 0;
+  transform: translate3d(-28px, 42px, 0) scale(0.84) rotate(-3deg);
+}
+.room-pass-entry.is-leaving {
+  opacity: 0 !important;
+  transform: translate3d(-24px, 34px, 0) scale(0.88) !important;
+  pointer-events: none;
+}
+/* Hover over stack -> fan all cards smoothly upward like iPhone screenshots so every card is readable! */
+.room-pass-entry-host:hover .room-pass-entry:not(.is-leaving):not(.is-entering) {
+  opacity: 1;
+  transform: translate3d(0, calc(var(--stack-idx) * -154px), 0) scale(1) rotate(0deg);
+}
+.room-pass-entry-host:hover .room-pass-entry:not(.is-leaving):not(.is-entering):hover {
+  transform: translate3d(6px, calc(var(--stack-idx) * -154px), 0) scale(1.025) rotate(0deg);
+  z-index: 30;
+}
+/* Specular light sweep across the card on arrival */
+.room-pass-entry::before {
+  content: '';
+  position: absolute;
+  inset: -20%;
+  z-index: 5;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 30%,
+    rgba(255, 255, 255, 0.12) 46%,
+    rgba(255, 255, 255, 0.32) 50%,
+    rgba(255, 255, 255, 0.1) 54%,
+    transparent 70%
+  );
+  transform: translate3d(-125%, 0, 0);
+  animation: roomPassGlint 1.35s cubic-bezier(0.22, 1, 0.36, 1) 0.18s both;
+}
+/* Exclusive PRO Hologram + Animated Neon-Flame Border on Room Entry Card */
+.room-pass-entry[data-pro="1"] {
+  background:
+    linear-gradient(132deg, rgba(56, 189, 248, 0.12) 0%, rgba(168, 85, 247, 0.18) 42%, rgba(251, 146, 60, 0.1) 74%, rgba(11, 13, 22, 0.98) 100%),
+    linear-gradient(155deg, #161829 0%, #0a0c15 100%);
+  border: 1px solid transparent;
+  box-shadow:
+    0 28px 72px rgba(0, 0, 0, 0.84),
+    0 0 36px -10px rgba(var(--profile-color-rgb, var(--accent-rgb)), 0.52);
+}
+.room-pass-entry[data-pro="1"]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  z-index: 7;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--pro-border-angle),
+    rgba(255, 255, 255, 0.15) 0deg,
+    rgba(var(--profile-color-rgb, var(--accent-rgb)), 0.95) 60deg,
+    rgba(251, 146, 60, 0.92) 125deg,
+    rgba(236, 72, 153, 0.92) 190deg,
+    rgba(56, 189, 248, 0.92) 255deg,
+    rgba(255, 255, 255, 0.15) 360deg
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  animation: proBorderSpin 4.2s linear infinite;
+}
+.room-pass-banner {
+  position: relative;
+  height: 54px;
+  width: 100%;
+  background-size: cover;
+  background-position: center;
+  overflow: hidden;
+}
+.room-pass-banner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(8, 10, 16, 0.12) 0%, rgba(10, 12, 18, 0.84) 100%);
+}
+.room-pass-banner .room-pass-tier {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 3;
+}
+.room-pass-body {
+  position: relative;
+  z-index: 3;
+  padding: 0 13px 10px;
+  margin-top: -22px;
+}
+.room-pass-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.room-pass-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: #ffffff;
+  background: rgba(var(--profile-color-rgb, var(--accent-rgb)), 0.25);
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+}
+.room-pass-entry[data-pro="1"] .room-pass-avatar {
+  border-color: rgba(var(--profile-color-rgb, var(--accent-rgb)), 0.9);
+  box-shadow: 0 0 0 2px rgba(var(--profile-color-rgb, var(--accent-rgb)), 0.35), 0 0 18px rgba(var(--profile-color-rgb, var(--accent-rgb)), 0.55);
+}
+.room-pass-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.room-pass-meta {
+  min-width: 0;
+  flex: 1;
+  padding-bottom: 2px;
+}
+.room-pass-name {
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1.15;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.room-pass-handle {
+  font-size: 0.74rem;
+  color: rgba(203, 213, 225, 0.65);
+  margin-top: 2px;
+}
+.room-pass-bio {
+  margin-top: 9px;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  color: rgba(226, 232, 240, 0.78);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.room-pass-footer {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.68rem;
+  color: rgba(203, 213, 225, 0.58);
+}
+.room-pass-tier {
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(10, 12, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(226, 232, 240, 0.86);
+  backdrop-filter: blur(10px);
+}
+.room-pass-entry[data-pro="1"] .room-pass-tier {
+  background: linear-gradient(135deg, rgba(var(--profile-color-rgb, var(--accent-rgb)), 0.38), rgba(168, 85, 247, 0.42));
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+.room-pass-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.66rem;
+  letter-spacing: 0.06em;
+  color: rgba(226, 232, 240, 0.52);
+}
+
+@keyframes roomPassArrive {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -34px, 0) rotateX(18deg) rotateY(-6deg) scale(0.88);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg) scale(1);
+  }
+}
+@keyframes roomPassLeave {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -20px, 0) scale(0.94);
+  }
+}
+@keyframes roomPassGlint {
+  0% { transform: translate3d(-125%, 0, 0); }
+  100% { transform: translate3d(135%, 0, 0); }
+}
+
+@media (max-width: 768px) {
+  .room-pass-entry-host {
+    bottom: 74px;
+    left: 12px;
+    width: 244px;
+  }
+  .room-pass-entry {
+    width: 244px;
+  }
+}
+
+/* Shared Vertical Symmetry Axis: align floating top nav pill with Room Video Player center */
+@media (min-width: 901px) {
+  :root {
+    --room-sidebar-w: 340px;
+  }
+  body.in-room-view:not(.tv-cinema-mode):not(.is-page-fullscreen) .nav-rail {
+    left: calc((100vw - var(--room-sidebar-w)) / 2) !important;
+  }
+}
+@media (min-width: 901px) and (max-height: 820px) {
+  :root {
+    --room-sidebar-w: 290px;
+  }
+}
+@media (min-width: 1800px) {
+  :root {
+    --room-sidebar-w: clamp(350px, 22vw, 440px);
+  }
+}
+
+/* ================= UNIFIED LUXURY APPLE CARD APPEARANCE SHEET (oulo_203) ================= */
+.card-appearance-sheet {
+  margin-top: 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.028);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.cas-row {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 12px;
+  padding: 12px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.cas-row:first-child {
+  border-top: none;
+}
+.cas-row.cas-row-col {
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 9px;
+}
+.cas-label-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.cas-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: rgba(241, 245, 249, 0.88);
+  letter-spacing: -0.01em;
+}
+.card-appearance-sheet #profileNameStylePicker.profile-style-pills {
+  width: 100% !important;
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  padding: 3px !important;
+  border-radius: 10px !important;
+  background: rgba(0, 0, 0, 0.34) !important;
+  border: 1px solid rgba(255, 255, 255, 0.06) !important;
+}
+.card-appearance-sheet #profileNameStylePicker .style-opt-pill {
+  height: 28px !important;
+  padding: 0 6px !important;
+  justify-content: center !important;
+  text-align: center !important;
+  font-size: 0.73rem !important;
+}
+.card-appearance-sheet #profileNameStylePicker .style-opt-pill.active {
+  background: rgba(255, 255, 255, 0.13) !important;
+  border-color: rgba(255, 255, 255, 0.15) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 2px 8px rgba(0, 0, 0, 0.35) !important;
+}
+.cas-color-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cas-color-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: rgba(226, 232, 240, 0.72);
+  letter-spacing: -0.005em;
+}
+.cas-readout-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cas-active-color, #10b981);
+  box-shadow: 0 0 8px var(--cas-active-color, #10b981);
+  flex-shrink: 0;
+}
+.card-appearance-sheet #profileColorPicker.cas-finish-tray {
+  width: 100% !important;
+  max-width: none !important;
+  display: grid !important;
+  grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+  gap: 5px !important;
+  padding: 4px !important;
+  border-radius: 10px !important;
+  background: rgba(0, 0, 0, 0.34) !important;
+  border: 1px solid rgba(255, 255, 255, 0.06) !important;
+}
+.card-appearance-sheet #profileColorPicker.cas-finish-tray .cas-finish-tile.color-swatch {
+  position: relative;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: 24px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 6px !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  background: linear-gradient(160deg, var(--sw-hi) 0%, var(--sw) 55%, var(--sw-lo) 100%) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 2px rgba(0, 0, 0, 0.42) !important;
+  opacity: 0.72;
+  transform: none !important;
+  transition: opacity 0.18s ease, box-shadow 0.2s ease, border-color 0.2s ease !important;
+}
+.card-appearance-sheet #profileColorPicker.cas-finish-tray .cas-finish-tile.color-swatch:hover {
+  opacity: 0.96;
+  border-color: rgba(255, 255, 255, 0.32) !important;
+}
+.card-appearance-sheet #profileColorPicker.cas-finish-tray .cas-finish-tile.color-swatch.selected {
+  opacity: 1;
+  border-color: rgba(255, 255, 255, 0.92) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    0 2px 10px color-mix(in srgb, var(--sw) 46%, transparent) !important;
+}
+.card-appearance-sheet #profileColorPicker.cas-finish-tray .cas-finish-tile.color-swatch.selected::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 2.5px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+.cas-spectrum-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.cas-spectrum-track-wrap {
+  position: relative;
+  flex: 1;
+  height: 22px;
+  display: flex;
+  align-items: center;
+}
+.cas-hue-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: linear-gradient(
+    90deg,
+    #d9485f 0%,
+    #d9822b 16.6%,
+    #b8b83d 33.3%,
+    #2ab57d 50%,
+    #3584e4 66.6%,
+    #8b5cf6 83.3%,
+    #d9485f 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+.cas-hue-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--cas-active-color, #10b981);
+  border: 2px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(0, 0, 0, 0.25);
+  cursor: grab;
+  transition: transform 0.16s ease;
+}
+.cas-hue-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.14);
+}
+.cas-hue-slider::-webkit-slider-thumb:active {
+  cursor: grabbing;
+  transform: scale(1.06);
+}
+.cas-hue-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--cas-active-color, #10b981);
+  border: 2px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  cursor: grab;
+}
+.cas-fine-picker-btn {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: rgba(226, 232, 240, 0.72);
+  cursor: pointer;
+  overflow: hidden;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+.cas-fine-picker-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+.cas-fine-picker-btn svg {
+  width: 13px;
+  height: 13px;
+  pointer-events: none;
+}
+.cas-fine-picker-btn input[type="color"] {
+  position: absolute;
+  inset: -4px;
+  width: 34px;
+  height: 34px;
+  opacity: 0;
+  cursor: pointer;
+}
+/* Refined architectural bottom buttons inside Profile sheet */
+#authProfileView .profile-actions {
+  margin-top: 14px !important;
+  gap: 8px !important;
+}
+#authProfileView .profile-save-btn {
+  height: 40px !important;
+  border-radius: 11px !important;
+  font-size: 0.84rem !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.01em !important;
+  background: rgba(255, 255, 255, 0.92) !important;
+  color: #090b10 !important;
+  border: none !important;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35) !important;
+  transition: transform 0.2s ease, opacity 0.2s ease !important;
+}
+#authProfileView .profile-save-btn:hover {
+  opacity: 0.94;
+}
+#authProfileView .profile-save-btn:active {
+  transform: scale(0.98);
+}
+#authProfileView .profile-logout-btn {
+  height: 40px !important;
+  border-radius: 11px !important;
+  font-size: 0.82rem !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  color: rgba(248, 113, 113, 0.88) !important;
+}
+#authProfileView .profile-logout-btn:hover {
+  background: rgba(239, 68, 68, 0.12) !important;
+  border-color: rgba(239, 68, 68, 0.3) !important;
+}
+
+/* ================= SPLIT-VIEW PROFILE EDITOR (CARD LEFT, CONTROLS RIGHT) (oulo_206) ================= */
+@media (min-width: 820px) {
+  #authModal:has(#authProfileView:not(.hidden)):has(#ptab-profile.active) .modal-card {
+    width: min(920px, 94vw) !important;
+    max-width: 920px !important;
+    max-height: min(88vh, 760px) !important;
+    transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #authModal:has(#authProfileView:not(.hidden)):has(#ptab-profile.active) .profile-folders-nav {
+    max-width: 440px;
+  }
+  #authModal:has(#authProfileView:not(.hidden)):has(#ptab-profile.active) .profile-modal-scroll {
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    padding-top: 12px !important;
+    padding-right: 2px !important;
+  }
+  #authModal #ptab-profile.pfolder-content.active {
+    display: grid !important;
+    grid-template-columns: minmax(340px, 385px) minmax(0, 1fr) !important;
+    gap: 24px !important;
+    align-items: start !important;
+  }
+  #authModal #ptab-profile #profileHeroCard {
+    position: sticky !important;
+    top: 4px !important;
+    margin: 0 !important;
+    width: 100% !important;
+    align-self: start !important;
+  }
+  #authModal #ptab-profile #profileForm {
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding-top: 0 !important;
+  }
+  #authModal #ptab-profile .profile-account-core {
+    margin-top: 0 !important;
+  }
+  #authModal #ptab-profile .profile-card-studio-panel {
+    margin-top: 0 !important;
+  }
+  #authModal #ptab-profile .card-studio-bar {
+    margin-top: 0 !important;
+  }
 }

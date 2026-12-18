@@ -164,6 +164,8 @@ const regSource = fs.readFileSync(regPath, 'utf8');
 const modernMin = esbuild.transformSync(source, {
   loader: 'js',
   minify: true,
+  legalComments: 'none',
+  drop: ['debugger'],
   target: 'es2020'
 });
 fs.writeFileSync(outMinPath, modernMin.code, 'utf8');
@@ -192,6 +194,8 @@ const tvMin = esbuild.transformSync(rawTvBundle, {
   minifyWhitespace: true,
   minifyIdentifiers: true,
   minifySyntax: true,
+  legalComments: 'none',
+  drop: ['debugger'],
   target: 'es2015'
 });
 fs.writeFileSync(outTvPath, tvMin.code, 'utf8');
@@ -201,7 +205,8 @@ console.log('Built', outTvPath, '(' + Math.round(tvMin.code.length / 1024) + ' K
 const cssSrc = fs.readFileSync(cssSrcPath, 'utf8');
 const cssMin = esbuild.transformSync(cssSrc, {
   loader: 'css',
-  minify: true
+  minify: true,
+  legalComments: 'none'
 });
 fs.writeFileSync(cssMinPath, cssMin.code, 'utf8');
 console.log('Built', cssMinPath, '(' + Math.round(cssMin.code.length / 1024) + ' KB)');
@@ -212,7 +217,7 @@ for (const langCode of ['tr', 'de', 'en']) {
   const outFile = path.join(pubDir, `${langCode}.min.js`);
   if (!fs.existsSync(inFile)) continue;
   const code = fs.readFileSync(inFile, 'utf8');
-  const min = esbuild.transformSync(code, { loader: 'js', minify: true, target: 'es5' });
+  const min = esbuild.transformSync(code, { loader: 'js', minify: true, legalComments: 'none', target: 'es5' });
   fs.writeFileSync(outFile, min.code, 'utf8');
   console.log('Built', outFile, '(' + Math.round(min.code.length / 1024) + ' KB)');
 }
