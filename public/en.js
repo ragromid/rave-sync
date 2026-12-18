@@ -711,7 +711,10 @@
     'Обновить пароль': 'Update password',
     'До «Любитель кино»: 3 просмотра': 'Until “Movie Buff”: 3 watches',
     'Скорость воспроизведения (< / >)': 'Playback speed (< / >)',
-    'Только создатель комнаты может управлять плеером': 'Only the room host can control the player'
+    'Только создатель комнаты может управлять плеером': 'Only the room host can control the player',
+    'Обрезать чёрные полосы': 'Crop black bars',
+    'Заполнить экран': 'Zoomed to fill',
+    'Оригинал': 'Original'
   };
 
   var EN_PATTERNS = [

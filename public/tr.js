@@ -713,7 +713,10 @@
     'Обновить пароль': 'Şifreyi güncelle',
     'До «Любитель кино»: 3 просмотра': '“Sinema Sever” için: 3 izleme',
     'Скорость воспроизведения (< / >)': 'Oynatma hızı (< / >)',
-    'Только создатель комнаты может управлять плеером': 'Oynatıcıyı yalnızca oda kurucusu kontrol edebilir'
+    'Только создатель комнаты может управлять плеером': 'Oynatıcıyı yalnızca oda kurucusu kontrol edebilir',
+    'Обрезать чёрные полосы': 'Siyah kenarları kırp',
+    'Заполнить экран': 'Ekranı doldur',
+    'Оригинал': 'Orijinal'
   };
 
   var TR_PATTERNS = [

@@ -17,11 +17,11 @@
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_207" />
+  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_209" />
   <link rel="preload" as="script" href="/socket.io/socket.io.js" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_207" />
+  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_209" />
 </head>
 <body>
   <!-- Full-Viewport Seamless Ambient Lighting Canvas (EMA low-pass blurred 160x90 — zero clipping edges) -->
@@ -646,6 +646,9 @@
                       </button>
                       <button type="button" id="tvCinemaBtn" class="tv-ctrl-btn icon-only tv-focusable" title="Широкий экран (скрыть чат)">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/></svg>
+                      </button>
+                      <button type="button" id="tvZoomBtn" class="tv-ctrl-btn icon-only tv-focusable" title="Обрезать чёрные полосы">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
                       </button>
                       <button type="button" id="tvFullscreenBtn" class="tv-ctrl-btn icon-only tv-focusable" title="Полный экран (F)">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
@@ -2668,7 +2671,7 @@
           typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.closest === 'function' &&
           typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
-      var v = '20261217_oulo_207';
+      var v = '20261217_oulo_209';
       function loadSeq(src) {
         var el = document.createElement('script');
         el.src = src;

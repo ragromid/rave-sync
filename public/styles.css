@@ -3732,13 +3732,7 @@ body.keyboard-open .chat-input-row {
     max-height: 100% !important;
     overflow: hidden !important;
   }
-  /* Prevent Smart TV bottom D-Pad bar from popping up on mobile phone touch & overlapping video */
-  body:not(.tv-mode) .tv-player-osd {
-    display: none !important;
-  }
-  body:not(.tv-mode) .tv-center-feedback {
-    display: none !important;
-  }
+  /* Keep custom player OSD & feedback visible on mobile phones (oulo_208) */
   #openTvRemoteBtn {
     display: none !important;
   }
@@ -17672,4 +17666,126 @@ body.touch-device * {
     white-space: nowrap !important;
     padding: 0 14px !important;
   }
+}
+
+/* ================= MOBILE ANDROID / IOS VIDEO PLAYER OSD CONTROLS (oulo_208) ================= */
+@media (max-width: 768px) {
+  .tv-player-osd {
+    padding: 26px 10px 8px !important;
+    gap: 5px !important;
+  }
+  .tv-timeline-row {
+    padding: 6px 2px !important;
+  }
+  .tv-timeline-bar {
+    height: 5px !important;
+  }
+  .tv-timeline-bar::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -12px;
+    bottom: -12px;
+  }
+  .tv-timeline-thumb {
+    width: 14px !important;
+    height: 14px !important;
+    transform: translateX(-50%) scale(1) !important;
+  }
+  .tv-controls-row {
+    padding: 0 !important;
+    gap: 4px !important;
+  }
+  .tv-controls-left,
+  .tv-controls-right {
+    gap: 2px !important;
+    min-width: 0;
+  }
+  .tv-ctrl-btn {
+    height: 30px !important;
+    min-width: 28px !important;
+    padding: 0 5px !important;
+    border-radius: 8px !important;
+  }
+  .tv-ctrl-btn.icon-only,
+  #tvRewindBtn,
+  #tvForwardBtn {
+    width: 29px !important;
+    padding: 0 !important;
+  }
+  .tv-ctrl-btn.primary {
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    margin-right: 1px !important;
+  }
+  .tv-ctrl-btn svg {
+    width: 17px !important;
+    height: 17px !important;
+  }
+  /* Keep 1x speed label visible on mobile */
+  #tvSpeedBtn {
+    width: auto !important;
+    padding: 0 7px !important;
+  }
+  #tvSpeedBtn #tvSpeedLbl {
+    display: inline !important;
+    font-size: 0.72rem !important;
+    font-weight: 700 !important;
+  }
+  .tv-time-display {
+    font-size: 0.69rem !important;
+    margin-left: 3px !important;
+    white-space: nowrap !important;
+  }
+  /* Hide desktop-only controls on portrait phones so essential buttons never crowd */
+  #tvVolumeControl,
+  #tvCinemaBtn,
+  #tvTheaterBtn,
+  #tvAudioModeBtn {
+    display: none !important;
+  }
+  #tvRewindBtn,
+  #tvForwardBtn {
+    width: 32px !important;
+    padding: 0 !important;
+  }
+  #tvRewindBtn .tv-ctrl-lbl,
+  #tvForwardBtn .tv-ctrl-lbl {
+    display: none !important;
+  }
+}
+
+/* ================= MOBILE & FULLSCREEN BLACK-BAR CROP / ZOOM-TO-FILL (oulo_209) ================= */
+.player-wrapper {
+  overflow: hidden;
+}
+.player-wrapper video {
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+/* Auto-crop baked-in 2.39:1 letterbox bars in portrait, landscape, AND fullscreen */
+.player-wrapper.letterbox-cropped video,
+.player-wrapper.letterbox-cropped:fullscreen video,
+.player-wrapper.letterbox-cropped:-webkit-full-screen video,
+body.mobile-landscape .player-wrapper.letterbox-cropped video {
+  object-fit: cover !important;
+  transform: scale(var(--lb-zoom, 1));
+  transform-origin: center center;
+}
+/* Manual Fill-to-Screen / Pinch-to-Zoom crop (removes all top/bottom & side black bars on 20:9 phones) */
+.player-wrapper.video-fill-crop video,
+.player-wrapper.video-fill-crop:fullscreen video,
+.player-wrapper.video-fill-crop:-webkit-full-screen video,
+body.mobile-landscape .player-wrapper.video-fill-crop video {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  transform: scale(var(--lb-zoom, 1.01));
+  transform-origin: center center;
+}
+#tvZoomBtn.active {
+  color: var(--accent) !important;
+  background: rgba(var(--accent-rgb), 0.16) !important;
+  border-color: rgba(var(--accent-rgb), 0.35) !important;
 }

@@ -10067,6 +10067,61 @@
     }
   });
   $('playerWrapper')?.addEventListener('touchstart', () => wakeTvOsd(false), { passive: true });
+
+  // Video Fill-to-Screen / Black-Bar Crop toggle (#tvZoomBtn) + YouTube-style 2-finger Pinch-to-Zoom
+  let videoFillCrop = false;
+  function setVideoFillCrop(enabled, showHud = true) {
+    videoFillCrop = Boolean(enabled);
+    const wrap = $('playerWrapper');
+    const btn = $('tvZoomBtn');
+    if (wrap) wrap.classList.toggle('video-fill-crop', videoFillCrop);
+    if (btn) {
+      btn.classList.toggle('active', videoFillCrop);
+      btn.setAttribute('aria-pressed', videoFillCrop ? 'true' : 'false');
+    }
+    if (showHud && typeof showTvFeedback === 'function') {
+      showTvFeedback(
+        videoFillCrop ? 'Заполнить экран' : 'Оригинал',
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>'
+      );
+    }
+  }
+  $('tvZoomBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setVideoFillCrop(!videoFillCrop, true);
+    wakeTvOsd(false);
+  });
+  (function initPlayerPinchZoom() {
+    const wrap = $('playerWrapper');
+    if (!wrap) return;
+    let pinchStartDist = 0;
+    let pinchHandled = false;
+    const dist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+    wrap.addEventListener('touchstart', (e) => {
+      if (e.touches && e.touches.length === 2) {
+        pinchStartDist = dist(e.touches[0], e.touches[1]);
+        pinchHandled = false;
+      }
+    }, { passive: true });
+    wrap.addEventListener('touchmove', (e) => {
+      if (!pinchStartDist || pinchHandled || !e.touches || e.touches.length !== 2) return;
+      const cur = dist(e.touches[0], e.touches[1]);
+      const ratio = cur / pinchStartDist;
+      if (ratio >= 1.18 && !videoFillCrop) {
+        pinchHandled = true;
+        setVideoFillCrop(true, true);
+      } else if (ratio <= 0.84 && videoFillCrop) {
+        pinchHandled = true;
+        setVideoFillCrop(false, true);
+      }
+    }, { passive: true });
+    wrap.addEventListener('touchend', (e) => {
+      if (!e.touches || e.touches.length < 2) {
+        pinchStartDist = 0;
+        pinchHandled = false;
+      }
+    }, { passive: true });
+  })();
   $('tvPlayerOsd')?.addEventListener('mouseenter', () => {
     osdPointerHovering = true;
     wakeTvOsd(false);
@@ -17342,7 +17397,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_207')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_209')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {

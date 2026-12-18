@@ -712,7 +712,10 @@
     'Обновить пароль': 'Passwort aktualisieren',
     'До «Любитель кино»: 3 просмотра': 'Bis „Filmfreund“: 3 Filme',
     'Скорость воспроизведения (< / >)': 'Wiedergabegeschwindigkeit (< / >)',
-    'Только создатель комнаты может управлять плеером': 'Nur der Raum-Host kann den Player steuern'
+    'Только создатель комнаты может управлять плеером': 'Nur der Raum-Host kann den Player steuern',
+    'Обрезать чёрные полосы': 'Schwarze Balken zuschneiden',
+    'Заполнить экран': 'Bildschirm füllen',
+    'Оригинал': 'Original'
   };
 
   var DE_PATTERNS = [
