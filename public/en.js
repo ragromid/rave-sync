@@ -714,7 +714,10 @@
     'Только создатель комнаты может управлять плеером': 'Only the room host can control the player',
     'Обрезать чёрные полосы': 'Crop black bars',
     'Заполнить экран': 'Zoomed to fill',
-    'Оригинал': 'Original'
+    'Оригинал': 'Original',
+    'Обложка': 'Cover',
+    'Загрузить': 'Upload',
+    'Убрать': 'Remove'
   };
 
   var EN_PATTERNS = [

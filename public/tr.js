@@ -716,7 +716,10 @@
     'Только создатель комнаты может управлять плеером': 'Oynatıcıyı yalnızca oda kurucusu kontrol edebilir',
     'Обрезать чёрные полосы': 'Siyah kenarları kırp',
     'Заполнить экран': 'Ekranı doldur',
-    'Оригинал': 'Orijinal'
+    'Оригинал': 'Orijinal',
+    'Обложка': 'Kapak',
+    'Загрузить': 'Yükle',
+    'Убрать': 'Kaldır'
   };
 
   var TR_PATTERNS = [

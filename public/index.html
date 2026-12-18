@@ -17,11 +17,11 @@
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_211" />
+  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_215" />
   <link rel="preload" as="script" href="/socket.io/socket.io.js" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_211" />
+  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_215" />
 </head>
 <body>
   <!-- Full-Viewport Seamless Ambient Lighting Canvas (EMA low-pass blurred 160x90 — zero clipping edges) -->
@@ -1010,23 +1010,11 @@
                     <div class="profile-cover-vignette" aria-hidden="true"></div>
                     <div class="profile-cover-actions">
                       <input type="file" id="profileBannerInput" accept="image/*" hidden />
-                      <button type="button" id="profileGyroBtn" class="banner-action-btn pass-gyro-btn hidden" title="Включить 3D-гироскоп">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(-24 12 12)"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg>
-                        <span>3D</span>
-                      </button>
-                      <button type="button" id="profileFlipFrontBtn" class="banner-action-btn icon-chip" title="Перевернуть карту (код)">
+                      <button type="button" id="profileFlipFrontBtn" class="banner-action-btn icon-chip" title="Перевернуть карту (код)" aria-label="Перевернуть карту (код)">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
                       </button>
-                      <button type="button" id="previewPublicProfileBtn" class="banner-action-btn icon-chip" title="Предпросмотр карточки">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                      </button>
-                      <button type="button" id="uploadBannerBtn" class="banner-action-btn icon-chip" title="Загрузить фото обложки">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                      </button>
-                      <button type="button" id="removeBannerBtn" class="banner-action-btn danger hidden" title="Убрать фото обложки" aria-label="Убрать фото обложки">✕</button>
-                      <button type="button" id="toggleCardStudioBtn" class="banner-action-btn card-studio-toggle-btn" title="Оформление карточки">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-                        <span>Оформить</span>
+                      <button type="button" id="toggleCardStudioBtn" class="banner-action-btn icon-chip card-studio-toggle-btn" title="Оформление карточки" aria-label="Оформление карточки">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
                       </button>
                     </div>
                   </div>
@@ -1234,6 +1222,14 @@
                     <button type="button" class="style-opt-pill" data-name-style="glow"><span data-name-style="glow">Неон</span></button>
                     <button type="button" class="style-opt-pill" data-name-style="gold"><span data-name-style="gold">Золото</span></button>
                     <button type="button" class="style-opt-pill" data-name-style="mono"><span data-name-style="mono">Кино</span></button>
+                  </div>
+                </div>
+
+                <div class="cas-row">
+                  <span class="cas-label">Обложка</span>
+                  <div class="cas-inline-actions">
+                    <button type="button" id="uploadBannerBtn" class="cas-action-btn" title="Загрузить фото обложки">Загрузить</button>
+                    <button type="button" id="removeBannerBtn" class="cas-action-btn danger hidden" title="Убрать фото обложки">Убрать</button>
                   </div>
                 </div>
 
@@ -2670,7 +2666,7 @@
           typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.closest === 'function' &&
           typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
-      var v = '20261217_oulo_211';
+      var v = '20261217_oulo_215';
       function loadSeq(src) {
         var el = document.createElement('script');
         el.src = src;

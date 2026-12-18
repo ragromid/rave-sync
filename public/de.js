@@ -715,7 +715,10 @@
     'Только создатель комнаты может управлять плеером': 'Nur der Raum-Host kann den Player steuern',
     'Обрезать чёрные полосы': 'Schwarze Balken zuschneiden',
     'Заполнить экран': 'Bildschirm füllen',
-    'Оригинал': 'Original'
+    'Оригинал': 'Original',
+    'Обложка': 'Titelbild',
+    'Загрузить': 'Hochladen',
+    'Убрать': 'Entfernen'
   };
 
   var DE_PATTERNS = [

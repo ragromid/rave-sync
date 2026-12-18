@@ -2452,6 +2452,10 @@
     root.style.setProperty('--accent-pink', pal.accent);
     root.style.setProperty('--accent-rgb', pal.rgb);
     root.style.setProperty('--border-focus', pal.focus);
+    root.style.setProperty('--user-accent', pal.accent);
+    root.style.setProperty('--user-accent-hover', pal.hover);
+    root.style.setProperty('--user-accent-rgb', pal.rgb);
+    root.style.setProperty('--user-accent-on', pal.on);
     root.dataset.accentTheme = key;
     if (saveLocal) {
       try { localStorage.setItem(ACCENT_THEME_KEY, key); } catch {}
@@ -3750,8 +3754,8 @@
     if (studio) studio.classList.toggle('hidden', !isOpen);
     if (toggleBtn) {
       toggleBtn.classList.toggle('active', isOpen);
-      const lbl = toggleBtn.querySelector('span');
-      if (lbl) lbl.textContent = isOpen ? 'Готово' : 'Оформить';
+      toggleBtn.title = isOpen ? 'Готово' : 'Оформление карточки';
+      toggleBtn.setAttribute('aria-pressed', isOpen ? 'true' : 'false');
     }
   }
   $('toggleCardStudioBtn')?.addEventListener('click', (e) => {
@@ -17411,7 +17415,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_211')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_215')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
