@@ -4095,6 +4095,9 @@ io.on('connection', (socket) => {
     if (departing) {
       socket.to(code).emit('voice:peer_left', { socketId: socket.id });
     }
+    if (room.meshPeers && room.meshPeers.delete(socket.id)) {
+      socket.to(code).emit('mesh:peer_left', { socketId: socket.id });
+    }
 
     // 1. If room is now empty
     if (room.participants.size === 0) {
@@ -4701,6 +4704,40 @@ io.on('connection', (socket) => {
       avatarUrl: userSummary.avatarUrl,
       color: userSummary.color,
       speaking: !!speaking
+    });
+  });
+
+  // Oulo Mesh v1 P2P Room Signaling (SDP/ICE relay only — zero media bytes touch VPS!)
+  socket.on('mesh:join', () => {
+    const meta = socketMeta.get(socket.id);
+    if (!meta || !meta.roomCode || !currentUser) return;
+    const room = rooms.get(meta.roomCode);
+    if (!room) return;
+    if (!room.meshPeers) room.meshPeers = new Set();
+    const existing = Array.from(room.meshPeers).filter((sid) => sid !== socket.id && io.sockets.sockets.has(sid)).slice(-6);
+    room.meshPeers.add(socket.id);
+    socket.emit('mesh:peers', { peers: existing });
+    socket.to(room.code).emit('mesh:peer_joined', { socketId: socket.id });
+  });
+
+  socket.on('mesh:leave', () => {
+    const meta = socketMeta.get(socket.id);
+    if (!meta || !meta.roomCode) return;
+    const room = rooms.get(meta.roomCode);
+    if (!room || !room.meshPeers) return;
+    if (room.meshPeers.delete(socket.id)) {
+      socket.to(room.code).emit('mesh:peer_left', { socketId: socket.id });
+    }
+  });
+
+  socket.on('mesh:signal', ({ toSocketId, data }) => {
+    const meta = socketMeta.get(socket.id);
+    if (!meta || !meta.roomCode || !currentUser || !toSocketId || !data) return;
+    const targetMeta = socketMeta.get(toSocketId);
+    if (!targetMeta || targetMeta.roomCode !== meta.roomCode) return;
+    io.to(toSocketId).emit('mesh:signal', {
+      fromSocketId: socket.id,
+      data
     });
   });
 

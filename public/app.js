@@ -156,6 +156,56 @@
     return hlsLoadPromise;
   }
 
+  // Lazy Oulo Mesh v1 binary P2P engine loader (WebRTC DataChannel HLS segment sharing)
+  let ouloMeshEngine = null;
+  let ouloMeshLoadingPromise = null;
+  let p2pMeshEnabled = true;
+  try { p2pMeshEnabled = localStorage.getItem('oulo_p2p_mesh') !== '0'; } catch {}
+
+  function updateP2pMeshStatusUi(stats) {
+    const sub = $('roomP2pMeshSub');
+    if (!sub) return;
+    if (!p2pMeshEnabled) {
+      sub.textContent = 'Отключено · поток идёт напрямую по HTTP';
+      return;
+    }
+    if (!stats || stats.peers === 0) {
+      sub.textContent = 'Активно · ожидание зрителей в комнате';
+      return;
+    }
+    const savedMb = (stats.p2pBytesIn / (1024 * 1024)).toFixed(1);
+    const sentMb = (stats.p2pBytesOut / (1024 * 1024)).toFixed(1);
+    const rtt = stats.avgRttMs > 0 ? ` · ${stats.avgRttMs} мс` : '';
+    sub.textContent = `Пиров: ${stats.peers}${rtt} · P2P: ${savedMb} МБ (${stats.p2pRatioPct}%) · отдано ${sentMb} МБ`;
+  }
+
+  function ensureP2pMeshLoaded() {
+    if (state.tvMode || typeof RTCPeerConnection === 'undefined') return Promise.resolve(null);
+    if (ouloMeshEngine) return Promise.resolve(ouloMeshEngine);
+    if (ouloMeshLoadingPromise) return ouloMeshLoadingPromise;
+    try {
+      const dynamicImport = new Function('u', 'return import(u)');
+      ouloMeshLoadingPromise = dynamicImport('/p2p-mesh.js?v=20261217_oulo_235')
+        .then((mod) => {
+          ouloMeshEngine = mod.default || window.__ouloMesh || null;
+          if (ouloMeshEngine) {
+            ouloMeshEngine.setEnabled(p2pMeshEnabled);
+            ouloMeshEngine.attachSocket(socket, updateP2pMeshStatusUi);
+            updateP2pMeshStatusUi(ouloMeshEngine.getStatsSnapshot());
+          }
+          return ouloMeshEngine;
+        })
+        .catch(() => {
+          ouloMeshLoadingPromise = null;
+          return null;
+        });
+      return ouloMeshLoadingPromise;
+    } catch {
+      return Promise.resolve(null);
+    }
+  }
+  window.__ouloEnsureP2pMeshLoaded = ensureP2pMeshLoaded;
+
   // ================= MOBILE & CROSS-SESSION WATCH STATE PERSISTENCE =================
   function loadLocalProgressMap() {
     try {
@@ -6124,6 +6174,7 @@
       api(`/api/rooms/${encodeURIComponent(prevCode)}/leave`, { method: 'POST' }).catch(() => {});
     }
     state.room = null;
+    if (ouloMeshEngine) ouloMeshEngine.leaveRoom();
     document.body.classList.remove('ios-video-fullscreen', 'fs-chat-open');
     $('tvFsChatBtn')?.classList.remove('active');
     switchView('explore');
@@ -6182,14 +6233,18 @@
   }
 
   function setCustomModalTab(tab) {
-    const isFile = tab !== 'link';
-    $('customFilePane')?.classList.toggle('hidden', !isFile);
-    $('customLinkPane')?.classList.toggle('hidden', isFile);
+    const activeTab = (tab === 'link' || tab === 'torrent') ? tab : 'file';
+    $('customFilePane')?.classList.toggle('hidden', activeTab !== 'file');
+    $('customLinkPane')?.classList.toggle('hidden', activeTab !== 'link');
+    $('customTorrentPane')?.classList.toggle('hidden', activeTab !== 'torrent');
     document.querySelectorAll('#customModalTabs [data-cmtab]').forEach(btn => {
-      const act = (btn.dataset.cmtab === 'file') === isFile;
+      const act = btn.dataset.cmtab === activeTab;
       btn.classList.toggle('active', act);
       btn.setAttribute('aria-selected', act ? 'true' : 'false');
     });
+    if (activeTab === 'torrent') {
+      refreshLocalTorrentDaemonUi();
+    }
   }
 
   function setLocalVideoMode(mode) {
@@ -6748,6 +6803,247 @@
     const customTitle = $('customLinkTitle').value.trim() || (pendingM3uFileName ? pendingM3uFileName.replace(/\.(m3u8?|txt)$/i, '') : 'Видео по ссылке');
     resetCustomLinkModalInputs();
     handleLaunchCustomVideo(rawUrl, customTitle, m3uText);
+  });
+
+  // ================= LOCAL RUST P2P TORRENT ENGINE CLIENT (127.0.0.1:47321) =================
+  const LOCAL_TORRENT_DEFAULT = 'http://127.0.0.1:47321';
+  let localTorrentOnline = false;
+  let activeLocalTorrentId = null;
+
+  function getLocalTorrentBaseUrl() {
+    if (window.__OULO_LOCAL_TORRENT_URL) return String(window.__OULO_LOCAL_TORRENT_URL).replace(/\/$/, '');
+    try {
+      const custom = localStorage.getItem('oulo_local_torrent_url');
+      if (custom && /^https?:\/\//i.test(custom)) return custom.replace(/\/$/, '');
+    } catch {}
+    return LOCAL_TORRENT_DEFAULT;
+  }
+
+  async function probeLocalTorrentDaemon() {
+    const base = getLocalTorrentBaseUrl();
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const t = setTimeout(() => ctrl?.abort(), 1400);
+    try {
+      const res = await fetch(`${base}/health`, { signal: ctrl?.signal, cache: 'no-store' });
+      clearTimeout(t);
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data && data.ok) {
+        localTorrentOnline = true;
+        return data;
+      }
+    } catch {
+      clearTimeout(t);
+    }
+    localTorrentOnline = false;
+    return null;
+  }
+
+  async function refreshLocalTorrentDaemonUi() {
+    const bar = $('torrentDaemonStatus');
+    const txt = $('torrentDaemonStatusText');
+    const searchInput = $('torrentSearchInput');
+    if (searchInput && !searchInput.value.trim()) {
+      const curTitle = state.z01?.movie?.title || state.room?.media?.title || '';
+      if (curTitle && curTitle !== 'Видео по ссылке') searchInput.value = curTitle;
+    }
+    if (bar && txt) {
+      bar.classList.remove('online', 'offline');
+      txt.textContent = 'Проверяем локальный Rust-движок...';
+    }
+    const info = await probeLocalTorrentDaemon();
+    if (!bar || !txt) return;
+    if (info) {
+      bar.classList.add('online');
+      txt.textContent = `Rust P2P-движок активен (${info.engine || 'oulo-rqbit'}) · 0% трафика через VPS`;
+    } else {
+      bar.classList.add('offline');
+      txt.textContent = 'Запустите oulo-desktop.exe для встроенного P2P-торрента (127.0.0.1:47321)';
+    }
+  }
+
+  async function playLocalTorrentFile(torrentData, fileObj, magnet) {
+    if (!fileObj || !fileObj.streamUrl) return;
+    activeLocalTorrentId = torrentData.id;
+    const title = torrentData.files && torrentData.files.length > 1
+      ? `${torrentData.name} · ${fileObj.name}`
+      : (torrentData.name || fileObj.name || 'Торрент');
+
+    const torrentMedia = {
+      type: 'torrent',
+      title,
+      magnet,
+      torrentFileIdx: fileObj.idx,
+      streamUrl: fileObj.streamUrl,
+      rawUrl: fileObj.streamUrl,
+      streamType: 'mp4',
+      needsProxy: false
+    };
+
+    closeModal('customLinkModal');
+    if (state.room && state.currentView === 'room') {
+      state.room.media = torrentMedia;
+      state.room.playback = { playing: true, currentTime: 0, rate: 1, updatedAt: Date.now() };
+      renderRoomHeader(state.room);
+      loadMediaIntoPlayer(torrentMedia, { playing: true, currentTime: 0 });
+      if (socket.connected) {
+        socket.emit('room:set_media', {
+          roomCode: state.room.code,
+          media: torrentMedia,
+          initialTime: 0,
+          playing: true
+        });
+      }
+    } else {
+      if (!(await ensureAuthenticated())) return;
+      const res = await api('/api/rooms', {
+        method: 'POST',
+        body: JSON.stringify({ name: title, isPublic: false, media: torrentMedia })
+      });
+      await joinRoomByCode(res.room.code);
+    }
+  }
+
+  async function openLocalTorrentMagnet(magnet, title = '', preferredFileIdx = null, silentRoomJoin = false) {
+    const cleanMagnet = String(magnet || '').trim();
+    if (!cleanMagnet.startsWith('magnet:')) {
+      if (!silentRoomJoin) showToast('Вставьте корректную magnet-ссылку');
+      return null;
+    }
+    const alive = localTorrentOnline ? true : !!(await probeLocalTorrentDaemon());
+    if (!alive) {
+      if (!silentRoomJoin) showToast('Для торрентов запустите десктопное приложение oulo-desktop.exe');
+      return null;
+    }
+    const base = getLocalTorrentBaseUrl();
+    const res = await fetch(`${base}/api/open`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ magnet: cleanMagnet, title })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      if (!silentRoomJoin) showToast(data.error || 'Не удалось открыть торрент');
+      return null;
+    }
+
+    const files = Array.isArray(data.files) ? data.files : [];
+    if (typeof preferredFileIdx === 'number') {
+      const exact = files.find((f) => f.idx === preferredFileIdx) || files[0];
+      return exact ? { data, file: exact } : null;
+    }
+
+    if (files.length <= 1) {
+      const first = files[0];
+      if (first) await playLocalTorrentFile(data, first, cleanMagnet);
+      return { data, file: first };
+    }
+
+    const box = $('torrentFilesBox');
+    const list = $('torrentFilesList');
+    const head = $('torrentFilesTitle');
+    if (box && list) {
+      if (head) head.textContent = `${data.name || 'Раздача'} (${files.length} видео)`;
+      list.innerHTML = '';
+      files.forEach((f) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'torrent-item-row';
+        btn.innerHTML = `
+          <div class="torrent-item-main">
+            <span class="torrent-item-title">${esc(f.name)}</span>
+            <span class="torrent-item-meta">
+              <span class="torrent-q-pill">${esc(f.ext.toUpperCase())}</span>
+              <span>${formatBytesCompact(f.size)}</span>
+            </span>
+          </div>
+        `;
+        btn.addEventListener('click', () => playLocalTorrentFile(data, f, cleanMagnet));
+        list.appendChild(btn);
+      });
+      box.classList.remove('hidden');
+    }
+    return { data, file: files[0] };
+  }
+
+  $('torrentSearchForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const q = ($('torrentSearchInput')?.value || '').trim();
+    if (!q) return;
+    const btn = $('torrentSearchBtn');
+    const list = $('torrentResultsList');
+    const filesBox = $('torrentFilesBox');
+    filesBox?.classList.add('hidden');
+
+    const alive = localTorrentOnline ? true : !!(await probeLocalTorrentDaemon());
+    if (!alive) {
+      showToast('Запустите oulo-desktop.exe — поиск торрентов идёт локально без участия VPS');
+      refreshLocalTorrentDaemonUi();
+      return;
+    }
+
+    if (btn) { btn.disabled = true; btn.textContent = '...'; }
+    try {
+      const base = getLocalTorrentBaseUrl();
+      const params = new URLSearchParams({ q });
+      const curMovie = state.z01?.movie;
+      if (curMovie?.year) params.set('year', String(curMovie.year).slice(0, 4));
+      if (curMovie?.imdb_id) params.set('imdb', String(curMovie.imdb_id));
+      const res = await fetch(`${base}/api/search?${params.toString()}`);
+      const data = await res.json();
+      const items = Array.isArray(data.results) ? data.results : [];
+      if (!list) return;
+      list.innerHTML = '';
+      if (!items.length) {
+        list.innerHTML = '<div class="torrent-status-bar">Ничего не найдено — попробуйте другое название или вставьте magnet-ссылку ниже</div>';
+        list.classList.remove('hidden');
+        return;
+      }
+      items.forEach((item) => {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'torrent-item-row';
+        const voiceTxt = Array.isArray(item.voices) && item.voices.length ? item.voices.slice(0, 2).join(', ') : '';
+        row.innerHTML = `
+          <div class="torrent-item-main">
+            <span class="torrent-item-title">${esc(item.title)}</span>
+            <span class="torrent-item-meta">
+              <span class="torrent-q-pill">${esc(item.quality || 'HD')}</span>
+              ${item.size ? `<span>${esc(item.size)}</span>` : ''}
+              <span>Сиды: ${Number(item.seeders) || 0}</span>
+              ${voiceTxt ? `<span>${esc(voiceTxt)}</span>` : ''}
+            </span>
+          </div>
+        `;
+        row.addEventListener('click', async () => {
+          row.disabled = true;
+          row.style.opacity = '0.6';
+          try {
+            await openLocalTorrentMagnet(item.magnet, item.title);
+          } finally {
+            row.disabled = false;
+            row.style.opacity = '';
+          }
+        });
+        list.appendChild(row);
+      });
+      list.classList.remove('hidden');
+    } catch {
+      showToast('Не удалось выполнить поиск торрентов');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Найти'; }
+    }
+  });
+
+  $('torrentOpenMagnetBtn')?.addEventListener('click', async () => {
+    const magnet = ($('torrentMagnetInput')?.value || '').trim();
+    const btn = $('torrentOpenMagnetBtn');
+    if (btn) btn.disabled = true;
+    try {
+      await openLocalTorrentMagnet(magnet, '');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   });
 
   // ================= Z01 ONLINE ENGINE IN ROOM (WITH RACE PROTECTION & PROGRESS RESTORE) =================
@@ -8018,10 +8314,31 @@
       return;
     }
 
-    // Case 2: HLS (.m3u8 / .m3u) or MP4 stream
+    // Case 2: Local Rust P2P Torrent or HLS (.m3u8 / .m3u) or MP4 stream
+    if (media && media.type === 'torrent' && media.magnet) {
+      const localBase = getLocalTorrentBaseUrl();
+      if (!String(media.streamUrl || '').startsWith(localBase)) {
+        setPlayerOverlay(true, true, 'Подключаемся к P2P-торренту локально...');
+        openLocalTorrentMagnet(
+          media.magnet,
+          media.title || '',
+          typeof media.torrentFileIdx === 'number' ? media.torrentFileIdx : 0,
+          true
+        ).then((res) => {
+          if (res && res.file && res.file.streamUrl) {
+            const resolved = { ...media, streamUrl: res.file.streamUrl, rawUrl: res.file.streamUrl, streamType: 'mp4', needsProxy: false };
+            if (state.room) state.room.media = resolved;
+            loadMediaIntoPlayer(resolved, playback);
+          } else {
+            setPlayerOverlay(true, false, 'Для просмотра P2P-торрентов комнаты откройте oulo-desktop.exe');
+          }
+        });
+        return;
+      }
+    }
     const streamUrl = pickStreamUrl(media);
     const isHls = media.streamType === 'hls' || /\.m3u8?(\?|$)/i.test(streamUrl);
-    const isSameOriginStream = streamUrl.startsWith('/') || streamUrl.startsWith(window.location.origin);
+    const isSameOriginStream = streamUrl.startsWith('/') || streamUrl.startsWith(window.location.origin) || streamUrl.startsWith(getLocalTorrentBaseUrl());
 
     // Only set crossorigin="anonymous" on same-origin/proxied streams when Web Audio / FX features are active so direct non-CORS streams never lose audio!
     const fxNeedsCors = currentVolumeMultiplier > 1.01
@@ -8140,13 +8457,17 @@
 
     if (isHls && !canNativeHls) {
       const loadKeyAtStart = state.loadedStreamKey;
-      ensureHlsLoaded().then((Hls) => {
+      Promise.all([ensureHlsLoaded(), ensureP2pMeshLoaded()]).then(([Hls, mesh]) => {
         if (state.loadedStreamKey !== loadKeyAtStart) return;
         if (!Hls || !Hls.isSupported()) {
           attachNativeStream();
           return;
         }
-        const hls = new Hls({
+        if (mesh) {
+          mesh.setMediaIdentity(media);
+          if (state.room && state.room.code) mesh.joinRoom(state.room.code);
+        }
+        const hlsCfg = {
           enableWorker: true,
           enableWebVTT: false,
           lowLatencyMode: false,
@@ -8164,7 +8485,11 @@
           fragLoadingTimeOut: 18000,
           fragLoadingMaxRetry: 3,
           levelLoadingMaxRetry: 2
-        });
+        };
+        if (mesh && typeof mesh.createHlsFragmentLoader === 'function' && Hls.DefaultConfig?.loader) {
+          hlsCfg.fLoader = mesh.createHlsFragmentLoader(Hls.DefaultConfig.loader);
+        }
+        const hls = new Hls(hlsCfg);
         state.hls = hls;
         let fatalRecoveries = 0;
         let triedProxyFallback = false;
@@ -11604,6 +11929,12 @@
     renderRoomParticipants(room.participants || []);
     renderRoomMessages(room.messages || []);
     renderRoomQueue(room.queue || []);
+    ensureP2pMeshLoaded().then((mesh) => {
+      if (mesh && state.room && state.room.code === room.code) {
+        mesh.joinRoom(room.code);
+        if (room.media) mesh.setMediaIdentity(room.media);
+      }
+    });
     // Do not overwrite saved watch snapshot with t=0 while an expired mobile session is still resolving its stream
     const waitingForZ01Restore = !!(state.pendingRestoreState && room.media?.type === 'z01' && !room.media.streamUrl);
     if (!waitingForZ01Restore) {
@@ -14643,12 +14974,13 @@
     } catch {}
 
     const lowGpu = /swiftshader|llvmpipe|software|microsoft basic|basic render|warp|mesa|intel\(r\) hd graphics|intel hd |uhd graphics 6[012]|mali-4|mali-t|adreno \(tm\) [234]|powervr/i.test(gpuName);
+    const integratedGpu = /iris\(r\) xe|iris xe|intel\(r\) iris|uhd graphics|intel\(r\) graphics|radeon\(tm\) graphics|vega [3-9]|vega 1[01]/i.test(gpuName);
     const strongGpu = /rtx|gtx|radeon rx|radeon pro|apple m[1-9]|apple gpu|intel\(r\) arc|geforce|quadro/i.test(gpuName);
 
     let tier = 'mid';
     if (reducedMotion || lowGpu || cores <= 4 || (mem > 0 && mem <= 4)) {
       tier = 'low';
-    } else if (!isSmallScreen && (strongGpu || (cores >= 10 && (!mem || mem >= 8)))) {
+    } else if (!isSmallScreen && (strongGpu || (!integratedGpu && cores >= 10 && (!mem || mem >= 8)))) {
       tier = 'high';
     } else if (isSmallScreen && cores <= 6) {
       tier = 'low';
@@ -16414,6 +16746,26 @@
     let imaxEngine = null;
     let imaxLoadingPromise = null;
 
+    const p2pMeshToggle = $('roomP2pMeshToggle');
+    if (p2pMeshToggle) {
+      p2pMeshToggle.checked = p2pMeshEnabled;
+      updateP2pMeshStatusUi(ouloMeshEngine ? ouloMeshEngine.getStatsSnapshot() : null);
+      p2pMeshToggle.addEventListener('change', () => {
+        p2pMeshEnabled = !!p2pMeshToggle.checked;
+        try { localStorage.setItem('oulo_p2p_mesh', p2pMeshEnabled ? '1' : '0'); } catch {}
+        if (ouloMeshEngine) {
+          ouloMeshEngine.setEnabled(p2pMeshEnabled);
+          if (p2pMeshEnabled && state.room?.code) ouloMeshEngine.joinRoom(state.room.code);
+          updateP2pMeshStatusUi(ouloMeshEngine.getStatsSnapshot());
+        } else {
+          updateP2pMeshStatusUi(null);
+          if (p2pMeshEnabled && state.room?.code) {
+            ensureP2pMeshLoaded().then((m) => m && state.room?.code && m.joinRoom(state.room.code));
+          }
+        }
+      });
+    }
+
     let hapticEnabled = localStorage.getItem('oulo_fx_haptic') !== '0';
     let hapticLevel = localStorage.getItem('oulo_fx_haptic_level') || 'medium';
     if (!['light', 'medium', 'strong'].includes(hapticLevel)) hapticLevel = 'medium';
@@ -17896,7 +18248,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_232')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_235')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {

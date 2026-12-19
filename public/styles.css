@@ -18023,3 +18023,152 @@ body.is-page-fullscreen.fs-chat-open .room-sidebar .sidebar-tabs {
   padding: 6px 4px;
   font-size: 0.72rem;
 }
+
+/* ================= LOCAL RUST P2P TORRENT TAB (JacRed + librqbit) ================= */
+.cinema-preset-pills.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.torrent-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.76rem;
+  color: rgba(226, 232, 240, 0.8);
+}
+.torrent-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+}
+.torrent-status-bar.online {
+  border-color: rgba(var(--accent-rgb), 0.35);
+  background: rgba(var(--accent-rgb), 0.08);
+  color: rgba(248, 250, 252, 0.94);
+}
+.torrent-status-bar.online .torrent-status-dot {
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(var(--accent-rgb), 0.7);
+}
+.torrent-status-bar.offline .torrent-status-dot {
+  background: #f59e0b;
+}
+.torrent-search-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.torrent-search-row input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: #ffffff;
+  font-size: 0.84rem;
+}
+.torrent-search-row .btn {
+  height: 38px;
+  padding: 0 14px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.torrent-results-list {
+  margin-top: 10px;
+  max-height: 230px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.torrent-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+.torrent-item-row:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(var(--accent-rgb), 0.45);
+}
+.torrent-item-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.torrent-item-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: rgba(248, 250, 252, 0.94);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.torrent-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.7rem;
+  color: rgba(203, 213, 225, 0.68);
+}
+.torrent-q-pill {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  background: rgba(var(--accent-rgb), 0.18);
+  color: var(--accent);
+}
+.torrent-magnet-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 8px;
+  font-size: 0.72rem;
+  color: rgba(203, 213, 225, 0.5);
+}
+.torrent-magnet-divider::before,
+.torrent-magnet-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.torrent-files-box {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.torrent-files-head {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: rgba(248, 250, 252, 0.88);
+  margin-bottom: 8px;
+}
+.torrent-files-list {
+  max-height: 160px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}

@@ -17,11 +17,11 @@
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_232" />
+  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_235" />
   <link rel="preload" as="script" href="/socket.io/socket.io.js" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_232" />
+  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_235" />
 </head>
 <body>
   <!-- Full-Viewport Seamless Ambient Lighting Canvas (EMA low-pass blurred 160x90 — zero clipping edges) -->
@@ -1767,9 +1767,10 @@
     <div class="modal-card small-modal-card">
       <button class="modal-close" data-close="customLinkModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       <h3>Своё видео</h3>
-      <div class="cinema-preset-pills cols-2 custom-modal-tabs" id="customModalTabs" role="tablist">
-        <button type="button" class="cinema-preset-pill active" data-cmtab="file" role="tab" aria-selected="true">Файл с устройства</button>
+      <div class="cinema-preset-pills cols-3 custom-modal-tabs" id="customModalTabs" role="tablist">
+        <button type="button" class="cinema-preset-pill active" data-cmtab="file" role="tab" aria-selected="true">Файл</button>
         <button type="button" class="cinema-preset-pill" data-cmtab="link" role="tab" aria-selected="false">Ссылка / M3U</button>
+        <button type="button" class="cinema-preset-pill" data-cmtab="torrent" role="tab" aria-selected="false">Торрент</button>
       </div>
 
       <!-- TAB 1: LOCAL / SHARED VIDEO FILE -->
@@ -1841,6 +1842,33 @@
           </div>
           <button type="submit" class="btn primary full">Запустить просмотр</button>
         </form>
+      </div>
+
+      <!-- TAB 3: LOCAL RUST P2P TORRENT ENGINE (JacRed + Magnet -> 127.0.0.1:47321) -->
+      <div id="customTorrentPane" class="custom-modal-pane hidden">
+        <div class="torrent-status-bar" id="torrentDaemonStatus">
+          <span class="torrent-status-dot"></span>
+          <span id="torrentDaemonStatusText">Проверяем локальный Rust-движок...</span>
+        </div>
+
+        <form id="torrentSearchForm" class="torrent-search-row">
+          <input type="text" id="torrentSearchInput" placeholder="Название фильма или сериала (JacRed)..." autocomplete="off" />
+          <button type="submit" id="torrentSearchBtn" class="btn primary">Найти</button>
+        </form>
+
+        <div id="torrentResultsList" class="torrent-results-list hidden"></div>
+
+        <div id="torrentFilesBox" class="torrent-files-box hidden">
+          <div class="torrent-files-head" id="torrentFilesTitle">Выберите серию / файл</div>
+          <div id="torrentFilesList" class="torrent-files-list"></div>
+        </div>
+
+        <div class="torrent-magnet-divider"><span>или вставьте magnet-ссылку</span></div>
+
+        <div class="torrent-search-row">
+          <input type="text" id="torrentMagnetInput" placeholder="magnet:?xt=urn:btih:..." autocomplete="off" />
+          <button type="button" id="torrentOpenMagnetBtn" class="btn glass">Открыть</button>
+        </div>
       </div>
     </div>
   </div>
@@ -2026,6 +2054,20 @@
               <span>PiP</span>
             </button>
           </div>
+          <div class="settings-item">
+            <div class="settings-item-left">
+              <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><line x1="8.7" y1="10.7" x2="15.3" y2="7.3"/><line x1="8.7" y1="13.3" x2="15.3" y2="16.7"/></svg></span>
+              <div class="settings-item-info">
+                <span class="settings-item-title">Oulo Mesh P2P</span>
+                <span class="settings-item-sub" id="roomP2pMeshSub">Обмен сегментами между зрителями комнаты</span>
+              </div>
+            </div>
+            <label class="switch-ui">
+              <input type="checkbox" id="roomP2pMeshToggle" checked />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
           <div class="settings-item">
             <div class="settings-item-left">
               <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M4.93 4.93l1.41 1.41"/><path d="M17.66 17.66l1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="M6.34 17.66l-1.41 1.41"/><path d="M19.07 4.93l-1.41 1.41"/></svg></span>
@@ -2680,7 +2722,7 @@
           typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.closest === 'function' &&
           typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
-      var v = '20261217_oulo_232';
+      var v = '20261217_oulo_235';
       function loadSeq(src) {
         var el = document.createElement('script');
         el.src = src;
