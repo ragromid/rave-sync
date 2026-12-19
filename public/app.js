@@ -379,7 +379,6 @@
       if (state.selectedMovie && !$('movieModal')?.classList.contains('hidden')) {
         applyMovieAvailabilityUi(state.selectedMovie);
       }
-      if (!silent) showToast('Прогресс синхронизирован между устройствами');
     } catch {}
   }
 
@@ -2050,7 +2049,6 @@
             recalibrate();
             startListening();
             syncButtons();
-            if (!silent) showToast('3D-гироскоп включён');
             return 'granted';
           }
           permissionState = 'denied';
@@ -2923,13 +2921,11 @@
   $('profileSoundToggle')?.addEventListener('change', (e) => {
     state.soundEnabled = e.target.checked;
     localStorage.setItem('ravelampa_sound_enabled', state.soundEnabled ? 'true' : 'false');
-    showToast(state.soundEnabled ? 'Звуки сообщений включены' : 'Звуки сообщений выключены');
   });
 
   $('profileInAppNotifToggle')?.addEventListener('change', (e) => {
     state.inAppNotifsEnabled = e.target.checked;
     localStorage.setItem('ravelampa_inapp_notifs', state.inAppNotifsEnabled ? 'true' : 'false');
-    showToast(state.inAppNotifsEnabled ? 'Всплывающие карточки включены' : 'Всплывающие карточки выключены');
   });
 
   function updateProfilePlaybackUI() {
@@ -2972,7 +2968,6 @@
     if (state.token && socket.connected) {
       socket.emit('auth:identify', { token: state.token, visible: !document.hidden, isTv: enabled });
     }
-    showToast(enabled ? 'Режим Smart TV включён' : 'Режим Smart TV выключен');
   });
 
   document.querySelectorAll('.audio-boost-btn').forEach(btn => {
@@ -2988,14 +2983,11 @@
     state.proxyMode = btn.dataset.pmode || 'auto';
     localStorage.setItem('ravelampa_proxy_mode', state.proxyMode);
     updateProfilePlaybackUI();
-    const modeNames = { auto: 'Авто', always: 'Всегда через сервер', off: 'Напрямую без прокси' };
-    showToast(`Режим потока: ${modeNames[state.proxyMode] || state.proxyMode}`);
   });
 
   $('profileSyncToggle')?.addEventListener('change', (e) => {
     state.autoSync = e.target.checked;
     localStorage.setItem('ravelampa_auto_sync', state.autoSync ? 'true' : 'false');
-    showToast(state.autoSync ? 'Автосинхронизация включена' : 'Автосинхронизация выключена');
   });
 
   $('profileClearCacheBtn')?.addEventListener('click', () => {
@@ -3258,7 +3250,6 @@
     if (!btn) return;
     const key = applyAccentTheme(btn.dataset.accentTheme, { saveLocal: true });
     persistProfilePatch({ accentTheme: key });
-    showToast(`Акцентная тема: ${btn.textContent.trim()}`);
   });
 
   $('profilePrivacyGrid')?.addEventListener('click', (e) => {
@@ -3267,14 +3258,11 @@
     const val = btn.dataset.privacy || 'everyone';
     document.querySelectorAll('#profilePrivacyGrid [data-privacy]').forEach(b => b.classList.toggle('active', b === btn));
     persistProfilePatch({ showcasePrivacy: val });
-    const labels = { everyone: 'Всем', friends: 'Только друзьям', private: 'Скрыто' };
-    showToast(`Витрина профиля: ${labels[val] || val}`);
   });
 
   $('profileCustomCursorToggle')?.addEventListener('change', (e) => {
     const on = !!e.target.checked;
     applyCustomCursorPreference(on);
-    showToast(on ? 'Кастомный курсор включён' : 'Кастомный курсор выключен');
   });
 
   $('userMenuBtn')?.addEventListener('click', () => openAuthModal('profile'));
@@ -3905,7 +3893,6 @@
       syncRegisterAvatarPreview();
       applyServerUserData(data);
       closeModal('authModal');
-      showToast(`Привет, ${state.user.displayName}!`);
       loadFriends();
       loadNotifications({ silent: state.currentView !== 'notifications' });
       try {
@@ -5725,7 +5712,6 @@
     }
     startingRoomBusy = true;
     try {
-      showToast(`Запуск «${movie.title || 'Фильм'}»...`);
       if (!(await ensureAuthenticated())) return;
       const initialMedia = {
         type: 'z01',
@@ -6138,6 +6124,8 @@
       api(`/api/rooms/${encodeURIComponent(prevCode)}/leave`, { method: 'POST' }).catch(() => {});
     }
     state.room = null;
+    document.body.classList.remove('ios-video-fullscreen', 'fs-chat-open');
+    $('tvFsChatBtn')?.classList.remove('active');
     switchView('explore');
   }
 
@@ -6426,7 +6414,6 @@
       if ($('roomPrivacyBadge')) $('roomPrivacyBadge').textContent = 'Локально';
       if ($('z01Panel')) $('z01Panel').classList.add('hidden');
       loadMediaIntoPlayer(localMedia, { playing: true, currentTime: 0 });
-      showToast(`Воспроизводим: ${title}`);
       return;
     }
 
@@ -6865,7 +6852,6 @@
         );
         src._tried = true;
         if (nextCandidate) {
-          showToast(`Источник ${src.name} пуст, переключаем на ${nextCandidate.name}...`);
           return selectZ01Balancer(nextCandidate.key, autoPlay);
         }
         // All balancers for current page language returned empty -> mark unavailable on this language
@@ -7122,9 +7108,6 @@
         }
         state.room.media = newMedia;
         state.room.playback = { ...initialPlayback, rate: 1, updatedAt: Date.now() };
-        if (resumeSec > 10) {
-          showToast(`Продолжаем с ${formatTvTime(resumeSec)}`);
-        }
         // Always load locally right away so the player never stalls on "Извлекаем поток видео..." if socket is mid-reconnect
         loadMediaIntoPlayer(newMedia, initialPlayback);
         if (socket.connected) {
@@ -7385,7 +7368,6 @@
               state.hls.currentLevel = qObj.hlsLevel;
               state.hls.nextLevel = qObj.hlsLevel;
               if (state.room && state.room.media) state.room.media.quality = qk;
-              showToast(`Качество: ${qk}`);
             } else if (qObj.raw && state.room && state.room.media) {
               const video = $('mainVideo');
               const currentTime = video.currentTime || 0;
@@ -7404,7 +7386,6 @@
               state.room.media.streamType = isHlsUrl ? 'hls' : 'mp4';
               state.room.media.streamUrl = pickStreamUrl(state.room.media);
               loadMediaIntoPlayer(state.room.media, { playing: wasPlaying, currentTime });
-              showToast(`Качество: ${qk}`);
             }
           }
           renderZ01Panel();
@@ -7471,7 +7452,6 @@
       state.room.media.streamUrl = pickStreamUrl(state.room.media);
       loadMediaIntoPlayer(state.room.media, { playing: wasPlaying, currentTime: curTime });
     }
-    showToast(`Режим потока: ${labels[state.proxyMode]}`);
   }
 
   document.querySelectorAll('.btn-toggle-proxy, #toggleProxyStreamBtn').forEach(btn => {
@@ -7613,10 +7593,6 @@
       menu.querySelectorAll('.tv-sub-opt').forEach(el => {
         el.classList.toggle('active', Number(el.dataset.subIdx) === safeIdx);
       });
-    }
-    if (announce) {
-      if (safeIdx >= 0) showToast(`Субтитры: ${currentSubList[safeIdx].label}`);
-      else showToast('Субтитры выключены');
     }
   }
 
@@ -8325,7 +8301,6 @@
     if (curSrc) curSrc._tried = true;
     const nextCandidate = state.z01.sources.find(s => s.show && s.key !== state.z01.activeSourceKey && !s._tried);
     if (nextCandidate) {
-      showToast(`Поток недоступен, переключаем на ${nextCandidate.name}...`);
       selectZ01Balancer(nextCandidate.key, true);
       return true;
     }
@@ -8536,7 +8511,6 @@
         if (res.room?.playback) applyRemoteSync({ ...res.room.playback, action: 'resync' }, false);
       } catch {}
     }
-    showToast('Синхронизировано с комнатой');
   }
 
   document.querySelectorAll('.btn-resync-player, #resyncPlayerBtn').forEach(btn => {
@@ -8836,8 +8810,10 @@
   let osdPointerHovering = false;
   function hideTvOsdNow() {
     const osd = $('tvPlayerOsd');
+    const fsTop = $('tvFsTopBar');
     const wrap = $('playerWrapper');
     if (osd) osd.classList.add('osd-faded');
+    if (fsTop) fsTop.classList.add('osd-faded');
     if (wrap && !mainVideo.paused) wrap.classList.add('osd-idle');
     if (state.tvMode && typeof hideTvFocusVisuals === 'function') {
       hideTvFocusVisuals();
@@ -8846,14 +8822,17 @@
 
   function wakeTvOsd(focusFirstBtn = false) {
     const osd = $('tvPlayerOsd');
+    const fsTop = $('tvFsTopBar');
     const wrap = $('playerWrapper');
     if (!osd || !state.room || !state.room.media) return;
     const wasHiddenOrFaded = osd.classList.contains('hidden') || osd.classList.contains('osd-faded');
     if (wasHiddenOrFaded) {
       osd.classList.remove('hidden', 'osd-faded');
+      if (fsTop) fsTop.classList.remove('osd-faded');
       if (wrap) wrap.classList.remove('osd-idle');
       updateTvOsdUi(true);
     } else {
+      if (fsTop) fsTop.classList.remove('osd-faded');
       if (wrap && wrap.classList.contains('osd-idle')) wrap.classList.remove('osd-idle');
       updateTvOsdUi(false);
     }
@@ -8871,13 +8850,14 @@
         }
       }
     }
+    const isIosFs = document.body.classList.contains('ios-video-fullscreen');
     tvOsdHideTimer = setTimeout(() => {
       if (mainVideo.paused) return;
       if (state.tvMode && osd.contains(document.activeElement)) {
         try { document.activeElement.blur(); } catch {}
       }
       hideTvOsdNow();
-    }, state.tvMode ? 7000 : 2400);
+    }, state.tvMode ? 7000 : (isIosFs ? 3600 : 2400));
   }
 
   function toggleTvPlayPause() {
@@ -9263,7 +9243,6 @@
         try { localStorage.setItem('oulo_audio_mode', currentAudioMode); } catch {}
         syncAudioModeUi();
         if (reloadCurrentStreamThroughProxyForAudio()) {
-          if (announce) showToast('Переключаем поток через прокси для 3D-звука...');
           return;
         }
         currentAudioMode = 'standard';
@@ -9290,8 +9269,6 @@
       }[currentAudioMode];
       if (state.currentView === 'room') {
         showTvCenterFeedback(meta.icon, meta.label);
-      } else {
-        showToast(meta.label);
       }
     }
   }
@@ -9480,22 +9457,33 @@
 
   function syncFullscreenButtonUi() {
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
-    const isFs = !!fsEl;
+    const isIosFs = document.body.classList.contains('ios-video-fullscreen');
+    const isFs = !!fsEl || isIosFs;
     const isPageFs = fsEl === document.documentElement || fsEl === document.body;
     document.body.classList.toggle('is-page-fullscreen', isPageFs);
-    if (isPageFs) {
+    if (!isFs) {
+      document.body.classList.remove('fs-chat-open');
+      $('tvFsChatBtn')?.classList.remove('active');
+    }
+    if (isPageFs || isIosFs) {
       document.body.classList.remove('cinema-reveal-top', 'cinema-reveal-right', 'cinema-reveal-left');
       const stage = $('roomStage');
       if (stage) stage.scrollTop = 0;
-      if (mainVideo && !mainVideo.paused) {
-        try { $('tvPlayerOsd')?.classList.add('osd-faded'); } catch {}
+      if (isPageFs && !isIosFs && mainVideo && !mainVideo.paused) {
+        try {
+          $('tvPlayerOsd')?.classList.add('osd-faded');
+          $('tvFsTopBar')?.classList.add('osd-faded');
+        } catch {}
       }
       requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
     }
     const btn = $('tvFullscreenBtn');
     if (btn) {
       btn.classList.toggle('active', isFs);
-      btn.title = isFs ? 'Выйти из полноэкранного режима (или зажмите Esc)' : 'Полный экран (F)';
+      btn.title = isFs ? 'Выйти из полноэкранного режима' : 'Полный экран (F)';
+      btn.innerHTML = isFs
+        ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>'
+        : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
     }
     if (isFs) {
       lockEscapeForFullscreen();
@@ -9509,6 +9497,10 @@
   function toggleIosPseudoFullscreen(force) {
     const next = typeof force === 'boolean' ? force : !document.body.classList.contains('ios-video-fullscreen');
     document.body.classList.toggle('ios-video-fullscreen', next);
+    if (!next) {
+      document.body.classList.remove('fs-chat-open');
+      $('tvFsChatBtn')?.classList.remove('active');
+    }
     if (typeof syncFullscreenButtonUi === 'function') syncFullscreenButtonUi();
     wakeTvOsd(false);
   }
@@ -9741,6 +9733,18 @@
   }, { passive: false });
   $('tvCinemaBtn')?.addEventListener('click', (e) => { e.stopPropagation(); toggleTvCinemaMode(); });
   $('tvFullscreenBtn')?.addEventListener('click', (e) => { e.stopPropagation(); toggleTvFullscreen(); });
+  $('tvFsExitBtn')?.addEventListener('click', (e) => { e.stopPropagation(); toggleTvFullscreen(); });
+  $('tvFsChatBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const nextOpen = !document.body.classList.contains('fs-chat-open');
+    document.body.classList.toggle('fs-chat-open', nextOpen);
+    $('tvFsChatBtn')?.classList.toggle('active', nextOpen);
+    if (nextOpen && typeof setMobileRoomTab === 'function') {
+      setMobileRoomTab('chat');
+    }
+    wakeTvOsd(false);
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  });
   $('tvSourceBtn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     setMobileRoomTab('z01');
@@ -10255,10 +10259,8 @@
     setSmartTvMode(isTv);
     if (isTv) {
       wakeTvOsd(true);
-      showToast('Управление пультом ТВ активно (стрелки ◀ ▶ и OK)');
     } else {
       $('tvPlayerOsd')?.classList.add('hidden');
-      showToast('Кнопки ТВ скрыты');
     }
   }
 
@@ -10304,7 +10306,6 @@
         if (state.token && socket.connected) {
           socket.emit('auth:identify', { token: state.token, visible: !document.hidden, isTv: nextTv });
         }
-        showToast(state.tvMode ? 'Режим Smart TV включён' : 'Режим Smart TV выключен');
       } else if (cmd === 'open_z01') {
         closeModal('tvRemoteModal');
         setMobileRoomTab('z01');
@@ -11541,7 +11542,6 @@
           })
         });
         state.pendingRestoreState = { ...snap, roomCode: res.room.code };
-        showToast(`Восстанавливаем просмотр «${media.title}»${snap.currentTime > 10 ? ` с ${formatTvTime(snap.currentTime)}` : ''}...`);
         await joinRoomByCode(res.room.code);
         return true;
       } else if (media.streamUrl || media.youtubeId) {
@@ -11558,7 +11558,6 @@
           })
         });
         state.pendingRestoreState = { ...snap, roomCode: res.room.code };
-        showToast(`Восстанавливаем просмотр «${media.title || 'Видео'}»${snap.currentTime > 10 ? ` с ${formatTvTime(snap.currentTime)}` : ''}...`);
         await joinRoomByCode(res.room.code);
         return true;
       }
@@ -12719,7 +12718,6 @@
     }
     const privSub = $('settingsPrivacySub');
     if (privSub) privSub.textContent = nextPublic ? 'В общем каталоге комнат' : 'Доступ только по прямой ссылке';
-    showToast(nextPublic ? 'Комната теперь публичная' : 'Комната теперь приватная (только по коду/ссылке)');
   }
 
   function renderRoomHeader(room) {
@@ -12804,7 +12802,6 @@
         body: JSON.stringify({ settings: { hostOnlyControl: hostOnly } })
       }).catch(() => {});
     }
-    showToast(hostOnly ? 'Управление плеером: только создатель' : 'Управление плеером: все зрители');
   });
   $('settingsResyncBtn')?.addEventListener('click', () => {
     closeModal('roomSettingsModal');
@@ -14368,7 +14365,6 @@
     if (!state.room) return;
     if (state.voiceActive) {
       stopVoiceChat();
-      showToast('Голосовой чат выключен');
       return;
     }
     try {
@@ -14377,7 +14373,6 @@
       updateVoiceSettingsUi();
       startVoiceActivityMonitor();
       socket.emit('voice:toggle', { active: true, muted: false });
-      showToast('Вы подключились к голосовому чату');
     } catch {
       showToast('Нет доступа к микрофону');
     }
@@ -14675,8 +14670,6 @@
     const profile = DEVICE_QUALITY_PROFILES[effectiveKey] || DEVICE_QUALITY_PROFILES.mid;
     if (modeOverride) {
       try { localStorage.setItem('oulo_perf_tier', mode); } catch {}
-      const fps = Math.round(1000 / profile.ambientMs);
-      showToast(`Качество эффектов: ${profile.label} (${profile.ambientW}×${profile.ambientH} · ${fps} FPS)`);
     }
     window.__ouloQualityProfile = { ...profile, mode, detectedTier: detectedDeviceTierInfo.tier };
 
@@ -15240,38 +15233,39 @@
           wasBassPulsing = true;
           canvas.classList.add('bass-pulsing');
         }
-        const scale = Math.min(1.068, 1 + soundGlow * 0.024 + visualPunch * 0.042);
+        const scale = Math.min(1.088, 1 + soundGlow * 0.030 + visualPunch * 0.056);
         const isOled = document.body.dataset.picPreset === 'oled';
-        const baseOp = isOled ? 0.44 : (edgeBlendEnabled ? 0.92 : (canvas.classList.contains('mobile-css-blur') ? 0.86 : 0.76));
-        const op = Math.min(1, Math.max(baseOp - 0.05, baseOp - 0.03 + soundGlow * 0.08 + visualPunch * 0.12));
+        const baseOp = isOled ? 0.48 : (edgeBlendEnabled ? 0.94 : (canvas.classList.contains('mobile-css-blur') ? 0.88 : 0.80));
+        const op = Math.min(1, Math.max(baseOp - 0.04, baseOp - 0.02 + soundGlow * 0.09 + visualPunch * 0.14));
         canvas.style.transform = `scale(${scale.toFixed(4)})`;
         canvas.style.opacity = op.toFixed(3);
       } else {
         resetBassPulseVisual();
       }
 
-      // Feed live bass hits into unified 4D FX router (Android Haptics / iOS Kinetic / WLED / HA) even in fullscreen & mobile landscape!
-      if (targetPunch > 0.56 && now - lastHapticAt > 460) {
+      // Feed live bass & impact hits into unified 4D FX + IMAX Optics router even without pre-analyzed VTT
+      if (targetPunch > 0.42 && now - lastHapticAt > 380) {
         lastHapticAt = now;
         if (window.__ouloFxEngine && !window.__ouloFxEngine.hasActiveVttTrack()) {
-          const isExplosion = targetPunch > 0.78;
+          const canExplode = targetPunch > 0.62 && (now - (runBassReactiveTick._lastExpAt || 0) > 1600);
+          if (canExplode) runBassReactiveTick._lastExpAt = now;
           window.__ouloFxEngine.dispatchLiveCue({
-            type: isExplosion ? 'explosion' : 'bass',
-            intensity: Math.round(targetPunch * 100) / 100,
-            haptic: isExplosion ? 'explosion' : 'bass',
-            shockwave: isExplosion
+            type: canExplode ? 'explosion' : 'bass',
+            intensity: Math.round(Math.min(1, targetPunch * 1.12) * 100) / 100,
+            haptic: canExplode ? 'explosion' : 'bass',
+            shockwave: canExplode
           });
         }
       }
 
-      // Live Stereo L/R directional pan tap (feeds Stereo Sweep even before WebVTT is analyzed)
-      if (audioLeftAnalyser && audioRightAnalyser && window.__ouloFxEngine?.onLiveStereoPan && fullRms > 0.042) {
+      // Live Stereo L/R directional pan tap (intentional threshold — avoids abrupt white edge-orb flicker on speech)
+      if (audioLeftAnalyser && audioRightAnalyser && window.__ouloFxEngine?.onLiveStereoPan && fullRms > 0.068) {
         if (!runBassReactiveTick._lBuf || runBassReactiveTick._lBuf.length !== audioLeftAnalyser.fftSize) {
           runBassReactiveTick._lBuf = new Uint8Array(audioLeftAnalyser.fftSize);
           runBassReactiveTick._rBuf = new Uint8Array(audioRightAnalyser.fftSize);
           runBassReactiveTick._lastPanAt = 0;
         }
-        if (now - runBassReactiveTick._lastPanAt > 180) {
+        if (now - runBassReactiveTick._lastPanAt > 360) {
           runBassReactiveTick._lastPanAt = now;
           const lb = runBassReactiveTick._lBuf;
           const rb = runBassReactiveTick._rBuf;
@@ -15287,8 +15281,8 @@
           const lRms = Math.sqrt(ls / (lb.length * 0.5));
           const rRms = Math.sqrt(rs / (rb.length * 0.5));
           const pan = (rRms - lRms) / (rRms + lRms + 0.0005);
-          if (Math.abs(pan) >= 0.28) {
-            window.__ouloFxEngine.onLiveStereoPan(pan, Math.min(1, fullRms * 3.2));
+          if (Math.abs(pan) >= 0.42) {
+            window.__ouloFxEngine.onLiveStereoPan(pan, Math.min(1, fullRms * 3.0));
           }
         }
       }
@@ -15874,12 +15868,10 @@
         hasPaintedFrame = false;
         paintAmbientFrame(true, 1);
         startAmbientLoop();
-        showToast('Эмбиент-подсветка включена');
       } else {
         stopAmbientLoop();
         canvas.classList.remove('active');
         syncAmbientUiState();
-        showToast('Эмбиент-подсветка выключена');
       }
     });
 
@@ -15891,10 +15883,8 @@
           initAudioBoosterIfSafe();
         }
         startBassReactiveLoop();
-        showToast('Бас-импульс эмбиента включён');
       } else {
         stopBassReactiveLoop();
-        showToast('Бас-импульс эмбиента выключен');
       }
     });
 
@@ -15903,7 +15893,6 @@
       try { localStorage.setItem('oulo_edge_blend', edgeBlendEnabled ? '1' : '0'); } catch {}
       syncAmbientUiState();
       if (hasPaintedFrame) paintAmbientFrame(true, 1);
-      showToast(edgeBlendEnabled ? 'Бесшовные края включены' : 'Бесшовные края выключены');
     });
 
     syncAmbientUiState();
@@ -16111,7 +16100,6 @@
       dynamicAccentEnabled = !!dynamicToggle.checked;
       localStorage.setItem('oulo_dynamic_accent', dynamicAccentEnabled ? '1' : '0');
       syncDynamicAccentUi();
-      showToast(dynamicAccentEnabled ? 'Динамический акцент включён' : 'Динамический акцент выключен');
     });
 
     // --- 2. CINEMA THEATER MODE (LIGHTS-OUT DIMMER + OPENING TITLE CARD + PICTURE PRESETS) ---
@@ -16211,7 +16199,6 @@
       cinemaTheaterEnabled = !!theaterToggle.checked;
       localStorage.setItem('oulo_cinema_theater', cinemaTheaterEnabled ? '1' : '0');
       syncCinemaTheaterUi();
-      showToast(cinemaTheaterEnabled ? 'Режим кинотеатра включён' : 'Режим кинотеатра выключен');
     });
 
     theaterBtn?.addEventListener('click', (e) => {
@@ -16234,9 +16221,6 @@
         presetGroup.querySelectorAll('.cinema-preset-pill').forEach(btn => {
           btn.classList.toggle('active', btn.dataset.picPreset === activePicPreset);
         });
-      }
-      if (announce) {
-        showToast(`Картинка: ${PRESET_LABELS[activePicPreset]}`);
       }
     }
     presetGroup?.addEventListener('click', (e) => {
@@ -16496,11 +16480,18 @@
     function triggerStereoSweep(pan, rgb = null, intensity = 0.75, forceDemo = false) {
       if (!stereoGlowEl || (!forceDemo && !cinemaFxEnabled) || !canRunProVisualFx(forceDemo)) return;
       const now = Date.now();
-      if (!forceDemo && now - lastStereoAt < 260) return;
+      if (!forceDemo && now - lastStereoAt < 780) return;
       lastStereoAt = now;
       const dir = pan >= 0 ? 'right' : 'left';
-      const col = Array.isArray(rgb) && rgb.length === 3 ? rgb : lastSceneRgb;
-      const op = Math.max(0.32, Math.min(0.88, 0.35 + Math.abs(pan) * 0.45 * intensity));
+      const base = Array.isArray(rgb) && rgb.length === 3 ? rgb : lastSceneRgb;
+      // Avoid desaturated white flashes on neutral scenes: push softly toward cinema cyan/amber edge tint
+      const maxC = Math.max(base[0], base[1], base[2]);
+      const minC = Math.min(base[0], base[1], base[2]);
+      const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+      const col = sat < 0.20
+        ? (dir === 'left' ? [82, 178, 255] : [255, 148, 86])
+        : base;
+      const op = Math.max(0.24, Math.min(0.56, 0.24 + Math.abs(pan) * 0.34 * intensity));
       stereoGlowEl.style.setProperty('--fx-sweep-rgb', `${col[0]}, ${col[1]}, ${col[2]}`);
       stereoGlowEl.style.setProperty('--fx-sweep-op', op.toFixed(2));
       stereoGlowEl.classList.remove('sweep-left', 'sweep-right');
@@ -16509,7 +16500,7 @@
       clearTimeout(stereoTimer);
       stereoTimer = setTimeout(() => {
         stereoGlowEl.classList.remove('sweep-left', 'sweep-right');
-      }, 420);
+      }, 620);
     }
 
     let shockwaveTimer = null;
@@ -16528,9 +16519,9 @@
       void shockwaveEl.offsetWidth;
       shockwaveEl.classList.add('firing');
       clearTimeout(shockwaveTimer);
-      shockwaveTimer = setTimeout(() => shockwaveEl.classList.remove('firing'), 650);
-      triggerKineticScreenThump(intensity, 1.0);
-      burstExplosionSparks(Math.round(14 + intensity * 12), col, forceDemo);
+      shockwaveTimer = setTimeout(() => shockwaveEl.classList.remove('firing'), 740);
+      triggerKineticScreenThump(intensity, 1.15);
+      burstExplosionSparks(Math.round(22 + intensity * 18), col, forceDemo);
     }
     window.__ouloPreviewShockwave = (rgb, intensity) => triggerShockwave(rgb || [255, 118, 34], intensity ?? 0.96, true);
 
@@ -16717,10 +16708,10 @@
         amp: 4 + Math.random() * 12,
         freq: 0.018 + Math.random() * 0.022,
         phase: Math.random() * Math.PI * 2,
-        width: 1.0 + Math.random() * 1.5,
-        alpha: (0.12 + Math.random() * 0.22) * Math.min(1, 0.5 + strength * 0.65),
+        width: 1.6 + Math.random() * 1.9,
+        alpha: (0.24 + Math.random() * 0.30) * Math.min(1, 0.62 + strength * 0.65),
         life: 1,
-        decay: 0.011 + Math.random() * 0.011,
+        decay: 0.009 + Math.random() * 0.009,
         col: `${rgb[0]},${rgb[1]},${rgb[2]}`
       };
     }
@@ -16962,11 +16953,11 @@
       }
 
       // Picture-based 4D Wind Ribbons (silky aerodynamic airflow curves outside video frame)
-      const targetRibbons = effWindStrength > 0.08 ? Math.round(4 + effWindStrength * 9) : 0;
+      const targetRibbons = effWindStrength > 0.06 ? Math.round(6 + effWindStrength * 12) : 0;
       while (windRibbons.length < targetRibbons) {
         windRibbons.push(spawnWindRibbon(vw, vh, rect, effWindVx, effWindVy, effWindStrength, windRgb));
       }
-      const targetMotes = effWindStrength > 0.08 ? Math.round(6 + effWindStrength * 14) : 0;
+      const targetMotes = effWindStrength > 0.06 ? Math.round(8 + effWindStrength * 18) : 0;
       while (windMotes.length < targetMotes) {
         const nm = spawnWindMote(vw, vh, rect, effWindVx, effWindVy, effWindStrength, windRgb);
         if (!nm) break;
@@ -16987,7 +16978,7 @@
             continue;
           }
           const env = Math.sin(Math.min(1, Math.max(0, wb.life)) * Math.PI);
-          const a = Math.max(0, Math.min(0.45, wb.alpha * env));
+          const a = Math.max(0, Math.min(0.62, wb.alpha * env));
           if (a < 0.015) continue;
 
           const dir = wb.vx >= 0 ? 1 : -1;
@@ -17709,9 +17700,6 @@
           setFxProgressUi(false);
           if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('AI-анализ'); }
           mountFxMetadataTrack(data.vttUrl, data.cueCount || 0);
-          if (autoPoll) {
-            showToast(`4D AI-разметка готова: ${data.cueCount || 0} эффектов`);
-          }
         } else if (data.status === 'analyzing') {
           const pct = Number(data.progress) || 2;
           const totalSec = Number(data.totalSec) || (Number.isFinite(mainVideo.duration) ? mainVideo.duration : 0);
@@ -17790,9 +17778,7 @@
           setFxProgressUi(false);
           if (analyzeBtn) { analyzeBtn.disabled = false; analyzeBtn.textContent = tr('AI-анализ'); }
           mountFxMetadataTrack(data.vttUrl, data.cueCount || 0);
-          showToast(`4D AI-разметка загружена: ${data.cueCount || 0} эффектов`);
         } else {
-          showToast('AI-анализ запущен (YAMNet + CLIP) — первые эффекты появятся через пару секунд');
           pollTimer = setTimeout(() => checkServerFxStatus(key, true), 1200);
         }
       } catch {
@@ -17886,27 +17872,23 @@
       if (!cinemaFxEnabled) stopParticlesLoop();
       syncProjectorBeamState();
       syncImaxEngineState();
-      showToast(cinemaFxEnabled ? '4D Кино-эффекты включены' : '4D Кино-эффекты выключены');
     }));
 
     particlesToggle?.addEventListener('change', () => guardProToggle(particlesToggle, () => {
       particlesEnabled = !!particlesToggle.checked;
       try { localStorage.setItem('oulo_fx_particles', particlesEnabled ? '1' : '0'); } catch {}
       if (!particlesEnabled) stopParticlesLoop();
-      showToast(particlesEnabled ? 'Погодные частицы включены' : 'Погодные частицы выключены');
     }));
 
     projectorBeamToggle?.addEventListener('change', () => guardProToggle(projectorBeamToggle, () => {
       projectorBeamEnabled = !!projectorBeamToggle.checked;
       try { localStorage.setItem('oulo_fx_beam', projectorBeamEnabled ? '1' : '0'); } catch {}
       syncProjectorBeamState();
-      showToast(projectorBeamEnabled ? 'Луч кинопроектора включён' : 'Луч кинопроектора выключен');
     }));
 
     jumpscareToggle?.addEventListener('change', () => guardProToggle(jumpscareToggle, () => {
       jumpscareEnabled = !!jumpscareToggle.checked;
       try { localStorage.setItem('oulo_fx_jumpscare', jumpscareEnabled ? '1' : '0'); } catch {}
-      showToast(jumpscareEnabled ? 'Скример-эффект включён' : 'Скример-эффект выключен');
     }));
 
     function loadImaxEngine() {
@@ -17914,7 +17896,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_228')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_232')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
@@ -17959,7 +17941,6 @@
       imaxOpticsEnabled = !!imaxOpticsToggle.checked;
       try { localStorage.setItem('oulo_fx_imax_optics', imaxOpticsEnabled ? '1' : '0'); } catch {}
       syncImaxEngineState();
-      showToast(imaxOpticsEnabled ? 'IMAX Динамика и блики включены' : 'IMAX Динамика и блики выключены');
     }));
 
     visualWindToggle?.addEventListener('change', () => guardProToggle(visualWindToggle, () => {
@@ -17967,7 +17948,6 @@
       try { localStorage.setItem('oulo_fx_wind', visualWindEnabled ? '1' : '0'); } catch {}
       if (!visualWindEnabled) windState.strength = 0;
       syncImaxEngineState();
-      showToast(visualWindEnabled ? '4D Ветер по картинке включён' : '4D Ветер по картинке выключен');
     }));
 
     analyzeBtn?.addEventListener('click', triggerServerFxAnalyze);
@@ -18034,7 +18014,6 @@
       setTimeout(() => triggerLightning(0.95, true), 780);
       triggerSmartphoneHaptic(testCue, true);
       dispatchSmartHomeCue(testCue);
-      showToast(isIOSDevice ? 'Тест 4D-эффекта: ударная волна + кино-импульс' : label);
     }
 
     testBtn?.addEventListener('click', () => runFxTestCue());
@@ -18055,7 +18034,6 @@
       try { localStorage.setItem('oulo_fx_haptic', hapticEnabled ? '1' : '0'); } catch {}
       syncUi();
       if (hapticEnabled) triggerSmartphoneHaptic({ type: 'gunshot', intensity: 0.8 });
-      showToast(hapticEnabled ? 'Вибрация смартфона включена' : 'Вибрация смартфона выключена');
     });
 
     hapticStrengthGroup?.addEventListener('click', (e) => {
@@ -18071,7 +18049,6 @@
       smartHomeEnabled = !!smartHomeToggle.checked;
       try { localStorage.setItem('oulo_smarthome_enabled', smartHomeEnabled ? '1' : '0'); } catch {}
       syncUi();
-      showToast(smartHomeEnabled ? 'Умный свет (WLED / HA) включён' : 'Умный свет выключен');
     });
 
     wledInput?.addEventListener('input', () => {

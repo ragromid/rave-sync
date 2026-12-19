@@ -7072,8 +7072,10 @@ body.in-room-view.ambient-on .room-sidebar {
 @media (max-width: 900px) {
   body.in-room-view.ambient-on .room-topbar,
   body.in-room-view.ambient-on .mobile-room-tabs {
-    background: rgba(6, 7, 10, 0.24) !important;
-    border-color: rgba(255, 255, 255, 0.07);
+    background: rgba(8, 10, 16, 0.34) !important;
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    border-color: rgba(255, 255, 255, 0.06);
   }
   body.in-room-view.ambient-on .room-sidebar {
     background: linear-gradient(180deg, rgba(6, 7, 10, 0.16) 0%, rgba(6, 7, 10, 0.62) 38%, rgba(6, 7, 10, 0.92) 100%) !important;
@@ -8274,41 +8276,15 @@ body.in-room-view.ambient-on.edge-blend-on .yt-cinematics-canvas-full.active {
   }
 }
 @media (max-width: 900px) {
-  body.in-room-view.ambient-on.edge-blend-on:not(.mobile-landscape) .room-stage .player-wrapper:not(:fullscreen):not(:-webkit-full-screen) {
+  /* Keep full crisp 16:9 picture on mobile phones (never slice 72px off top/bottom of a 221px video!) */
+  body.in-room-view.ambient-on.edge-blend-on:not(.mobile-landscape):not(.ios-video-fullscreen) .room-stage .player-wrapper:not(:fullscreen):not(:-webkit-full-screen) {
     border-radius: 0 !important;
+    background: #000000 !important;
   }
-  body.in-room-view.ambient-on.edge-blend-on:not(.mobile-landscape) .room-stage .player-wrapper:not(:fullscreen):not(:-webkit-full-screen) #mainVideo {
+  body.in-room-view.ambient-on.edge-blend-on:not(.mobile-landscape):not(.ios-video-fullscreen) .room-stage .player-wrapper:not(:fullscreen):not(:-webkit-full-screen) #mainVideo {
     border-radius: 0 !important;
-    -webkit-mask-image: linear-gradient(to bottom,
-      transparent 0px,
-      rgba(0, 0, 0, 0.06) 5px,
-      rgba(0, 0, 0, 0.22) 11px,
-      rgba(0, 0, 0, 0.50) 18px,
-      rgba(0, 0, 0, 0.78) 25px,
-      rgba(0, 0, 0, 0.95) 31px,
-      #000 36px,
-      #000 calc(100% - 36px),
-      rgba(0, 0, 0, 0.95) calc(100% - 31px),
-      rgba(0, 0, 0, 0.78) calc(100% - 25px),
-      rgba(0, 0, 0, 0.50) calc(100% - 18px),
-      rgba(0, 0, 0, 0.22) calc(100% - 11px),
-      rgba(0, 0, 0, 0.06) calc(100% - 5px),
-      transparent 100%);
-    mask-image: linear-gradient(to bottom,
-      transparent 0px,
-      rgba(0, 0, 0, 0.06) 5px,
-      rgba(0, 0, 0, 0.22) 11px,
-      rgba(0, 0, 0, 0.50) 18px,
-      rgba(0, 0, 0, 0.78) 25px,
-      rgba(0, 0, 0, 0.95) 31px,
-      #000 36px,
-      #000 calc(100% - 36px),
-      rgba(0, 0, 0, 0.95) calc(100% - 31px),
-      rgba(0, 0, 0, 0.78) calc(100% - 25px),
-      rgba(0, 0, 0, 0.50) calc(100% - 18px),
-      rgba(0, 0, 0, 0.22) calc(100% - 11px),
-      rgba(0, 0, 0, 0.06) calc(100% - 5px),
-      transparent 100%);
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
   }
 }
 
@@ -9523,70 +9499,73 @@ body.tv-mode .fx-viewport-layers {
   display: none !important;
 }
 
-/* 1. Volumetric Cinema Projector Beam (subtle overhead light cone tinted to live scene color) */
+/* 1. Volumetric Cinema Projector Beam (atmospheric overhead light cone tinted to live scene color) */
 .fx-projector-beam {
   position: absolute;
   top: -6vh;
   left: 50%;
-  width: min(86vw, 1080px);
-  height: 54vh;
+  width: min(88vw, 1140px);
+  height: 58vh;
   transform: translate3d(-50%, 0, 0);
   background: conic-gradient(
     from 180deg at 50% 0%,
     transparent 0deg,
-    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.14) 16deg,
-    rgba(255, 255, 255, 0.08) 26deg,
-    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.14) 36deg,
-    transparent 52deg,
-    transparent 308deg,
-    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.14) 324deg,
-    rgba(255, 255, 255, 0.08) 334deg,
-    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.14) 344deg,
+    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.24) 16deg,
+    rgba(255, 255, 255, 0.14) 26deg,
+    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.24) 36deg,
+    transparent 54deg,
+    transparent 306deg,
+    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.24) 324deg,
+    rgba(255, 255, 255, 0.14) 334deg,
+    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.24) 344deg,
     transparent 360deg
   );
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.35) 58%, transparent 100%);
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.35) 58%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.96) 0%, rgba(0, 0, 0, 0.42) 58%, transparent 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.96) 0%, rgba(0, 0, 0, 0.42) 58%, transparent 100%);
   opacity: 0;
   transition: opacity 0.7s ease;
 }
 .fx-projector-beam.active {
-  opacity: var(--fx-beam-op, 0.42);
+  opacity: var(--fx-beam-op, 0.62);
 }
 .fx-projector-beam.pulse {
-  opacity: min(0.9, calc(var(--fx-beam-op, 0.42) + 0.32));
-  transition: opacity 0.12s ease-out;
+  opacity: min(0.96, calc(var(--fx-beam-op, 0.62) + 0.34));
+  transition: opacity 0.14s ease-out;
 }
 
-/* 2. Directional Stereo L/R Sweep Ambient Glow */
+/* 2. Directional Stereo L/R Sweep Ambient Glow (silky smooth cinema sweep, zero harsh strobe) */
 .fx-stereo-glow {
   position: absolute;
   inset: 0;
   opacity: 0;
-  transition: opacity 0.36s ease-out;
+  transition: opacity 0.55s ease-out;
 }
 .fx-stereo-glow.sweep-left {
-  background: radial-gradient(ellipse 46% 78% at 0% 50%, rgba(var(--fx-sweep-rgb, 96, 200, 255), 0.46) 0%, rgba(var(--fx-sweep-rgb, 96, 200, 255), 0.12) 48%, transparent 78%);
-  opacity: var(--fx-sweep-op, 0.78);
-  transition: opacity 0.09s ease-out;
+  background: radial-gradient(ellipse 38% 72% at 0% 50%, rgba(var(--fx-sweep-rgb, 96, 200, 255), 0.36) 0%, rgba(var(--fx-sweep-rgb, 96, 200, 255), 0.10) 48%, transparent 78%);
+  opacity: var(--fx-sweep-op, 0.48);
+  transition: opacity 0.24s ease-out;
 }
 .fx-stereo-glow.sweep-right {
-  background: radial-gradient(ellipse 46% 78% at 100% 50%, rgba(var(--fx-sweep-rgb, 255, 150, 96), 0.46) 0%, rgba(var(--fx-sweep-rgb, 255, 150, 96), 0.12) 48%, transparent 78%);
-  opacity: var(--fx-sweep-op, 0.78);
-  transition: opacity 0.09s ease-out;
+  background: radial-gradient(ellipse 38% 72% at 100% 50%, rgba(var(--fx-sweep-rgb, 255, 150, 96), 0.36) 0%, rgba(var(--fx-sweep-rgb, 255, 150, 96), 0.10) 48%, transparent 78%);
+  opacity: var(--fx-sweep-op, 0.48);
+  transition: opacity 0.24s ease-out;
 }
 
 /* 3. Explosion Shockwave Ring (expands cleanly from behind player frame into cinema void) */
 @keyframes ouloShockwaveExpand {
   0% {
-    opacity: 0.78;
-    transform: translate3d(-50%, -50%, 0) scale(0.86);
+    opacity: 0.15;
+    transform: translate3d(-50%, -50%, 0) scale(0.88);
   }
-  45% {
-    opacity: 0.46;
+  12% {
+    opacity: 0.94;
+  }
+  52% {
+    opacity: 0.56;
   }
   100% {
     opacity: 0;
-    transform: translate3d(-50%, -50%, 0) scale(1.48);
+    transform: translate3d(-50%, -50%, 0) scale(1.56);
   }
 }
 .fx-shockwave-ring {
@@ -9596,15 +9575,15 @@ body.tv-mode .fx-viewport-layers {
   width: var(--fx-sw-w, 72vw);
   height: var(--fx-sw-h, 52vh);
   border-radius: 36px;
-  border: 2px solid rgba(var(--fx-sw-rgb, 255, 138, 60), 0.72);
+  border: 3px solid rgba(var(--fx-sw-rgb, 255, 138, 60), 0.86);
   box-shadow:
-    0 0 42px 8px rgba(var(--fx-sw-rgb, 255, 138, 60), 0.36),
-    inset 0 0 32px 2px rgba(var(--fx-sw-rgb, 255, 138, 60), 0.22);
+    0 0 64px 14px rgba(var(--fx-sw-rgb, 255, 138, 60), 0.52),
+    inset 0 0 40px 4px rgba(var(--fx-sw-rgb, 255, 138, 60), 0.30);
   opacity: 0;
-  transform: translate3d(-50%, -50%, 0) scale(0.86);
+  transform: translate3d(-50%, -50%, 0) scale(0.88);
 }
 .fx-shockwave-ring.firing {
-  animation: ouloShockwaveExpand 0.62s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: ouloShockwaveExpand 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 @media (prefers-reduced-motion: reduce) {
   .fx-shockwave-ring,
@@ -9655,10 +9634,11 @@ body.tv-mode .fx-viewport-layers {
   animation: ouloHeartbeatPulse 1.05s cubic-bezier(0.25, 0.46, 0.45, 0.94) 2;
 }
 
-/* 6. Flash Bloom Overexposure Afterglow */
+/* 6. Flash Bloom Overexposure Afterglow (smooth cinema ramp-in, zero abrupt 1-frame strobe) */
 @keyframes ouloFlashBloomDecay {
-  0%   { opacity: 0.86; transform: scale(1.02); }
-  35%  { opacity: 0.44; transform: scale(1.04); }
+  0%   { opacity: 0; transform: scale(1.0); }
+  14%  { opacity: 0.78; transform: scale(1.03); }
+  42%  { opacity: 0.46; transform: scale(1.05); }
   100% { opacity: 0; transform: scale(1.0); }
 }
 .fx-flash-bloom {
@@ -10190,7 +10170,7 @@ body.tv-mode .fx-viewport-layers {
   color: #ffffff !important;
 }
 
-/* ================= IMAX ACTION ZOOM & ANAMORPHIC LENS FLARES ================= */
+/* ================= IMAX ACTION ZOOM & ANAMORPHIC LENS FLARES (WebGL) ================= */
 .fx-anamorphic-canvas {
   position: absolute;
   inset: -10px;
@@ -10200,10 +10180,13 @@ body.tv-mode .fx-viewport-layers {
   pointer-events: none;
   z-index: 3;
   mix-blend-mode: screen;
-  -webkit-filter: blur(8px) saturate(1.28);
-  filter: blur(8px) saturate(1.28);
+  /* WebGL shader renders native optical softness, chroma split & 1.28 saturation on GPU — zero CSS blur pass! */
   opacity: 0;
   transition: opacity 0.25s ease;
+}
+.fx-anamorphic-canvas.fx-imax-2d-fallback {
+  -webkit-filter: blur(8px) saturate(1.28);
+  filter: blur(8px) saturate(1.28);
 }
 body.fx-imax-on.in-room-view .fx-anamorphic-canvas {
   opacity: 1;
@@ -10211,6 +10194,10 @@ body.fx-imax-on.in-room-view .fx-anamorphic-canvas {
 body.fx-imax-on.in-room-view #mainVideo {
   will-change: transform;
   transform-origin: center center;
+}
+body.fx-imax-on.in-room-view #mainVideo.fx-imax-zooming {
+  transition: none !important;
+  transform: scale3d(calc(var(--lb-zoom, 1) * var(--imax-zoom, 1)), calc(var(--lb-zoom, 1) * var(--imax-zoom, 1)), 1);
 }
 body.tv-mode .fx-anamorphic-canvas,
 body.tv-mode #roomImaxOpticsRow,
@@ -17673,10 +17660,11 @@ body.touch-device * {
   }
 }
 
-/* ================= MOBILE ANDROID / IOS VIDEO PLAYER OSD CONTROLS (oulo_208) ================= */
-@media (max-width: 768px) {
+/* ================= MOBILE ANDROID / IOS MINIMALIST PLAYER OSD CONTROLS (oulo_231) ================= */
+/* Applies to portrait phones, landscape phones (incl. iPhone 15 Pro 852x393!), and coarse touch screens */
+@media (max-width: 768px), (orientation: landscape) and (max-height: 580px), (hover: none) and (pointer: coarse) and (max-width: 1024px) {
   .tv-player-osd {
-    padding: 26px 10px 8px !important;
+    padding: 22px 10px 8px !important;
     gap: 5px !important;
   }
   .tv-timeline-row {
@@ -17700,64 +17688,66 @@ body.touch-device * {
   }
   .tv-controls-row {
     padding: 0 !important;
-    gap: 4px !important;
+    gap: 6px !important;
+    min-width: 0 !important;
   }
   .tv-controls-left,
   .tv-controls-right {
-    gap: 2px !important;
-    min-width: 0;
+    gap: 4px !important;
+    min-width: 0 !important;
+    flex-shrink: 0 !important;
   }
   .tv-ctrl-btn {
-    height: 30px !important;
-    min-width: 28px !important;
-    padding: 0 5px !important;
-    border-radius: 8px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    padding: 0 6px !important;
+    border-radius: 9px !important;
+    flex-shrink: 0 !important;
   }
-  .tv-ctrl-btn.icon-only,
-  #tvRewindBtn,
-  #tvForwardBtn {
-    width: 29px !important;
+  .tv-ctrl-btn.icon-only {
+    width: 32px !important;
     padding: 0 !important;
   }
   .tv-ctrl-btn.primary {
-    width: 32px !important;
-    height: 32px !important;
-    min-width: 32px !important;
-    margin-right: 1px !important;
+    width: 34px !important;
+    height: 34px !important;
+    min-width: 34px !important;
+    margin-right: 2px !important;
   }
   .tv-ctrl-btn svg {
-    width: 17px !important;
-    height: 17px !important;
+    width: 18px !important;
+    height: 18px !important;
   }
-  /* Keep 1x speed label visible on mobile */
   #tvSpeedBtn {
     width: auto !important;
-    padding: 0 7px !important;
+    padding: 0 8px !important;
   }
   #tvSpeedBtn #tvSpeedLbl {
     display: inline !important;
-    font-size: 0.72rem !important;
+    font-size: 0.74rem !important;
     font-weight: 700 !important;
   }
   .tv-time-display {
-    font-size: 0.69rem !important;
-    margin-left: 3px !important;
+    font-size: 0.72rem !important;
+    margin-left: 4px !important;
     white-space: nowrap !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  /* Hide desktop-only controls on portrait phones so essential buttons never crowd */
+  /* Minimalist phone OSD: keep ONLY Play + Time on left, Speed + CC + Zoom + Fullscreen on right!
+     Never overflows 360px-393px portrait OR 852x393 iPhone 15 Pro landscape! */
+  #tvPrevEpBtn,
+  #tvNextEpBtn,
+  #tvRewindBtn,
+  #tvForwardBtn,
   #tvVolumeControl,
   #tvCinemaBtn,
   #tvTheaterBtn,
   #tvAudioModeBtn {
     display: none !important;
   }
-  #tvRewindBtn,
-  #tvForwardBtn {
-    width: 32px !important;
-    padding: 0 !important;
-  }
-  #tvRewindBtn .tv-ctrl-lbl,
-  #tvForwardBtn .tv-ctrl-lbl {
+  /* Show black-bar crop button cleanly inside fullscreen / landscape only on narrow portrait phones */
+  body:not(.ios-video-fullscreen):not(.is-page-fullscreen):not(.mobile-landscape) #tvZoomBtn {
     display: none !important;
   }
 }
@@ -17775,7 +17765,7 @@ body.touch-device * {
 .player-wrapper.letterbox-cropped:-webkit-full-screen video,
 body.mobile-landscape .player-wrapper.letterbox-cropped video {
   object-fit: cover !important;
-  transform: scale(var(--lb-zoom, 1));
+  transform: scale3d(calc(var(--lb-zoom, 1) * var(--imax-zoom, 1)), calc(var(--lb-zoom, 1) * var(--imax-zoom, 1)), 1);
   transform-origin: center center;
 }
 /* Manual Fill-to-Screen / Pinch-to-Zoom crop (removes all top/bottom & side black bars on 20:9 phones) */
@@ -17786,7 +17776,7 @@ body.mobile-landscape .player-wrapper.video-fill-crop video {
   width: 100% !important;
   height: 100% !important;
   object-fit: cover !important;
-  transform: scale(var(--lb-zoom, 1.01));
+  transform: scale3d(calc(var(--lb-zoom, 1.01) * var(--imax-zoom, 1)), calc(var(--lb-zoom, 1.01) * var(--imax-zoom, 1)), 1);
   transform-origin: center center;
 }
 #tvZoomBtn.active {
@@ -17808,23 +17798,171 @@ body.mobile-landscape .player-wrapper.video-fill-crop video {
   opacity: 0 !important;
   pointer-events: none !important;
 }
+/* ================= FULLSCREEN TOP BAR (EXIT + CHAT TOGGLE) & IOS CUSTOM FULLSCREEN (oulo_231) ================= */
+.tv-fs-topbar {
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 25;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: max(14px, env(safe-area-inset-top, 14px)) max(14px, env(safe-area-inset-right, 14px)) 24px max(14px, env(safe-area-inset-left, 14px));
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.32) 55%, transparent 100%);
+  pointer-events: none;
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 0.26s ease, transform 0.26s ease;
+}
+.tv-fs-topbar.osd-faded {
+  opacity: 0;
+  transform: translateY(-8px);
+  pointer-events: none !important;
+}
+.tv-fs-pill-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: rgba(16, 18, 26, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.15s ease;
+}
+.tv-fs-pill-btn svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.tv-fs-pill-btn:active {
+  transform: scale(0.95);
+}
+.tv-fs-pill-btn.active {
+  background: rgba(var(--accent-rgb), 0.26);
+  border-color: rgba(var(--accent-rgb), 0.55);
+  color: #ffffff;
+}
+body.ios-video-fullscreen .tv-fs-topbar,
+body.is-page-fullscreen .tv-fs-topbar,
+#playerWrapper:fullscreen .tv-fs-topbar,
+#playerWrapper:-webkit-full-screen .tv-fs-topbar {
+  display: flex;
+}
+
 body.ios-video-fullscreen {
   overflow: hidden !important;
 }
+body.ios-video-fullscreen .topbar,
+body.ios-video-fullscreen .room-topbar,
+body.ios-video-fullscreen .mobile-room-tabs,
+body.ios-video-fullscreen .z01-panel,
+body.ios-video-fullscreen .mobile-bottom-nav,
+body.ios-video-fullscreen .nav-rail {
+  display: none !important;
+}
 body.ios-video-fullscreen #playerWrapper {
   position: fixed !important;
-  inset: 0 !important;
-  width: 100vw !important;
-  height: 100dvh !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: auto !important;
+  height: auto !important;
   max-width: none !important;
   max-height: none !important;
   aspect-ratio: auto !important;
   z-index: 99999 !important;
   border-radius: 0 !important;
   background: #000000 !important;
+  margin: 0 !important;
+}
+body.ios-video-fullscreen #playerWrapper #mainVideo {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
+body.ios-video-fullscreen #playerWrapper.video-fill-crop #mainVideo,
+body.ios-video-fullscreen #playerWrapper.letterbox-cropped #mainVideo {
+  object-fit: cover !important;
 }
 body.ios-video-fullscreen #playerWrapper .tv-player-osd {
-  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)) !important;
+  padding-left: max(12px, env(safe-area-inset-left, 12px)) !important;
+  padding-right: max(12px, env(safe-area-inset-right, 12px)) !important;
+  padding-bottom: max(12px, env(safe-area-inset-bottom, 12px)) !important;
+}
+
+/* Fullscreen Live Chat Drawer (works in both iOS custom fullscreen & Page Fullscreen!) */
+body.ios-video-fullscreen.fs-chat-open .room-sidebar,
+body.is-page-fullscreen.fs-chat-open .room-sidebar {
+  display: flex !important;
+  flex-direction: column !important;
+  position: fixed !important;
+  z-index: 100001 !important;
+  background: rgba(10, 12, 18, 0.90) !important;
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+  overflow: hidden !important;
+}
+body.ios-video-fullscreen.fs-chat-open .room-sidebar #rtab-chat,
+body.is-page-fullscreen.fs-chat-open .room-sidebar #rtab-chat {
+  display: flex !important;
+  flex-direction: column !important;
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+}
+body.ios-video-fullscreen.fs-chat-open .room-sidebar .sidebar-tabs,
+body.is-page-fullscreen.fs-chat-open .room-sidebar .sidebar-tabs {
+  display: flex !important;
+}
+@media (orientation: landscape) {
+  body.ios-video-fullscreen.fs-chat-open #playerWrapper {
+    right: min(320px, 38vw) !important;
+  }
+  body.is-page-fullscreen.fs-chat-open .room-stage {
+    width: calc(100vw - min(320px, 38vw)) !important;
+  }
+  body.ios-video-fullscreen.fs-chat-open .room-sidebar,
+  body.is-page-fullscreen.fs-chat-open .room-sidebar {
+    top: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    left: auto !important;
+    width: min(320px, 38vw) !important;
+    height: 100dvh !important;
+    border-left: 1px solid rgba(255, 255, 255, 0.10) !important;
+    padding-top: env(safe-area-inset-top, 0px) !important;
+    padding-right: env(safe-area-inset-right, 0px) !important;
+    padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+  }
+}
+@media (orientation: portrait) {
+  body.ios-video-fullscreen.fs-chat-open #playerWrapper {
+    bottom: 54dvh !important;
+  }
+  body.ios-video-fullscreen.fs-chat-open .room-sidebar,
+  body.is-page-fullscreen.fs-chat-open .room-sidebar {
+    top: auto !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100vw !important;
+    height: 54dvh !important;
+    border-top: 1px solid rgba(255, 255, 255, 0.12) !important;
+    padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+  }
 }
 
 /* Minimalist 2-icon Card Cover Actions (Flip + Pencil) & Clean Cover Row (oulo_213) */

@@ -1,16 +1,273 @@
-// oulo PRO — IMAX Action Zoom & Multi-Optics Cinema Lens Flares Engine
-// 100% artifact-free, zero ML downloads, pure GPU 60fps cinema optics:
-// 1) Spring-damped IMAX Action Zoom & Impact Breathing on explosions, bass & high-tension sequences
-// 2) 5 organic cinema lens flare archetypes with randomized sizes, angles, chromatic shifts,
-//    hexagonal/circular axis-tracked bokeh ghosts, and subtle atmospheric shimmer — never scripted
+// oulo PRO — Hardware WebGL IMAX Action Zoom & Multi-Optics Cinema Lens Flares Engine
+// 100% artifact-free, zero ML downloads, pure GPU 60fps procedural cinema optics:
+// 1) Spring-damped IMAX Action Zoom & Impact Breathing composed cleanly with --lb-zoom
+// 2) 5 organic cinema lens flare archetypes rendered in a single-pass WebGL fragment shader
+//    (anamorphic chromatic sheath, 6/8-blade iris starburst, diagonal streak, vintage Cooke/Zeiss
+//    halo arc, Black Pro-Mist film halation) + SDF hexagonal/ring/disc axis-tracked bokeh ghosts
+//    + Interleaved Gradient Noise anti-banding dither — zero CSS blur(8px) overhead, zero per-frame GC!
 
 const PROBE_W = 48;
 const PROBE_H = 27;
+const PROBE_TOTAL = PROBE_W * PROBE_H;
 const PROBE_INTERVAL_MS = 220; // ~4.5fps specular highlight & wind scan (cuts GPU->CPU readbacks by 60%)
-const LIVE_FLARE_COOLDOWN_MS = 3800;
-const BURST_FLARE_COOLDOWN_MS = 4800;
+const LIVE_FLARE_COOLDOWN_MS = 1800;
+const BURST_FLARE_COOLDOWN_MS = 2200;
+const MAX_GHOSTS = 5;
 
 const FLARE_STYLES = ['anamorphic', 'starburst', 'diagonal', 'halo_ring', 'promist'];
+const STYLE_INDEX = {
+  anamorphic: 0,
+  starburst: 1,
+  diagonal: 2,
+  halo_ring: 3,
+  promist: 4
+};
+const SHAPE_INDEX = {
+  hex: 0,
+  ring: 1,
+  disc: 2
+};
+
+const VERT_SRC = `
+attribute vec2 aPos;
+varying vec2 vUv;
+void main() {
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}
+`;
+
+const FRAG_SRC = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+varying vec2 vUv;
+
+uniform vec2 uRes;
+uniform vec2 uCenter;      // (nx, ny) top-left normalized [0..1]
+uniform vec3 uColor;       // (r, g, b) [0..1]
+uniform vec4 uParams0;     // (alpha, widthRatio, scale, styleIdx)
+uniform vec4 uParams1;     // (tilt, rayCount, rayRot, rayAsym)
+uniform vec4 uParams2;     // (chromaSplit, flareAspect, ringRadius, ringSpan)
+uniform float uAxisAng;
+uniform vec4 uGhostPos[5]; // (gx, gy, radius, ghostAlpha)
+uniform vec4 uGhostMeta[5];// (shapeId, hueShift255, aspect, active)
+
+float safeAtan(float y, float x) {
+  return atan(y, abs(x) < 1e-5 ? 1e-5 : x);
+}
+
+vec3 shiftCol(vec3 c, float d255) {
+  float d = d255 / 255.0;
+  return clamp(vec3(c.r + d, c.g + d * 0.35, c.b - d * 0.85), 0.0, 1.0);
+}
+
+vec2 rot2(vec2 p, float a) {
+  float c = cos(a);
+  float s = sin(a);
+  return vec2(p.x * c + p.y * s, -p.x * s + p.y * c);
+}
+
+// Exact signed distance to a regular hexagon of circumradius r
+float sdHexagon(vec2 p, float r) {
+  const vec3 k = vec3(-0.866025404, 0.5, 0.577350269);
+  p = abs(p);
+  p -= 2.0 * min(dot(k.xy, p), 0.0) * k.xy;
+  p -= vec2(clamp(p.x, -k.z * r, k.z * r), r);
+  return length(p) * sign(p.y);
+}
+
+// Interleaved Gradient Noise for banding-free cinema halation
+float ign(vec2 xy) {
+  return fract(52.9829189 * fract(dot(xy, vec2(0.06711056, 0.00583715))));
+}
+
+void main() {
+  float alpha = uParams0.x;
+  if (alpha < 0.004) {
+    gl_FragColor = vec4(0.0);
+    return;
+  }
+
+  float widthRatio = uParams0.y;
+  float scale = uParams0.z;
+  float style = uParams0.w;
+
+  float tilt = uParams1.x;
+  float rayCount = uParams1.y;
+  float rayRot = uParams1.z;
+  float rayAsym = uParams1.w;
+
+  float chromaSplit = uParams2.x;
+  float flareAspect = uParams2.y;
+  float ringRadius = uParams2.z;
+  float ringSpan = uParams2.w;
+
+  // Convert bottom-left WebGL vUv to top-left normalized video UV
+  vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
+  float aspect = uRes.x / max(uRes.y, 1.0);
+  vec2 p = (uv - uCenter) * vec2(aspect, 1.0);
+
+  vec3 col = vec3(0.0);
+
+  // ================= 1) PRIMARY LENS FLARE ARCHETYPE =================
+  if (style < 0.5 || (style > 1.5 && style < 2.5)) {
+    // Style 0: Anamorphic streak | Style 2: Diagonal optical streak
+    float ang = style > 1.5
+      ? (safeAtan(0.5 - uCenter.y, (0.5 - uCenter.x) * aspect) * 0.35 + tilt)
+      : tilt;
+    vec2 q = rot2(p, ang);
+
+    float halfW = aspect * clamp(widthRatio, 0.32, 0.96) * 0.52;
+    float softW = halfW * 1.24;
+    float softH = max(0.024, 0.044 * scale);
+    float split = aspect * chromaSplit * scale * 0.55;
+
+    // Rich chromatic aberration dispersion sheath (cool-shifted & warm-shifted cinema glass)
+    vec3 coolCol = shiftCol(uColor, -34.0);
+    vec3 warmCol = shiftCol(uColor, 24.0);
+    float sy = exp(-(q.y * q.y) / (2.0 * softH * softH));
+    float sxL = exp(-pow(max(abs(q.x + split) / max(softW, 0.001), 1e-5), 1.55) * 2.8);
+    float sxM = exp(-pow(max(abs(q.x) / max(softW, 0.001), 1e-5), 1.55) * 2.8);
+    float sxR = exp(-pow(max(abs(q.x - split) / max(softW, 0.001), 1e-5), 1.55) * 2.8);
+    col += (coolCol * sxL * 0.30 + uColor * sxM * 0.34 + warmCol * sxR * 0.20) * sy * alpha;
+
+    // Core optical ribbon + white-hot specular center
+    float coreH = max(0.010, 0.018 * scale);
+    float cy = exp(-(q.y * q.y) / (2.0 * coreH * coreH));
+    float cx = exp(-pow(max(abs(q.x) / max(halfW, 0.001), 1e-5), 1.42) * 3.1);
+    float cHotX = exp(-pow(max(abs(q.x) / max(halfW * 0.18, 0.001), 1e-5), 1.85) * 2.0);
+    float cHotY = exp(-(q.y * q.y) / (2.0 * coreH * coreH * 0.45));
+    col += uColor * (cx * cy * 0.82 * alpha);
+    col += vec3(1.0) * (cHotX * cHotY * 1.05 * alpha);
+  } else if (style < 1.5) {
+    // Style 1: 6- or 8-blade cinema iris diffraction starburst
+    float maxRay = max(0.14, aspect * 0.28 * scale * clamp(widthRatio, 0.62, 1.15));
+    float halfN = rayCount > 7.0 ? 4.0 : 3.0;
+    float stepAng = 3.14159265 / halfN;
+
+    for (int i = 0; i < 4; i++) {
+      float fi = float(i);
+      if (fi >= halfN) break;
+      float ang = rayRot + fi * stepAng;
+      bool isMain = mod(fi, 2.0) < 0.5;
+      float len = isMain ? maxRay : maxRay * rayAsym;
+      float thick = max(0.009, (isMain ? 0.019 : 0.0135) * scale);
+
+      vec2 q = rot2(p, ang);
+      float rx = exp(-pow(max(abs(q.x) / max(len, 0.001), 1e-5), 1.40) * 3.0);
+      float ry = exp(-(q.y * q.y) / (2.0 * thick * thick));
+      float coreX = exp(-pow(max(abs(q.x) / max(len * 0.24, 0.001), 1e-5), 1.9) * 2.2);
+      col += uColor * (rx * ry * 0.72 * alpha);
+      col += vec3(1.0) * (coreX * ry * 0.78 * alpha);
+    }
+  } else if (style < 3.5) {
+    // Style 3: Vintage cinema lens veiling halo arc + inner spectral dispersion arc
+    float ringR = max(0.13, aspect * ringRadius * scale);
+    float angToCenter = safeAtan(0.5 - uCenter.y, (0.5 - uCenter.x) * aspect);
+    float rLen = length(p);
+    float pAng = safeAtan(p.y, p.x);
+    float dAng = safeAtan(sin(pAng - angToCenter), cos(pAng - angToCenter));
+
+    // Primary outer veiling arc
+    float bandW = max(0.018, 0.030 * scale);
+    float rEnv = exp(-pow((rLen - ringR) / bandW, 2.0));
+    float aEnv = smoothstep(ringSpan * 0.65, ringSpan * 0.16, abs(dAng));
+    vec3 outerCol = shiftCol(uColor, 26.0);
+    col += outerCol * (rEnv * aEnv * 0.64 * alpha);
+
+    // Spectral edge fringe on the outer arc
+    float rFringe = exp(-pow((rLen - ringR * 1.038) / (bandW * 0.78), 2.0));
+    col += shiftCol(uColor, -38.0) * (rFringe * aEnv * 0.24 * alpha);
+
+    // Secondary inner spectral arc
+    float innerBandW = max(0.012, 0.020 * scale);
+    float rIn = exp(-pow((rLen - ringR * 0.84) / innerBandW, 2.0));
+    float aIn = smoothstep(ringSpan * 0.48, ringSpan * 0.12, abs(dAng));
+    col += shiftCol(uColor, -32.0) * (rIn * aIn * 0.44 * alpha);
+  } else {
+    // Style 4: Black Pro-Mist soft asymmetric volumetric film halation
+    vec2 q = rot2(p, tilt * 2.5);
+    float rx = max(0.14, aspect * 0.18 * scale * flareAspect);
+    float ry = max(0.11, 0.19 * scale / max(flareAspect, 0.25));
+    float ed = length(vec2(q.x / rx, q.y / ry));
+
+    float core = exp(-ed * ed * 6.2);
+    float mid = exp(-ed * ed * 2.15);
+    float veil = exp(-ed * 1.85) * smoothstep(2.5, 0.2, ed);
+    col += vec3(1.0) * (core * 0.62 * alpha);
+    col += uColor * ((mid * 0.54 + veil * 0.24) * alpha);
+  }
+
+  // ================= 2) CENTRAL OPTICAL SPECULAR BLOOM =================
+  float haloR = max(0.055, aspect * 0.074 * scale);
+  float dCenter = length(p) / haloR;
+  float hCore = exp(-dCenter * dCenter * 4.8);
+  float hMid = exp(-dCenter * dCenter * 1.50);
+  col += vec3(1.0) * (hCore * 0.48 * alpha);
+  col += uColor * (hMid * 0.36 * alpha);
+
+  // ================= 3) AXIS-TRACKED CINEMA BOKEH GHOSTS =================
+  for (int i = 0; i < 5; i++) {
+    float gAlpha = uGhostPos[i].w;
+    if (gAlpha <= 0.002 || uGhostMeta[i].w < 0.5) continue;
+
+    vec2 gPos = uGhostPos[i].xy;
+    float gRad = max(0.022, aspect * uGhostPos[i].z * scale);
+    float gShape = uGhostMeta[i].x;
+    float gHue = uGhostMeta[i].y;
+    float gAspect = max(uGhostMeta[i].z, 0.35);
+
+    vec2 gp = (uv - gPos) * vec2(aspect, 1.0);
+    // Quick bounding reject for distant ghosts
+    if (dot(gp, gp) > gRad * gRad * 9.0) continue;
+
+    vec2 gq = rot2(gp, uAxisAng);
+    gq.x /= gAspect;
+    vec3 gCol = shiftCol(uColor, gHue);
+
+    if (gShape < 0.5) {
+      // Hexagonal aperture bokeh with soft optical defocus rim caustic
+      vec2 hq = rot2(gq, rayRot);
+      float sd = sdHexagon(hq, gRad * 0.86);
+      float soft = max(0.010, gRad * 0.26);
+      float fill = smoothstep(soft, -soft * 0.45, sd);
+      float rim = exp(-pow((sd + gRad * 0.10) / max(gRad * 0.22, 0.006), 2.0));
+      col += gCol * ((fill * 0.52 + rim * 0.45) * gAlpha);
+    } else if (gShape < 1.5) {
+      // Hollow optical bokeh ring
+      float gd = length(gq) / gRad;
+      float ring = exp(-pow((gd - 0.74) / 0.24, 2.0));
+      col += gCol * (ring * 0.92 * gAlpha);
+    } else {
+      // Soft lens ghost disc
+      float gd = length(gq) / gRad;
+      float disc = exp(-gd * gd * 2.65);
+      col += gCol * (disc * 0.88 * gAlpha);
+    }
+  }
+
+  // ================= 4) CINEMA SATURATION LIFT (1.28) & IGN ANTI-BANDING =================
+  float peak = max(col.r, max(col.g, col.b));
+  if (peak > 0.0015) {
+    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = max(vec3(0.0), mix(vec3(lum), col, 1.28));
+    // Soft filmic shoulder to prevent harsh RGB channel clipping on bright overlaps
+    col = col / (1.0 + col * 0.18);
+    // Interleaved Gradient Noise dither (±0.65 / 255) — eliminates 8-bit flare banding
+    float dither = (ign(gl_FragCoord.xy) - 0.5) * (1.3 / 255.0);
+    col = clamp(col + dither, 0.0, 1.0);
+  } else {
+    col = vec3(0.0);
+  }
+
+  float outA = clamp(max(col.r, max(col.g, col.b)), 0.0, 1.0);
+  gl_FragColor = vec4(col, outA);
+}
+`;
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : (v > hi ? hi : v);
@@ -31,6 +288,18 @@ class OuloImaxOpticsEngine {
     this.canvas = null;
     this.ctx = null;
 
+    // Hardware WebGL state
+    this.gl = null;
+    this.glProgram = null;
+    this.glBuf = null;
+    this.glLoc = null;
+    this.glContextLost = false;
+    this.renderBackend = 'none'; // 'webgl' | '2d' | 'none'
+
+    // Pre-allocated uniform upload arrays (zero per-frame GC!)
+    this.ghostPosArr = new Float32Array(MAX_GHOSTS * 4);
+    this.ghostMetaArr = new Float32Array(MAX_GHOSTS * 4);
+
     this.enabled = false;
     this.rafId = 0;
     this.idleTimer = 0;
@@ -39,14 +308,18 @@ class OuloImaxOpticsEngine {
     this.lastProbeTs = 0;
     this.lastStyle = '';
 
-    // Tiny specular highlight probe (zero CPU overhead)
+    // Tiny specular highlight & optical-flow probe with pre-allocated reusable buffers
     this.probeCanvas = document.createElement('canvas');
     this.probeCanvas.width = PROBE_W;
     this.probeCanvas.height = PROBE_H;
     this.probeCtx = this.probeCanvas.getContext('2d', { willReadFrequently: true });
+    this.lumaGrid = new Float32Array(PROBE_TOTAL);
+    this.prevLumaGrid = new Float32Array(PROBE_TOTAL);
+    this.hasPrevLuma = false;
+    this.windPayload = { vx: 0, vy: 0, strength: 0, rgb: [196, 224, 248] };
+
     this.corsCheckedSrc = '';
     this.corsBlocked = false;
-    this.prevLumaGrid = null;
     this.windHoldCount = 0;
     this.windSmoothVx = 0;
     this.windSmoothVy = 0;
@@ -79,9 +352,115 @@ class OuloImaxOpticsEngine {
     this.zoomPunch = 0;
     this.actionTension = 0;
     this.lastAppliedZoom = 1.0;
+    this.zoomingActive = false;
 
     this.onResizeBound = this.syncCanvasSize.bind(this);
     this.tickBound = this.tick.bind(this);
+    this.onContextLostBound = (e) => {
+      e.preventDefault();
+      this.glContextLost = true;
+    };
+    this.onContextRestoredBound = () => {
+      this.glContextLost = false;
+      if (this.canvas) this.initWebGL(this.canvas);
+    };
+  }
+
+  getBackend() {
+    return this.renderBackend;
+  }
+
+  compileShader(gl, type, src) {
+    const sh = gl.createShader(type);
+    if (!sh) return null;
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      console.warn('[IMAX WebGL] Shader compile error:', gl.getShaderInfoLog(sh));
+      gl.deleteShader(sh);
+      return null;
+    }
+    return sh;
+  }
+
+  initWebGL(canvas) {
+    if (!canvas) return false;
+    try {
+      const attrs = {
+        alpha: true,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        premultipliedAlpha: true,
+        preserveDrawingBuffer: false,
+        powerPreference: 'high-performance'
+      };
+      const gl = canvas.getContext('webgl2', attrs)
+        || canvas.getContext('webgl', attrs)
+        || canvas.getContext('experimental-webgl', attrs);
+      if (!gl) return false;
+
+      const vs = this.compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
+      const fs = this.compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
+      if (!vs || !fs) {
+        if (vs) gl.deleteShader(vs);
+        if (fs) gl.deleteShader(fs);
+        return false;
+      }
+
+      const prog = gl.createProgram();
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        console.warn('[IMAX WebGL] Program link error:', gl.getProgramInfoLog(prog));
+        gl.deleteProgram(prog);
+        return false;
+      }
+
+      // Single static fullscreen triangle — zero per-frame geometry uploads!
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+
+      const aPos = gl.getAttribLocation(prog, 'aPos');
+      gl.useProgram(prog);
+      gl.enableVertexAttribArray(aPos);
+      gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.enable(gl.BLEND);
+      // Additive optical light blending between multiple simultaneous flares
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.clearColor(0, 0, 0, 0);
+
+      this.gl = gl;
+      this.glProgram = prog;
+      this.glBuf = buf;
+      this.glLoc = {
+        aPos,
+        uRes: gl.getUniformLocation(prog, 'uRes'),
+        uCenter: gl.getUniformLocation(prog, 'uCenter'),
+        uColor: gl.getUniformLocation(prog, 'uColor'),
+        uParams0: gl.getUniformLocation(prog, 'uParams0'),
+        uParams1: gl.getUniformLocation(prog, 'uParams1'),
+        uParams2: gl.getUniformLocation(prog, 'uParams2'),
+        uAxisAng: gl.getUniformLocation(prog, 'uAxisAng'),
+        uGhostPos: gl.getUniformLocation(prog, 'uGhostPos[0]'),
+        uGhostMeta: gl.getUniformLocation(prog, 'uGhostMeta[0]')
+      };
+      this.renderBackend = 'webgl';
+      canvas.classList.remove('fx-imax-2d-fallback');
+      canvas.classList.add('fx-imax-webgl');
+      return true;
+    } catch (err) {
+      console.warn('[IMAX WebGL] Init fallback to 2D:', err);
+      return false;
+    }
   }
 
   pickNextStyle(preferredPool = null) {
@@ -94,23 +473,23 @@ class OuloImaxOpticsEngine {
 
   createFlareDna(style = null) {
     const st = style || this.pickNextStyle();
-    const ghostCount = st === 'halo_ring' ? Math.floor(rand(3, 6)) : Math.floor(rand(1, 4));
+    const ghostCount = st === 'halo_ring' ? Math.floor(rand(3, 6)) : Math.floor(rand(2, 5));
     const ghosts = [];
-    for (let i = 0; i < ghostCount; i++) {
+    for (let i = 0; i < Math.min(MAX_GHOSTS, ghostCount); i++) {
       // Position along optical lens axis: negative = opposite side of center, positive = same side
       const axisT = rand(-1.15, 0.45);
       ghosts.push({
         t: Math.abs(axisT) < 0.16 ? (axisT < 0 ? -0.35 : 0.35) : axisT,
-        radius: rand(0.016, 0.056),
-        alpha: rand(0.08, 0.22),
+        radius: rand(0.022, 0.068),
+        alpha: rand(0.18, 0.38),
         shape: Math.random() < 0.45 ? 'hex' : (Math.random() < 0.5 ? 'ring' : 'disc'),
-        hueShift: Math.floor(rand(-28, 32)),
-        aspect: rand(0.72, 1.38)
+        hueShift: Math.floor(rand(-32, 36)),
+        aspect: rand(0.74, 1.38)
       });
     }
     return {
       style: st,
-      scale: rand(0.62, 1.32),
+      scale: rand(0.84, 1.44),
       tilt: st === 'diagonal'
         ? (Math.random() < 0.5 ? 1 : -1) * rand(0.18, 0.62)
         : rand(-0.075, 0.075),
@@ -128,11 +507,31 @@ class OuloImaxOpticsEngine {
   }
 
   attach({ video, wrapper, canvas, onVisualWind }) {
+    if (this.canvas && this.canvas !== canvas) {
+      this.canvas.removeEventListener('webglcontextlost', this.onContextLostBound);
+      this.canvas.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
+    }
     this.video = video;
     this.wrapper = wrapper;
     this.canvas = canvas;
-    this.ctx = canvas ? canvas.getContext('2d', { alpha: true }) : null;
     this.windActiveCallback = typeof onVisualWind === 'function' ? onVisualWind : null;
+
+    this.gl = null;
+    this.ctx = null;
+    this.renderBackend = 'none';
+
+    if (canvas) {
+      canvas.addEventListener('webglcontextlost', this.onContextLostBound, false);
+      canvas.addEventListener('webglcontextrestored', this.onContextRestoredBound, false);
+      if (!this.initWebGL(canvas)) {
+        this.ctx = canvas.getContext('2d', { alpha: true });
+        if (this.ctx) {
+          this.renderBackend = '2d';
+          canvas.classList.remove('fx-imax-webgl');
+          canvas.classList.add('fx-imax-2d-fallback');
+        }
+      }
+    }
   }
 
   syncCanvasSize() {
@@ -142,21 +541,33 @@ class OuloImaxOpticsEngine {
     const qp = typeof window !== 'undefined' ? window.__ouloQualityProfile : null;
     const maxW = (qp && qp.imaxMaxW) || 640;
     const maxH = (qp && qp.imaxMaxH) || 360;
-    // Device-adaptive flare buffer: 480x270 on weak laptops, 640x360 mid, 800x450 high!
-    const outW = Math.min(maxW, Math.max(320, Math.round(rect.width * 0.45)));
-    const outH = Math.min(maxH, Math.max(180, Math.round(rect.height * 0.45)));
+    // WebGL shader renders at crisp higher scale with near-zero GPU cost; 2D stays compact
+    const scaleFactor = this.renderBackend === 'webgl' ? 0.72 : 0.45;
+    const outW = Math.min(maxW, Math.max(320, Math.round(rect.width * scaleFactor)));
+    const outH = Math.min(maxH, Math.max(180, Math.round(rect.height * scaleFactor)));
     if (this.canvas.width !== outW || this.canvas.height !== outH) {
       this.canvas.width = outW;
       this.canvas.height = outH;
+      if (this.gl && !this.glContextLost) {
+        this.gl.viewport(0, 0, outW, outH);
+      }
     }
   }
 
-  clearVisuals() {
-    if (this.ctx && this.canvas) {
+  clearCanvasSurface() {
+    if (!this.canvas) return;
+    if (this.gl && !this.glContextLost) {
+      this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      this.gl.clear(this.gl.COLOR_BUFFER_BIT);
+    } else if (this.ctx) {
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-      this.canvas.style.visibility = 'hidden';
-      this.canvasDirty = false;
     }
+    this.canvas.style.visibility = 'hidden';
+    this.canvasDirty = false;
+  }
+
+  clearVisuals() {
+    this.clearCanvasSurface();
     this.burstFlares.length = 0;
     this.liveHoldCount = 0;
     this.liveFlareActive = false;
@@ -171,12 +582,24 @@ class OuloImaxOpticsEngine {
     this.zoomPunch = 0;
     this.actionTension = 0;
     this.applyVideoZoom(1.0, true);
-    this.prevLumaGrid = null;
+    this.hasPrevLuma = false;
     this.windHoldCount = 0;
     this.windSmoothVx = 0;
     this.windSmoothVy = 0;
     this.windSmoothStrength = 0;
-    this.windActiveCallback?.({ vx: 0, vy: 0, strength: 0, rgb: [196, 224, 248] });
+    this.emitWind(0, 0, 0, 196, 224, 248);
+  }
+
+  emitWind(vx, vy, strength, r, g, b) {
+    if (!this.windActiveCallback) return;
+    const p = this.windPayload;
+    p.vx = vx;
+    p.vy = vy;
+    p.strength = strength;
+    p.rgb[0] = r;
+    p.rgb[1] = g;
+    p.rgb[2] = b;
+    this.windActiveCallback(p);
   }
 
   resetForNewMedia() {
@@ -192,7 +615,7 @@ class OuloImaxOpticsEngine {
     this.enabled = next;
     document.body.classList.toggle('fx-imax-on', this.opticsEnabled);
     if (!this.opticsEnabled) {
-      if (this.ctx && this.canvas) this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      this.clearCanvasSurface();
       this.burstFlares.length = 0;
       this.liveFlares[0].alpha = 0;
       this.liveFlares[0].targetAlpha = 0;
@@ -203,12 +626,12 @@ class OuloImaxOpticsEngine {
       this.applyVideoZoom(1.0, true);
     }
     if (!this.windEnabled) {
-      this.prevLumaGrid = null;
+      this.hasPrevLuma = false;
       this.windHoldCount = 0;
       this.windSmoothVx = 0;
       this.windSmoothVy = 0;
       this.windSmoothStrength = 0;
-      this.windActiveCallback?.({ vx: 0, vy: 0, strength: 0, rgb: [196, 224, 248] });
+      this.emitWind(0, 0, 0, 196, 224, 248);
     }
     if (!next) {
       this.stopLoop();
@@ -245,7 +668,6 @@ class OuloImaxOpticsEngine {
     const minC = Math.min(r, g, b);
     const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
     if (sat < 0.22) {
-      // Randomly vary coating tint subtly between cool sapphire, pale ice, and soft warm champagne
       const warmChance = Math.random() < 0.28;
       if (warmChance) {
         return [
@@ -284,28 +706,30 @@ class OuloImaxOpticsEngine {
     const intensity = clamp(Number(cue.intensity) || 0.75, 0.15, 1.0);
     const rgb = Array.isArray(cue.rgb) && cue.rgb.length === 3 ? cue.rgb : [120, 208, 255];
 
-    // 1) Dynamic IMAX Action Zoom impulse + tension envelope
+    // 1) Dynamic IMAX Action Zoom impulse + tension envelope (expressive cinema breathing)
     if (type === 'explosion') {
-      this.zoomPunch = Math.min(0.042, this.zoomPunch + 0.024 * intensity);
-      this.actionTension = Math.min(1.0, this.actionTension + 0.38 * intensity);
+      this.zoomPunch = Math.min(0.068, this.zoomPunch + 0.038 * intensity);
+      this.actionTension = Math.min(1.0, this.actionTension + 0.48 * intensity);
     } else if (type === 'gunshot' || type === 'bass') {
-      this.zoomPunch = Math.min(0.032, this.zoomPunch + 0.013 * intensity);
-      this.actionTension = Math.min(1.0, this.actionTension + 0.22 * intensity);
+      this.zoomPunch = Math.min(0.048, this.zoomPunch + 0.022 * intensity);
+      this.actionTension = Math.min(1.0, this.actionTension + 0.28 * intensity);
     } else if (type === 'lightning' || type === 'flash') {
-      this.zoomPunch = Math.min(0.028, this.zoomPunch + 0.012 * intensity);
-      this.actionTension = Math.min(1.0, this.actionTension + 0.18 * intensity);
+      this.zoomPunch = Math.min(0.044, this.zoomPunch + 0.020 * intensity);
+      this.actionTension = Math.min(1.0, this.actionTension + 0.24 * intensity);
     } else if (type === 'heartbeat') {
-      this.zoomPunch = Math.min(0.024, this.zoomPunch + 0.011 * intensity);
+      this.zoomPunch = Math.min(0.036, this.zoomPunch + 0.018 * intensity);
     } else if (type === 'stereo_sweep') {
-      this.actionTension = Math.min(1.0, this.actionTension + 0.14 * intensity);
+      this.actionTension = Math.min(1.0, this.actionTension + 0.18 * intensity);
     }
 
-    // 2) Optical Cinema Flare Burst — strictly on major bright events with cooldown & organic shape variety
+    // 2) Optical Cinema Flare Burst — on bright impacts & heavy drops with smooth organic variety
     const now = performance.now();
     const qualifiesForFlare =
-      (type === 'explosion' && intensity >= 0.72) ||
-      (type === 'lightning' && intensity >= 0.65) ||
-      (type === 'flash' && intensity >= 0.72);
+      (type === 'explosion' && intensity >= 0.55) ||
+      (type === 'lightning' && intensity >= 0.50) ||
+      (type === 'flash' && intensity >= 0.55) ||
+      (type === 'gunshot' && intensity >= 0.65) ||
+      (type === 'bass' && intensity >= 0.72);
 
     if (qualifiesForFlare && (isDemo || now - this.lastBurstAt >= BURST_FLARE_COOLDOWN_MS)) {
       if (!isDemo) this.lastBurstAt = now;
@@ -322,20 +746,27 @@ class OuloImaxOpticsEngine {
           ? ['diagonal', 'starburst', 'anamorphic']
           : FLARE_STYLES;
 
-      const lifeMs = Math.round(rand(440, 760) * (type === 'explosion' ? 1.12 : 1.0));
+      const lifeMs = Math.round(rand(680, 1120) * (type === 'explosion' ? 1.15 : 1.0));
       this.burstFlares.push({
         x,
         y,
         r: fr,
         g: fg,
         b: fb,
-        intensity: clamp(intensity * rand(0.58, 0.84), 0.26, 0.84),
-        width: rand(0.55, 0.94),
+        intensity: clamp(intensity * rand(0.76, 1.02), 0.52, 0.96),
+        width: rand(0.68, 0.98),
         age: 0,
         lifeMs,
         dna: this.createFlareDna(this.pickNextStyle(pool))
       });
       if (this.burstFlares.length > 2) this.burstFlares.shift();
+
+      // Wake loop immediately if paused/idle (e.g. demo mode!)
+      if (this.idleTimer) {
+        clearTimeout(this.idleTimer);
+        this.idleTimer = 0;
+        if (this.enabled && !this.rafId) this.rafId = requestAnimationFrame(this.tickBound);
+      }
     }
   }
 
@@ -351,12 +782,13 @@ class OuloImaxOpticsEngine {
 
   estimateOpticalWind(lumaGrid, data) {
     if (!this.windEnabled || !this.windActiveCallback) {
-      this.prevLumaGrid = null;
+      this.hasPrevLuma = false;
       return;
     }
     const prev = this.prevLumaGrid;
-    if (!prev || prev.length !== lumaGrid.length) {
-      this.prevLumaGrid = new Float32Array(lumaGrid);
+    if (!this.hasPrevLuma) {
+      prev.set(lumaGrid);
+      this.hasPrevLuma = true;
       return;
     }
 
@@ -383,29 +815,17 @@ class OuloImaxOpticsEngine {
 
     // Scene cut (sudden global jump) or still frame -> decay wind smoothly without false gust
     if (mad > 32 || mad < 2.1) {
-      this.prevLumaGrid.set(lumaGrid);
+      prev.set(lumaGrid);
       this.windHoldCount = 0;
       this.windSmoothStrength *= 0.84;
       if (this.windSmoothStrength < 0.03) this.windSmoothStrength = 0;
-      this.windActiveCallback({
-        vx: this.windSmoothVx,
-        vy: this.windSmoothVy,
-        strength: this.windSmoothStrength,
-        rgb: [204, 224, 245]
-      });
+      this.emitWind(this.windSmoothVx, this.windSmoothVy, this.windSmoothStrength, 204, 224, 245);
       return;
     }
 
     // 2) Fast 2D shift-correlation optical flow across dx in [-3..+3], dy in [-1..+1]
-    //    Finds the true dominant sweep direction of the picture (wind, fast pan, vehicle, storm)
-    let sad0 = 0;
-    for (let y = minY; y < maxY; y += 2) {
-      const ro = y * PROBE_W;
-      for (let x = minX; x < maxX; x += 2) {
-        sad0 += Math.abs(lumaGrid[ro + x] - prev[ro + x]);
-      }
-    }
-
+    //    Reuses diffSum as sad0 directly (eliminates a redundant full grid pass!)
+    const sad0 = diffSum;
     let bestDx = 0;
     let bestDy = 0;
     let bestSad = sad0;
@@ -419,6 +839,7 @@ class OuloImaxOpticsEngine {
           for (let x = minX; x < maxX; x += 2) {
             sad += Math.abs(lumaGrid[roCur + x] - prev[roPrev + (x - dx)]);
           }
+          if (sad >= bestSad) break; // Early exit branch pruning!
         }
         if (sad < bestSad) {
           bestSad = sad;
@@ -428,13 +849,11 @@ class OuloImaxOpticsEngine {
       }
     }
 
-    // Store current frame for next tick
-    this.prevLumaGrid.set(lumaGrid);
+    prev.set(lumaGrid);
 
     const coherence = sad0 > 1 ? (sad0 - bestSad) / sad0 : 0;
-    // Coherent directional sweep OR broad turbulent motion across the frame (trees, storm, dust, snow)
-    const hasDirectionalFlow = bestDx !== 0 && coherence >= 0.14 && mad >= 3.2;
-    const hasTurbulentGust = !hasDirectionalFlow && activeRatio >= 0.56 && mad >= 7.5 && mad <= 25;
+    const hasDirectionalFlow = bestDx !== 0 && coherence >= 0.11 && mad >= 2.5;
+    const hasTurbulentGust = !hasDirectionalFlow && activeRatio >= 0.48 && mad >= 6.0 && mad <= 26;
 
     let targetStrength = 0;
     let targetVx = this.windSmoothVx || 1;
@@ -442,26 +861,24 @@ class OuloImaxOpticsEngine {
 
     if (hasDirectionalFlow) {
       this.windHoldCount = Math.min(8, this.windHoldCount + 1);
-      if (this.windHoldCount >= 2) {
-        // Motion of picture features: if pixels shift +dx, wind sweeps in +dx direction
-        targetVx = clamp(bestDx / 2.2, -1.35, 1.35);
+      if (this.windHoldCount >= 1) {
+        targetVx = clamp(bestDx / 2.0, -1.45, 1.45);
         targetVy = clamp(bestDy * 0.35, -0.45, 0.45);
-        const speedNorm = clamp((Math.abs(bestDx) / 3) * 0.65 + coherence * 0.75 + (mad / 22) * 0.35, 0, 1);
-        targetStrength = clamp(speedNorm, 0.22, 1.0);
+        const speedNorm = clamp((Math.abs(bestDx) / 2.6) * 0.68 + coherence * 0.85 + (mad / 18) * 0.38, 0, 1);
+        targetStrength = clamp(speedNorm, 0.32, 1.0);
       }
     } else if (hasTurbulentGust) {
       this.windHoldCount = Math.min(6, this.windHoldCount + 1);
-      if (this.windHoldCount >= 3) {
-        const dir = this.windSmoothVx >= 0 ? 0.85 : -0.85;
-        targetVx = dir;
+      if (this.windHoldCount >= 2) {
+        targetVx = this.windSmoothVx >= 0 ? 0.92 : -0.92;
         targetVy = 0.08;
-        targetStrength = clamp((mad - 6.5) / 18, 0.18, 0.62);
+        targetStrength = clamp((mad - 5.2) / 14, 0.28, 0.78);
       }
     } else {
       this.windHoldCount = Math.max(0, this.windHoldCount - 1);
     }
 
-    // 3) Sample soft airy scene color from frame perimeter (sandstorm gold, icy blue, misty green, storm slate)
+    // 3) Sample soft airy scene color from frame perimeter
     let rSum = 0;
     let gSum = 0;
     let bSum = 0;
@@ -478,12 +895,6 @@ class OuloImaxOpticsEngine {
     const avgR = cCount ? rSum / cCount : 170;
     const avgG = cCount ? gSum / cCount : 195;
     const avgB = cCount ? bSum / cCount : 220;
-    // Lift toward luminous airy mist so ribbons stay sleek & visible over dark Ambilight
-    const airRgb = [
-      Math.round(lerp(avgR, 224, 0.58)),
-      Math.round(lerp(avgG, 234, 0.58)),
-      Math.round(lerp(avgB, 248, 0.58))
-    ];
 
     const easeUp = targetStrength > this.windSmoothStrength ? 0.34 : 0.14;
     this.windSmoothStrength = lerp(this.windSmoothStrength, targetStrength, easeUp);
@@ -493,12 +904,14 @@ class OuloImaxOpticsEngine {
     }
     if (this.windSmoothStrength < 0.025) this.windSmoothStrength = 0;
 
-    this.windActiveCallback({
-      vx: this.windSmoothVx,
-      vy: this.windSmoothVy,
-      strength: this.windSmoothStrength,
-      rgb: airRgb
-    });
+    this.emitWind(
+      this.windSmoothVx,
+      this.windSmoothVy,
+      this.windSmoothStrength,
+      Math.round(lerp(avgR, 224, 0.58)),
+      Math.round(lerp(avgG, 234, 0.58)),
+      Math.round(lerp(avgB, 248, 0.58))
+    );
   }
 
   scanVideoHighlights(now) {
@@ -527,31 +940,29 @@ class OuloImaxOpticsEngine {
         fl.targetAlpha = 0;
       };
 
-      // 1) Compute mean frame brightness + count blown-out specular pixels
+      // 1) Reuse pre-allocated lumaGrid (zero per-tick GC allocations!)
       let lumaSum = 0;
       let hotCount = 0;
-      const total = PROBE_W * PROBE_H;
-      const lumaGrid = new Float32Array(total);
-      for (let i = 0; i < total; i++) {
+      const lumaGrid = this.lumaGrid;
+      for (let i = 0; i < PROBE_TOTAL; i++) {
         const o = i * 4;
         const lum = data[o] * 0.299 + data[o + 1] * 0.587 + data[o + 2] * 0.114;
         lumaGrid[i] = lum;
         lumaSum += lum;
-        if (lum >= 242) hotCount++;
+        if (lum >= 228) hotCount++;
       }
 
-      // Feed real-time optical flow wind detector from the exact same frame buffer (zero extra drawImage!)
+      // Feed real-time optical flow wind detector from the exact same frame buffer
       this.estimateOpticalWind(lumaGrid, data);
 
       if (!this.opticsEnabled) {
         clearLive();
         return;
       }
-      const meanLuma = lumaSum / total;
-      const hotRatio = hotCount / total;
+      const meanLuma = lumaSum / PROBE_TOTAL;
+      const hotRatio = hotCount / PROBE_TOTAL;
 
-      // Only trigger on dark/dramatic scenes with a focused pinpoint light source
-      if (meanLuma > 118 || hotRatio > 0.065 || hotCount === 0) {
+      if (meanLuma > 148 || hotRatio > 0.11 || hotCount === 0) {
         clearLive();
         return;
       }
@@ -561,14 +972,19 @@ class OuloImaxOpticsEngine {
         return;
       }
 
-      // 2) Find the single strongest clipped specular peak (ignore borders & bottom 20% subtitles)
+      // 2) Find the single strongest specular peak (ignore borders & bottom 20% subtitles)
       const minRow = Math.floor(PROBE_H * 0.08);
       const maxRow = Math.floor(PROBE_H * 0.80);
       const minCol = 3;
       const maxCol = PROBE_W - 3;
-      const thresh = Math.max(244, meanLuma + 124);
+      const thresh = Math.max(228, meanLuma + 96);
 
-      let best = null;
+      let bestScore = -1;
+      let bestX = 0;
+      let bestY = 0;
+      let bestLum = 0;
+      let bestIdx = 0;
+
       for (let y = minRow; y < maxRow; y++) {
         const rowOff = y * PROBE_W;
         for (let x = minCol; x < maxCol; x++) {
@@ -577,49 +993,44 @@ class OuloImaxOpticsEngine {
           if (lum < thresh) continue;
 
           const nb = (lumaGrid[idx - 1] + lumaGrid[idx + 1] + lumaGrid[idx - PROBE_W] + lumaGrid[idx + PROBE_W]) * 0.25;
-          if (nb < 224) continue;
-          const score = (lum - thresh) * 2 + (nb - 220);
+          if (nb < 204) continue;
+          const score = (lum - thresh) * 2 + (nb - 200);
 
-          if (!best || score > best.score) {
-            const o = idx * 4;
-            best = {
-              score,
-              nx: (x + 0.5) / PROBE_W,
-              ny: (y + 0.5) / PROBE_H,
-              lum,
-              r: data[o],
-              g: data[o + 1],
-              b: data[o + 2]
-            };
+          if (score > bestScore) {
+            bestScore = score;
+            bestX = x;
+            bestY = y;
+            bestLum = lum;
+            bestIdx = idx;
           }
         }
       }
 
-      if (!best) {
+      if (bestScore < 0) {
         clearLive();
         return;
       }
 
       this.liveHoldCount++;
-      if (!this.liveFlareActive && this.liveHoldCount < 2) {
+      if (!this.liveFlareActive && this.liveHoldCount < 1) {
         return;
       }
 
-      // Fresh organic lens shape every time a brand-new light source appears!
       if (!this.liveFlareActive) {
         fl.dna = this.createFlareDna(this.pickNextStyle());
         this.liveFlareActive = true;
       }
 
-      const contrastBoost = clamp((best.lum - meanLuma - 120) / 95, 0, 1);
-      const [tr, tg, tb] = this.tintAnamorphicColor(best.r, best.g, best.b);
-      fl.tx = best.nx;
-      fl.ty = best.ny;
+      const o = bestIdx * 4;
+      const contrastBoost = clamp((bestLum - meanLuma - 92) / 95, 0, 1);
+      const [tr, tg, tb] = this.tintAnamorphicColor(data[o], data[o + 1], data[o + 2]);
+      fl.tx = (bestX + 0.5) / PROBE_W;
+      fl.ty = (bestY + 0.5) / PROBE_H;
       fl.tr = tr;
       fl.tg = tg;
       fl.tb = tb;
-      fl.targetAlpha = clamp(0.18 + contrastBoost * 0.28, 0, 0.46);
-      fl.width = (0.48 + contrastBoost * 0.30) * fl.dna.scale;
+      fl.targetAlpha = clamp(0.38 + contrastBoost * 0.42, 0.34, 0.80);
+      fl.width = (0.64 + contrastBoost * 0.34) * fl.dna.scale;
     } catch {
       this.corsBlocked = true;
       this.liveFlares[0].targetAlpha = 0;
@@ -630,13 +1041,74 @@ class OuloImaxOpticsEngine {
     if (!this.video) return;
     if (!force && Math.abs(scale - this.lastAppliedZoom) < 0.00025) return;
     this.lastAppliedZoom = scale;
-    if (Math.abs(scale - 1.0) < 0.0006) {
-      if (this.video.style.transform) this.video.style.transform = '';
+    const isZooming = Math.abs(scale - 1.0) >= 0.0006;
+    if (!isZooming) {
+      if (this.zoomingActive || force) {
+        this.video.style.removeProperty('--imax-zoom');
+        this.video.classList.remove('fx-imax-zooming');
+        this.zoomingActive = false;
+      }
     } else {
-      this.video.style.transform = `scale3d(${scale.toFixed(4)}, ${scale.toFixed(4)}, 1)`;
+      if (!this.zoomingActive) {
+        this.video.classList.add('fx-imax-zooming');
+        this.zoomingActive = true;
+      }
+      this.video.style.setProperty('--imax-zoom', scale.toFixed(4));
     }
   }
 
+  // ================= HARDWARE WEBGL PROCEDURAL FLARE PASS =================
+  drawOpticalFlareWebGL(cw, ch, nx, ny, r, g, b, baseAlpha, widthRatio, dna, nowSec) {
+    const gl = this.gl;
+    const loc = this.glLoc;
+    if (!gl || !loc || this.glContextLost) return;
+
+    const shimmer = 1 + Math.sin(nowSec * dna.shimmerFreq + dna.shimmerPhase) * 0.07;
+    const alpha = clamp(baseAlpha * shimmer, 0, 0.95);
+    if (alpha < 0.012) return;
+
+    const styleIdx = STYLE_INDEX[dna.style] ?? 0;
+    const dx = nx - 0.5;
+    const dy = ny - 0.5;
+    const axisAng = Math.atan2(dy, dx);
+
+    const gPos = this.ghostPosArr;
+    const gMeta = this.ghostMetaArr;
+    const ghosts = dna.ghosts || [];
+    for (let i = 0; i < MAX_GHOSTS; i++) {
+      const o = i * 4;
+      if (i < ghosts.length) {
+        const gh = ghosts[i];
+        const ga = alpha * gh.alpha;
+        gPos[o] = 0.5 + dx * gh.t;
+        gPos[o + 1] = 0.5 + dy * gh.t;
+        gPos[o + 2] = gh.radius;
+        gPos[o + 3] = ga >= 0.006 ? ga : 0;
+
+        gMeta[o] = SHAPE_INDEX[gh.shape] ?? 2;
+        gMeta[o + 1] = gh.hueShift;
+        gMeta[o + 2] = gh.aspect;
+        gMeta[o + 3] = ga >= 0.006 ? 1 : 0;
+      } else {
+        gPos[o + 3] = 0;
+        gMeta[o + 3] = 0;
+      }
+    }
+
+    gl.uniform2f(loc.uRes, cw, ch);
+    gl.uniform2f(loc.uCenter, nx, ny);
+    gl.uniform3f(loc.uColor, r / 255, g / 255, b / 255);
+    gl.uniform4f(loc.uParams0, alpha, widthRatio, dna.scale, styleIdx);
+    gl.uniform4f(loc.uParams1, dna.tilt, dna.rayCount, dna.rayRot, dna.rayAsym);
+    gl.uniform4f(loc.uParams2, dna.chromaSplit, dna.aspect, dna.ringRadius, dna.ringSpan);
+    gl.uniform1f(loc.uAxisAng, axisAng);
+    gl.uniform4fv(loc.uGhostPos, gPos);
+    gl.uniform4fv(loc.uGhostMeta, gMeta);
+
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // ================= 2D FALLBACK (ONLY IF WEBGL UNAVAILABLE) =================
   drawHexPath(ctx, cx, cy, r, rot) {
     ctx.beginPath();
     for (let i = 0; i < 6; i++) {
@@ -649,7 +1121,7 @@ class OuloImaxOpticsEngine {
     ctx.closePath();
   }
 
-  drawAxisGhosts(ctx, cw, ch, nx, ny, r, g, b, alpha, dna) {
+  drawAxisGhosts2D(ctx, cw, ch, nx, ny, r, g, b, alpha, dna) {
     if (!dna.ghosts || !dna.ghosts.length) return;
     const dx = nx - 0.5;
     const dy = ny - 0.5;
@@ -701,8 +1173,7 @@ class OuloImaxOpticsEngine {
     }
   }
 
-  drawOpticalFlare(ctx, cw, ch, nx, ny, r, g, b, baseAlpha, widthRatio, dna, nowSec) {
-    // Organic atmospheric shimmer (±7%) so static light sources breathe naturally
+  drawOpticalFlare2D(ctx, cw, ch, nx, ny, r, g, b, baseAlpha, widthRatio, dna, nowSec) {
     const shimmer = 1 + Math.sin(nowSec * dna.shimmerFreq + dna.shimmerPhase) * 0.07;
     const alpha = clamp(baseAlpha * shimmer, 0, 0.95);
     if (alpha < 0.012) return;
@@ -725,7 +1196,6 @@ class OuloImaxOpticsEngine {
       ctx.translate(cx, cy);
       ctx.rotate(tilt);
 
-      // Subtle chromatic aberration fringe (shifted cool/warm layers like real cinema glass)
       const splitPx = cw * dna.chromaSplit * scale;
       const [cr, cg, cb] = this.shiftRgb(r, g, b, -26);
       const softH = Math.max(12, ch * 0.032 * scale);
@@ -741,7 +1211,6 @@ class OuloImaxOpticsEngine {
       ctx.ellipse(splitPx * 0.4, 0, softHalfW, softH, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Core optical streak
       const coreH = Math.max(2.6, ch * 0.0078 * scale);
       const coreGrad = ctx.createLinearGradient(-halfW, 0, halfW, 0);
       coreGrad.addColorStop(0, `rgba(${r},${g},${b},0)`);
@@ -757,7 +1226,6 @@ class OuloImaxOpticsEngine {
       ctx.fill();
       ctx.restore();
     } else if (style === 'starburst') {
-      // 6- or 8-blade iris diffraction starburst with alternating long & short tapered spikes
       const maxRay = Math.max(46, cw * 0.22 * scale * clamp(widthRatio, 0.55, 1.1));
       ctx.save();
       ctx.translate(cx, cy);
@@ -782,7 +1250,6 @@ class OuloImaxOpticsEngine {
       }
       ctx.restore();
     } else if (style === 'halo_ring') {
-      // Vintage cinema lens veiling arc wrapping delicately opposite the light source
       const ringR = Math.max(60, cw * dna.ringRadius * scale);
       const angToCenter = Math.atan2(ch * 0.5 - cy, cw * 0.5 - cx);
       const [rr, rg, rb] = this.shiftRgb(r, g, b, 24);
@@ -795,7 +1262,6 @@ class OuloImaxOpticsEngine {
       ctx.arc(cx, cy, ringR, angToCenter - dna.ringSpan * 0.5, angToCenter + dna.ringSpan * 0.5);
       ctx.stroke();
 
-      // Secondary inner spectral arc
       const [ir, ig, ib] = this.shiftRgb(r, g, b, -30);
       ctx.strokeStyle = `rgba(${ir},${ig},${ib},${(alpha * 0.24).toFixed(3)})`;
       ctx.lineWidth = Math.max(2.5, ch * 0.008 * scale);
@@ -804,7 +1270,6 @@ class OuloImaxOpticsEngine {
       ctx.stroke();
       ctx.restore();
     } else if (style === 'promist') {
-      // Soft Black Pro-Mist volumetric film halation (asymmetric organic oval bloom + tiny subtle glints)
       const rx = Math.max(55, cw * 0.14 * scale * dna.aspect);
       const ry = Math.max(40, ch * 0.15 * scale / dna.aspect);
       ctx.save();
@@ -823,7 +1288,6 @@ class OuloImaxOpticsEngine {
       ctx.restore();
     }
 
-    // Soft central optical bloom tailored to flare scale
     const haloR = Math.max(18, cw * 0.052 * scale);
     const haloGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, haloR);
     haloGrad.addColorStop(0, `rgba(255,255,255,${(alpha * 0.34).toFixed(3)})`);
@@ -834,10 +1298,61 @@ class OuloImaxOpticsEngine {
     ctx.arc(cx, cy, haloR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Axis-tracked multi-element cinema lens bokeh ghosts (hexagons, rings, discs)
-    this.drawAxisGhosts(ctx, cw, ch, nx, ny, r, g, b, alpha, dna);
-
+    this.drawAxisGhosts2D(ctx, cw, ch, nx, ny, r, g, b, alpha, dna);
     ctx.restore();
+  }
+
+  renderFrame(cw, ch, nowSec) {
+    if (this.gl && !this.glContextLost) {
+      const gl = this.gl;
+      gl.viewport(0, 0, cw, ch);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(this.glProgram);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.glBuf);
+      gl.vertexAttribPointer(this.glLoc.aPos, 2, gl.FLOAT, false, 0, 0);
+
+      for (const fl of this.liveFlares) {
+        if (fl.alpha > 0.012) {
+          this.drawOpticalFlareWebGL(
+            cw, ch, fl.x, fl.y,
+            fl.r, fl.g, fl.b,
+            fl.alpha, fl.width, fl.dna, nowSec
+          );
+        }
+      }
+      for (const bf of this.burstFlares) {
+        const p = bf.age / bf.lifeMs;
+        const env = p < 0.12 ? (p / 0.12) : Math.pow(1 - (p - 0.12) / 0.88, 1.85);
+        this.drawOpticalFlareWebGL(
+          cw, ch, bf.x, bf.y,
+          bf.r, bf.g, bf.b,
+          bf.intensity * env, bf.width, bf.dna, nowSec
+        );
+      }
+      return;
+    }
+
+    if (this.ctx) {
+      this.ctx.clearRect(0, 0, cw, ch);
+      for (const fl of this.liveFlares) {
+        if (fl.alpha > 0.012) {
+          this.drawOpticalFlare2D(
+            this.ctx, cw, ch, fl.x, fl.y,
+            Math.round(fl.r), Math.round(fl.g), Math.round(fl.b),
+            fl.alpha, fl.width, fl.dna, nowSec
+          );
+        }
+      }
+      for (const bf of this.burstFlares) {
+        const p = bf.age / bf.lifeMs;
+        const env = p < 0.12 ? (p / 0.12) : Math.pow(1 - (p - 0.12) / 0.88, 1.85);
+        this.drawOpticalFlare2D(
+          this.ctx, cw, ch, bf.x, bf.y,
+          bf.r, bf.g, bf.b,
+          bf.intensity * env, bf.width, bf.dna, nowSec
+        );
+      }
+    }
   }
 
   tick(now) {
@@ -847,13 +1362,10 @@ class OuloImaxOpticsEngine {
     const inRoom = !document.hidden && document.body.classList.contains('in-room-view');
     const playing = !!(this.video && !this.video.paused && !this.video.ended && this.video.readyState >= 2);
 
-    // Zero 144Hz CPU/GPU spinning when outside the room or paused with no active flare/zoom!
     if (!inRoom) {
       this.applyVideoZoom(1.0);
-      if (this.canvasDirty && this.ctx && this.canvas) {
-        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-        this.canvas.style.visibility = 'hidden';
-        this.canvasDirty = false;
+      if (this.canvasDirty) {
+        this.clearCanvasSurface();
       }
       this.idleTimer = setTimeout(() => {
         this.idleTimer = 0;
@@ -862,9 +1374,8 @@ class OuloImaxOpticsEngine {
       return;
     }
 
-    // Device-adaptive IMAX optics frame cap (low: 48ms ~20fps, mid: 36ms ~28fps, high: 30ms ~33fps)
     const qp = typeof window !== 'undefined' ? window.__ouloQualityProfile : null;
-    const frameInterval = (qp && qp.imaxFrameMs) || 32;
+    const frameInterval = (qp && qp.imaxFrameMs) || 28;
     if (this.lastFrameTs && (now - this.lastFrameTs) < frameInterval) {
       this.rafId = requestAnimationFrame(this.tickBound);
       return;
@@ -881,7 +1392,7 @@ class OuloImaxOpticsEngine {
       this.liveFlares[0].targetAlpha = 0;
       if (this.windSmoothStrength > 0) {
         this.windSmoothStrength = 0;
-        this.windActiveCallback?.({ vx: 0, vy: 0, strength: 0, rgb: [196, 224, 248] });
+        this.emitWind(0, 0, 0, 196, 224, 248);
       }
     }
 
@@ -893,20 +1404,21 @@ class OuloImaxOpticsEngine {
       return;
     }
 
-    // Spring-damped IMAX Action Zoom
-    this.zoomPunch *= Math.exp(-5.5 * dt);
-    this.actionTension *= Math.exp(-0.28 * dt);
-    const targetScale = 1.0 + (playing ? (this.actionTension * 0.017 + this.zoomPunch) : 0);
-    const springK = 38;
-    const damping = 10.5;
+    // Spring-damped IMAX Action Zoom (tangible cinema push-in on impacts & high tension)
+    this.zoomPunch *= Math.exp(-3.4 * dt);
+    this.actionTension *= Math.exp(-0.24 * dt);
+    const targetScale = 1.0 + (playing ? (this.actionTension * 0.026 + this.zoomPunch) : 0);
+    const springK = 36;
+    const damping = 9.2;
     const accel = (targetScale - this.zoomScale) * springK - this.zoomVel * damping;
     this.zoomVel += accel * dt;
-    this.zoomScale = clamp(this.zoomScale + this.zoomVel * dt, 1.0, 1.046);
+    this.zoomScale = clamp(this.zoomScale + this.zoomVel * dt, 1.0, 1.072);
     this.applyVideoZoom(this.zoomScale);
 
-    // Smoothly update live & burst optical flares and render ONLY when a flare is actually visible!
+    // Smoothly update live & burst optical flares and render ONLY when visible!
     let anyVisible = false;
-    if (this.ctx && this.canvas) {
+    const hasSurface = !!(this.canvas && ((this.gl && !this.glContextLost) || this.ctx));
+    if (hasSurface) {
       const cw = this.canvas.width;
       const ch = this.canvas.height;
 
@@ -948,36 +1460,12 @@ class OuloImaxOpticsEngine {
           this.canvas.style.visibility = 'visible';
           this.canvasDirty = true;
         }
-        this.ctx.clearRect(0, 0, cw, ch);
-        for (const fl of this.liveFlares) {
-          if (fl.alpha > 0.012) {
-            this.drawOpticalFlare(
-              this.ctx, cw, ch,
-              fl.x, fl.y,
-              Math.round(fl.r), Math.round(fl.g), Math.round(fl.b),
-              fl.alpha, fl.width, fl.dna, nowSec
-            );
-          }
-        }
-        for (const bf of this.burstFlares) {
-          const p = bf.age / bf.lifeMs;
-          const env = p < 0.12 ? (p / 0.12) : Math.pow(1 - (p - 0.12) / 0.88, 1.85);
-          this.drawOpticalFlare(
-            this.ctx, cw, ch,
-            bf.x, bf.y,
-            bf.r, bf.g, bf.b,
-            bf.intensity * env, bf.width, bf.dna, nowSec
-          );
-        }
+        this.renderFrame(cw, ch, nowSec);
       } else if (this.canvasDirty) {
-        // Clear ONCE and hide layer so Chromium skips blur(8px) + mix-blend-mode:screen completely while idle!
-        this.ctx.clearRect(0, 0, cw, ch);
-        this.canvas.style.visibility = 'hidden';
-        this.canvasDirty = false;
+        this.clearCanvasSurface();
       }
     }
 
-    // If paused & nothing animating, sleep lightly instead of spinning 144Hz
     const zoomSettled = Math.abs(this.zoomScale - 1.0) < 0.0005 && Math.abs(this.zoomVel) < 0.0005;
     if (!playing && !anyVisible && zoomSettled) {
       this.idleTimer = setTimeout(() => {

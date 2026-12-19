@@ -17,11 +17,11 @@
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_228" />
+  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_232" />
   <link rel="preload" as="script" href="/socket.io/socket.io.js" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_228" />
+  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_232" />
 </head>
 <body>
   <!-- Full-Viewport Seamless Ambient Lighting Canvas (EMA low-pass blurred 160x90 — zero clipping edges) -->
@@ -565,6 +565,18 @@
                       <div class="tv-feedback-bar-fill" id="tvFeedbackBarFill"></div>
                     </div>
                   </div>
+                </div>
+
+                <!-- Fullscreen Top Overlay (Exit Fullscreen + Chat Toggle) -->
+                <div class="tv-fs-topbar" id="tvFsTopBar">
+                  <button type="button" id="tvFsExitBtn" class="tv-fs-pill-btn" title="Выйти из полноэкранного режима" aria-label="Выйти из полноэкранного режима">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                    <span>Назад</span>
+                  </button>
+                  <button type="button" id="tvFsChatBtn" class="tv-fs-pill-btn" title="Показать или скрыть чат" aria-label="Чат">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    <span>Чат</span>
+                  </button>
                 </div>
 
                 <!-- Custom Player Controls Overlay (OSD) -->
@@ -2668,7 +2680,7 @@
           typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.closest === 'function' &&
           typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
-      var v = '20261217_oulo_228';
+      var v = '20261217_oulo_232';
       function loadSeq(src) {
         var el = document.createElement('script');
         el.src = src;
