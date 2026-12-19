@@ -185,7 +185,7 @@
     if (ouloMeshLoadingPromise) return ouloMeshLoadingPromise;
     try {
       const dynamicImport = new Function('u', 'return import(u)');
-      ouloMeshLoadingPromise = dynamicImport('/p2p-mesh.js?v=20261217_oulo_235')
+      ouloMeshLoadingPromise = dynamicImport('/p2p-mesh.js?v=20261217_oulo_236')
         .then((mod) => {
           ouloMeshEngine = mod.default || window.__ouloMesh || null;
           if (ouloMeshEngine) {
@@ -6809,6 +6809,253 @@
   const LOCAL_TORRENT_DEFAULT = 'http://127.0.0.1:47321';
   let localTorrentOnline = false;
   let activeLocalTorrentId = null;
+  const localOpenedTorrents = new Map();
+
+  function parseOuloReleaseVoice(item) {
+    if (Array.isArray(item.voices) && item.voices.length) {
+      return item.voices.slice(0, 2).join(', ');
+    }
+    const t = String(item.title || '');
+    const low = t.toLowerCase();
+    const knownStudios = [
+      ['Red Head Sound', /\bred\s*head\s*sound\b|\brhs\b/i],
+      ['HDRezka', /\bhdrezka\b/i],
+      ['LostFilm', /\blostfilm\b/i],
+      ['Кубик в кубе', /кубик\s*в\s*кубе|kubik/i],
+      ['Пифагор', /пифагор/i],
+      ['Дубляж', /дубляж|\bdub\b|\|\s*d\b/i],
+      ['Многоголосый', /многоголос|\bmvo\b/i],
+      ['Авторский', /авторск|\bavo\b/i],
+      ['Субтитры', /субтитр|\bsub\b/i],
+      ['Original', /\boriginal\b|\beng\b/i]
+    ];
+    for (const [label, rx] of knownStudios) {
+      if (rx.test(t)) return label;
+    }
+    return /[а-яё]/i.test(low) ? 'Русский' : 'Original';
+  }
+
+  function parseOuloReleaseRipTag(item) {
+    const t = String(item.title || '');
+    const q = item.quality || 'HD';
+    if (q === '4K' || /\b2160p\b|\b4k\b/i.test(t)) {
+      if (/hdr/i.test(t)) return '4K HDR';
+      if (/web-?dl/i.test(t)) return 'WEB-DL 4K';
+      if (/bdremux|remux/i.test(t)) return '4K Remux';
+      return '4K UHD';
+    }
+    if (/web-?dl/i.test(t)) return q === '1080p' ? 'WEB-DL 1080p' : `WEB-DL ${q}`;
+    if (/web-?rip/i.test(t)) return `WEBRip ${q}`;
+    if (/bdrip-?avc/i.test(t)) return 'BDRip-AVC';
+    if (/bdremux|remux/i.test(t)) return `Remux ${q}`;
+    if (/bdrip|blu-?ray/i.test(t)) return /hdr/i.test(t) ? `${q} HDR` : `BDRip ${q}`;
+    if (/hdrip/i.test(t)) return 'HDRip';
+    return q;
+  }
+
+  function scoreOuloTorrentRelease(item) {
+    const t = String(item.title || '').toLowerCase();
+    const seeders = Number(item.seeders || 0);
+    const sizeGb = Number(item.sizeBytes || 0) / (1024 * 1024 * 1024);
+
+    // Raw disc structures & camrips cannot stream cleanly in browser
+    const isUnplayableDisc = /\bbdmv\b|\bdvd5\b|\bdvd9\b|blu-?ray\s*disc|\.iso\b|\b3d\b|half-?sbs|half-?ou|\bcamrip\b|\btelesync\b|\bts\s+720/i.test(t);
+    if (isUnplayableDisc) return -10000 + seeders;
+
+    let score = Math.log2(seeders + 1) * 32;
+    if (seeders === 0) score -= 220;
+    else if (seeders >= 20) score += 28;
+    else if (seeders >= 5) score += 14;
+
+    // Prefer fast, Chromium/WebView2-friendly 1080p / WEB-DL / AVC releases for instant start
+    if (item.quality === '1080p') score += 34;
+    else if (item.quality === '4K') score += (sizeGb > 0 && sizeGb <= 24 ? 32 : 12);
+    else if (item.quality === '720p' || item.quality === 'HD') score += 18;
+
+    if (item.isMp4 || /web-?dl|bdrip-?avc|h\.?264|avc/i.test(t)) score += 22;
+    if (/hevc|h\.?265|x265/i.test(t)) score += 4;
+    if (/dolby\s*vision|\bdovi\b|\bdv\b/i.test(t)) score -= 26;
+    if (/bdremux|remux/i.test(t) || sizeGb > 26) score -= 28;
+    if (sizeGb >= 1.2 && sizeGb <= 15) score += 18;
+
+    // Prefer Russian dub when UI is Russian
+    if (OULO_LANG === 'ru' && (/дубляж|\bdub\b/i.test(t) || (Array.isArray(item.voices) && item.voices.some(v => /дубляж/i.test(v))))) {
+      score += 20;
+    }
+    return score;
+  }
+
+  async function searchOuloBalancerReleases(movie, signal) {
+    const base = getLocalTorrentBaseUrl();
+    const title = String(movie?.title || movie?.name || '').trim();
+    const orig = String(movie?.original_title || movie?.original_name || '').trim();
+    const year = String(movie?.year || movie?.release_date || movie?.first_air_date || '').slice(0, 4);
+    const imdb = String(movie?.imdb_id || '').trim();
+
+    const fetchQuery = async (q, y, im) => {
+      if (!q && !im) return [];
+      const params = new URLSearchParams();
+      if (q) params.set('q', q);
+      if (y) params.set('year', y);
+      if (im) params.set('imdb', im);
+      const res = await fetch(`${base}/api/search?${params.toString()}`, { signal, cache: 'no-store' });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data?.results) ? data.results : [];
+    };
+
+    let raw = await fetchQuery(title || orig, year, imdb);
+    if (raw.length < 3 && orig && orig.toLowerCase() !== title.toLowerCase()) {
+      const extra = await fetchQuery(orig, year, '');
+      raw = raw.concat(extra);
+    }
+    if (!raw.length && year) {
+      raw = await fetchQuery(title || orig, '', imdb);
+    }
+
+    // Deduplicate by magnet and by (size + rip + voice), keeping highest seeders
+    const byMagnet = new Map();
+    for (const r of raw) {
+      if (!r || !r.magnet || !String(r.magnet).startsWith('magnet:')) continue;
+      const existing = byMagnet.get(r.magnet);
+      if (!existing || Number(r.seeders || 0) > Number(existing.seeders || 0)) {
+        byMagnet.set(r.magnet, r);
+      }
+    }
+
+    const deduped = [];
+    const seenSignature = new Map();
+    const sortedRaw = Array.from(byMagnet.values()).sort((a, b) => scoreOuloTorrentRelease(b) - scoreOuloTorrentRelease(a));
+    for (const r of sortedRaw) {
+      const voice = parseOuloReleaseVoice(r);
+      const rip = parseOuloReleaseRipTag(r);
+      const sig = `${voice.toLowerCase()}|${rip.toLowerCase()}|${String(r.size || '').toLowerCase()}`;
+      const prevIdx = seenSignature.get(sig);
+      if (prevIdx !== undefined) {
+        if (Number(r.seeders || 0) > Number(deduped[prevIdx].seeders || 0)) {
+          deduped[prevIdx] = { ...r, _voiceLabel: voice, _ripTag: rip, _score: scoreOuloTorrentRelease(r) };
+        }
+        continue;
+      }
+      seenSignature.set(sig, deduped.length);
+      deduped.push({ ...r, _voiceLabel: voice, _ripTag: rip, _score: scoreOuloTorrentRelease(r) });
+    }
+
+    const playable = deduped.filter(r => r._score > -5000);
+    const finalItems = (playable.length ? playable : deduped).slice(0, 30);
+
+    return finalItems.map((r, idx) => {
+      const metaParts = [r.size, `${r.seeders || 0} сидов`].filter(Boolean);
+      return {
+        title: `${r._voiceLabel} · ${r._ripTag}`,
+        fullTitle: r.title || '',
+        groupTitle: metaParts.join(' · '),
+        badge: r.quality || 'P2P',
+        quality: r.quality || 'P2P',
+        size: r.size || '',
+        seeders: Number(r.seeders || 0),
+        magnet: r.magnet,
+        isMp4: !!r.isMp4,
+        _isOuloRelease: true,
+        active: idx === 0
+      };
+    });
+  }
+
+  function extractTorrentEpisodeLabel(fileName, fallbackNum) {
+    const m = String(fileName || '').match(/s(\d{1,2})[\s._-]*e(\d{1,3})/i)
+      || String(fileName || '').match(/(\d{1,2})x(\d{1,3})/i);
+    if (m) {
+      const s = Number(m[1]);
+      const e = Number(m[2]);
+      return { season: s, episode: e, label: `S${s < 10 ? '0' + s : s}E${e < 10 ? '0' + e : e}` };
+    }
+    const eOnly = String(fileName || '').match(/(?:ep|episode|серия|сер\.?)[\s._-]*(\d{1,3})/i);
+    if (eOnly) {
+      const e = Number(eOnly[1]);
+      return { season: 0, episode: e, label: `${e < 10 ? '0' + e : e} серия` };
+    }
+    return { season: 0, episode: fallbackNum, label: `${fallbackNum < 10 ? '0' + fallbackNum : fallbackNum} серия` };
+  }
+
+  async function openOuloBalancerRelease(releaseIdx, broadcastToRoom = true) {
+    const rel = state.z01.voices[releaseIdx];
+    if (!rel || !rel.magnet) return;
+    const { seq, signal } = beginZ01Request();
+    state.z01.activeVoiceIdx = releaseIdx;
+    state.z01.openDropdown = '';
+    renderZ01Panel();
+    setPlayerOverlay(true, true, `Подключаемся к раздаче oulo (${rel.quality || 'P2P'})...`);
+
+    try {
+      const base = getLocalTorrentBaseUrl();
+      const res = await fetch(`${base}/api/open`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal,
+        body: JSON.stringify({
+          magnet: rel.magnet,
+          title: state.z01.movie?.title || rel.fullTitle || rel.title
+        })
+      });
+      if (isZ01Stale(seq)) return;
+      const data = await res.json();
+      if (!res.ok || !data || !data.ok) {
+        throw new Error(data?.error || 'Не удалось открыть P2P-раздачу');
+      }
+
+      localOpenedTorrents.set(rel.magnet, data);
+      const files = Array.isArray(data.files) ? data.files : [];
+      if (!files.length) {
+        throw new Error('В торренте не найдено видеофайлов');
+      }
+
+      const isMulti = files.length > 1;
+      state.z01.videos = files.map((f, i) => {
+        const epMeta = isMulti ? extractTorrentEpisodeLabel(f.name, i + 1) : { season: 0, episode: 0, label: '' };
+        return {
+          _isOuloTorrentFile: true,
+          title: f.name || state.z01.movie?.title || rel.title,
+          voice_name: rel.title,
+          quality: rel.quality || 'P2P',
+          season: epMeta.season,
+          episode: epMeta.episode,
+          epLabel: epMeta.label,
+          fileSizeStr: f.size ? formatBytesCompact(f.size) : '',
+          torrentId: data.id,
+          torrentFileIdx: f.idx,
+          magnet: rel.magnet,
+          streamUrl: f.streamUrl
+        };
+      });
+
+      let targetIdx = 0;
+      if (isMulti) {
+        const savedProg = state.pendingRestoreState || getMergedMovieProgress(state.z01.movie);
+        if (savedProg?.episode > 0) {
+          const matched = state.z01.videos.findIndex((v, i) => Number(v.episode) === Number(savedProg.episode) || (i + 1) === Number(savedProg.episode));
+          if (matched >= 0) targetIdx = matched;
+        }
+      } else if (typeof data.defaultFileIdx === 'number') {
+        const defMatch = state.z01.videos.findIndex(v => v.torrentFileIdx === data.defaultFileIdx);
+        if (defMatch >= 0) targetIdx = defMatch;
+      }
+
+      state.z01.activeVideoIdx = targetIdx;
+      renderZ01Panel();
+      await selectZ01VideoItem(targetIdx, broadcastToRoom);
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      if (isZ01Stale(seq)) return;
+      // Try next release automatically if first failed
+      const nextRelIdx = releaseIdx + 1;
+      if (broadcastToRoom && nextRelIdx < Math.min(state.z01.voices.length, 3) && !rel._retried) {
+        rel._retried = true;
+        return openOuloBalancerRelease(nextRelIdx, broadcastToRoom);
+      }
+      setPlayerOverlay(true, false, `Ошибка oulo P2P: ${e.message}. Выберите другую раздачу или источник.`);
+    }
+  }
 
   function getLocalTorrentBaseUrl() {
     if (window.__OULO_LOCAL_TORRENT_URL) return String(window.__OULO_LOCAL_TORRENT_URL).replace(/\/$/, '');
@@ -6873,6 +7120,7 @@
       type: 'torrent',
       title,
       magnet,
+      torrentId: torrentData.id,
       torrentFileIdx: fileObj.idx,
       streamUrl: fileObj.streamUrl,
       rawUrl: fileObj.streamUrl,
@@ -6927,6 +7175,7 @@
       return null;
     }
 
+    localOpenedTorrents.set(cleanMagnet, data);
     const files = Array.isArray(data.files) ? data.files : [];
     if (typeof preferredFileIdx === 'number') {
       const exact = files.find((f) => f.idx === preferredFileIdx) || files[0];
@@ -7087,21 +7336,42 @@
     renderZ01Panel();
 
     try {
-      const data = await api('/api/z01/sources', {
-        method: 'POST',
-        timeoutMs: 25000,
-        signal,
-        body: JSON.stringify({ movie, lang: OULO_LANG })
-      });
+      const [sourcesRes, daemonInfo] = await Promise.all([
+        api('/api/z01/sources', {
+          method: 'POST',
+          timeoutMs: 25000,
+          signal,
+          body: JSON.stringify({ movie, lang: OULO_LANG })
+        }).catch((err) => ({ _error: err })),
+        probeLocalTorrentDaemon().catch(() => null)
+      ]);
       if (isZ01Stale(seq)) return;
-      state.z01.movie = data.movie || movie;
-      state.z01.uid = data.uid || '';
-      state.z01.sources = data.sources || [];
+
+      const remoteSources = (!sourcesRes || sourcesRes._error) ? [] : (sourcesRes.sources || []);
+      state.z01.movie = (sourcesRes && !sourcesRes._error && sourcesRes.movie) ? sourcesRes.movie : movie;
+      state.z01.uid = (sourcesRes && !sourcesRes._error && sourcesRes.uid) ? sourcesRes.uid : '';
+
+      const mergedSources = [...remoteSources];
+      if (daemonInfo && daemonInfo.ok) {
+        mergedSources.unshift({
+          key: 'oulo_p2p',
+          name: 'oulo',
+          badge: 'P2P',
+          show: true,
+          isOuloP2p: true
+        });
+      }
+      state.z01.sources = mergedSources;
 
       const shownSources = state.z01.sources.filter(s => s.show);
       const firstSource = shownSources[0] || state.z01.sources[0];
       if (!firstSource) {
-        setPlayerOverlay(true, false, 'Источники не найдены для этого названия');
+        if (sourcesRes && sourcesRes._error) {
+          if (sourcesRes._error.name === 'AbortError') return;
+          setPlayerOverlay(true, false, `Ошибка загрузки источников: ${sourcesRes._error.message}`);
+        } else {
+          setPlayerOverlay(true, false, 'Источники не найдены для этого названия');
+        }
         renderZ01Panel();
         return;
       }
@@ -7126,8 +7396,77 @@
 
     state.z01.activeSourceKey = src.key;
     state.z01.openDropdown = '';
-    setPlayerOverlay(true, true, `Загрузка «${src.name}»...`);
+    state.z01.seasons = [];
+    state.z01.activeSeasonIdx = 0;
+    state.z01.voices = [];
+    state.z01.activeVoiceIdx = 0;
+    state.z01.videos = [];
+    state.z01.activeVideoIdx = 0;
+    state.z01.qualities = {};
+    state.z01.activeQuality = '';
+    if (autoPlay || !state.loadedStreamKey) {
+      setPlayerOverlay(true, true, src.key === 'oulo_p2p'
+        ? `Ищем P2P-раздачи oulo для «${state.z01.movie?.title || 'фильма'}»...`
+        : `Загрузка «${src.name}»...`);
+    }
     renderZ01Panel();
+
+    if (src.key === 'oulo_p2p') {
+      try {
+        const releases = await searchOuloBalancerReleases(state.z01.movie, signal);
+        if (isZ01Stale(seq)) return;
+
+        if (!releases.length) {
+          src._tried = true;
+          const nextCandidate = state.z01.sources.find(s => s.show && s.key !== src.key && !s._tried);
+          if (nextCandidate) {
+            return selectZ01Balancer(nextCandidate.key, autoPlay);
+          }
+          setPlayerOverlay(true, false, 'Раздачи P2P не найдены. Выберите другой источник.');
+          renderZ01Panel();
+          return;
+        }
+
+        state.z01.seasons = [];
+        state.z01.activeSeasonIdx = 0;
+        state.z01.voices = releases;
+        state.z01.videos = [];
+        state.z01.activeVideoIdx = 0;
+        state.z01.qualities = {};
+        state.z01.activeQuality = '';
+
+        let chosenIdx = 0;
+        const activeMagnet = state.room?.media?.magnet || '';
+        if (activeMagnet) {
+          const mIdx = releases.findIndex(r => r.magnet === activeMagnet);
+          if (mIdx >= 0) chosenIdx = mIdx;
+        } else {
+          const prefVoice = (localStorage.getItem('oulo_preferred_voice') || '').toLowerCase();
+          if (prefVoice) {
+            const vIdx = releases.findIndex(r => r.title.toLowerCase().includes(prefVoice));
+            if (vIdx >= 0) chosenIdx = vIdx;
+          }
+        }
+        state.z01.activeVoiceIdx = chosenIdx;
+        renderZ01Panel();
+
+        if (autoPlay) {
+          await openOuloBalancerRelease(chosenIdx, true);
+        } else if (!state.loadedStreamKey) {
+          setPlayerOverlay(false, false, '');
+        }
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+        if (isZ01Stale(seq)) return;
+        src._tried = true;
+        const nextCandidate = state.z01.sources.find(s => s.show && s.key !== src.key && !s._tried);
+        if (nextCandidate) {
+          return selectZ01Balancer(nextCandidate.key, autoPlay);
+        }
+        setPlayerOverlay(true, false, `Ошибка балансера oulo: ${e.message}`);
+      }
+      return;
+    }
 
     try {
       const bData = await api('/api/z01/balancer', {
@@ -7280,83 +7619,119 @@
     state.z01.activeVideoIdx = videoIndex;
     renderZ01Panel();
 
-    setPlayerOverlay(true, true, 'Извлекаем поток видео...');
+    const restoreHint = state.pendingRestoreState;
+    let newMedia = null;
+
     try {
-      const resolved = await api('/api/z01/resolve', {
-        method: 'POST',
-        timeoutMs: 25000,
-        signal,
-        body: JSON.stringify({
-          url: item.url,
-          method: item.method,
-          headers: item.headers,
-          qualities: item.qualities,
-          subtitles: item.subtitles,
-          defaultSubtitle: item.defaultSubtitle || '',
-          imdb_id: state.z01.movie?.imdb_id || '',
+      if (item._isOuloTorrentFile) {
+        activeLocalTorrentId = item.torrentId;
+        state.z01.qualities = {};
+        state.z01.activeQuality = item.quality || 'P2P';
+        renderZ01Panel();
+        newMedia = {
+          type: 'torrent',
+          title: state.z01.movie?.title || item.title,
+          poster: state.z01.movie?.poster || '',
+          backdrop: state.z01.movie?.backdrop || '',
+          movie: state.z01.movie,
+          balancerKey: 'oulo_p2p',
+          balancerName: 'oulo',
+          season: item.season || 0,
+          episode: item.episode || 0,
+          voiceName: item.voice_name || (state.z01.voices[state.z01.activeVoiceIdx]?.title) || '',
+          quality: item.quality || 'P2P',
+          qualities: {},
+          needsProxy: false,
+          magnet: item.magnet,
+          torrentId: item.torrentId,
+          torrentFileIdx: item.torrentFileIdx,
+          rawUrl: item.streamUrl,
+          proxyUrl: '',
+          workerUrl: '',
+          recommendedUrl: item.streamUrl,
+          streamUrl: item.streamUrl,
+          youtubeId: '',
+          streamType: 'mp4',
+          subtitles: [],
+          defaultSubtitle: ''
+        };
+      } else {
+        setPlayerOverlay(true, true, 'Извлекаем поток видео...');
+        const resolved = await api('/api/z01/resolve', {
+          method: 'POST',
+          timeoutMs: 25000,
+          signal,
+          body: JSON.stringify({
+            url: item.url,
+            method: item.method,
+            headers: item.headers,
+            qualities: item.qualities,
+            subtitles: item.subtitles,
+            defaultSubtitle: item.defaultSubtitle || '',
+            imdb_id: state.z01.movie?.imdb_id || '',
+            season: item.season || (state.z01.seasons[state.z01.activeSeasonIdx] ? state.z01.activeSeasonIdx + 1 : 0),
+            episode: item.episode || 0,
+            lang: OULO_LANG,
+            uid: state.z01.uid
+          })
+        });
+        if (isZ01Stale(seq)) return;
+
+        const rawQualities = resolved.proxiedQualities || {};
+        const sortedQKeys = sortQualityKeys(Object.keys(rawQualities));
+        const sortedQualities = {};
+        sortedQKeys.forEach(k => { sortedQualities[k] = rawQualities[k]; });
+        state.z01.qualities = sortedQualities;
+
+        const prefQuality = restoreHint?.quality || localStorage.getItem('oulo_preferred_quality') || '';
+        const matchedQ = (prefQuality && sortedQKeys.find(k => k.toLowerCase() === prefQuality.toLowerCase())) || sortedQKeys[0] || item.quality || 'Auto';
+        state.z01.activeQuality = matchedQ;
+        const needsProxy = resolved.recommendedUrl === resolved.proxyUrl;
+        if (state.z01.qualities[matchedQ]) {
+          resolved.url = state.z01.qualities[matchedQ].raw || resolved.url;
+          resolved.proxyUrl = state.z01.qualities[matchedQ].proxy || resolved.proxyUrl;
+          resolved.workerUrl = state.z01.qualities[matchedQ].worker || resolved.workerUrl || '';
+          resolved.recommendedUrl = state.proxyMode === 'off'
+            ? resolved.url
+            : (needsProxy ? (resolved.proxyUrl || resolved.url) : resolved.url);
+        }
+        renderZ01Panel();
+
+        const activeSource = state.z01.sources.find(s => s.key === state.z01.activeSourceKey);
+        const isYoutubeResolved = resolved.streamType === 'youtube' && !!resolved.youtubeId;
+        const streamUrl = isYoutubeResolved ? '' : pickStreamUrl(resolved);
+        if (!isYoutubeResolved && !streamUrl) {
+          if (tryFallbackToNextBalancer()) return;
+          setPlayerOverlay(true, false, 'Источник не вернул рабочую ссылку на поток. Выберите другой источник.');
+          return;
+        }
+        const isHlsResolved = !isYoutubeResolved && (/\.m3u8(\?|$)|\/manifests\/|manifest\.php/i.test(resolved.url || '') || String(resolved.url || '').includes('manifest.m3u8'));
+
+        newMedia = {
+          type: 'z01',
+          title: state.z01.movie?.title || item.title,
+          poster: state.z01.movie?.poster || '',
+          backdrop: state.z01.movie?.backdrop || '',
+          movie: state.z01.movie,
+          balancerKey: state.z01.activeSourceKey,
+          balancerName: activeSource ? activeSource.name : state.z01.activeSourceKey,
           season: item.season || (state.z01.seasons[state.z01.activeSeasonIdx] ? state.z01.activeSeasonIdx + 1 : 0),
           episode: item.episode || 0,
-          lang: OULO_LANG,
-          uid: state.z01.uid
-        })
-      });
-      if (isZ01Stale(seq)) return;
-
-      const rawQualities = resolved.proxiedQualities || {};
-      const sortedQKeys = sortQualityKeys(Object.keys(rawQualities));
-      const sortedQualities = {};
-      sortedQKeys.forEach(k => { sortedQualities[k] = rawQualities[k]; });
-      state.z01.qualities = sortedQualities;
-
-      const restoreHint = state.pendingRestoreState;
-      const prefQuality = restoreHint?.quality || localStorage.getItem('oulo_preferred_quality') || '';
-      const matchedQ = (prefQuality && sortedQKeys.find(k => k.toLowerCase() === prefQuality.toLowerCase())) || sortedQKeys[0] || item.quality || 'Auto';
-      state.z01.activeQuality = matchedQ;
-      const needsProxy = resolved.recommendedUrl === resolved.proxyUrl;
-      if (state.z01.qualities[matchedQ]) {
-        resolved.url = state.z01.qualities[matchedQ].raw || resolved.url;
-        resolved.proxyUrl = state.z01.qualities[matchedQ].proxy || resolved.proxyUrl;
-        resolved.workerUrl = state.z01.qualities[matchedQ].worker || resolved.workerUrl || '';
-        resolved.recommendedUrl = state.proxyMode === 'off'
-          ? resolved.url
-          : (needsProxy ? (resolved.proxyUrl || resolved.url) : resolved.url);
+          voiceName: item.voice_name || (state.z01.voices[state.z01.activeVoiceIdx]?.title) || '',
+          quality: state.z01.activeQuality,
+          qualities: state.z01.qualities,
+          needsProxy: isYoutubeResolved ? false : needsProxy,
+          rawUrl: resolved.url,
+          proxyUrl: isYoutubeResolved ? '' : resolved.proxyUrl,
+          workerUrl: isYoutubeResolved ? '' : (resolved.workerUrl || ''),
+          recommendedUrl: resolved.recommendedUrl,
+          streamUrl,
+          youtubeId: isYoutubeResolved ? resolved.youtubeId : '',
+          streamType: isYoutubeResolved ? 'youtube' : (isHlsResolved ? 'hls' : (resolved.streamType || 'hls')),
+          subtitles: resolved.subtitles || [],
+          defaultSubtitle: resolved.defaultSubtitle || item.defaultSubtitle || ''
+        };
       }
-      renderZ01Panel();
-
-      const activeSource = state.z01.sources.find(s => s.key === state.z01.activeSourceKey);
-      const isYoutubeResolved = resolved.streamType === 'youtube' && !!resolved.youtubeId;
-      const streamUrl = isYoutubeResolved ? '' : pickStreamUrl(resolved);
-      if (!isYoutubeResolved && !streamUrl) {
-        if (tryFallbackToNextBalancer()) return;
-        setPlayerOverlay(true, false, 'Источник не вернул рабочую ссылку на поток. Выберите другой источник.');
-        return;
-      }
-      const isHlsResolved = !isYoutubeResolved && (/\.m3u8(\?|$)|\/manifests\/|manifest\.php/i.test(resolved.url || '') || String(resolved.url || '').includes('manifest.m3u8'));
-
-      const newMedia = {
-        type: 'z01',
-        title: state.z01.movie?.title || item.title,
-        poster: state.z01.movie?.poster || '',
-        backdrop: state.z01.movie?.backdrop || '',
-        movie: state.z01.movie,
-        balancerKey: state.z01.activeSourceKey,
-        balancerName: activeSource ? activeSource.name : state.z01.activeSourceKey,
-        season: item.season || (state.z01.seasons[state.z01.activeSeasonIdx] ? state.z01.activeSeasonIdx + 1 : 0),
-        episode: item.episode || 0,
-        voiceName: item.voice_name || (state.z01.voices[state.z01.activeVoiceIdx]?.title) || '',
-        quality: state.z01.activeQuality,
-        qualities: state.z01.qualities,
-        needsProxy: isYoutubeResolved ? false : needsProxy,
-        rawUrl: resolved.url,
-        proxyUrl: isYoutubeResolved ? '' : resolved.proxyUrl,
-        workerUrl: isYoutubeResolved ? '' : (resolved.workerUrl || ''),
-        recommendedUrl: resolved.recommendedUrl,
-        streamUrl,
-        youtubeId: isYoutubeResolved ? resolved.youtubeId : '',
-        streamType: isYoutubeResolved ? 'youtube' : (isHlsResolved ? 'hls' : (resolved.streamType || 'hls')),
-        subtitles: resolved.subtitles || [],
-        defaultSubtitle: resolved.defaultSubtitle || item.defaultSubtitle || ''
-      };
 
       // Determine resume timestamp from mobile restore snapshot or saved movie progress (if same episode)
       let resumeSec = 0;
@@ -7575,11 +7950,13 @@
       addSegment('season', 'Сезон', curS.title);
     }
 
-    // 3. Voice segment
+    // 3. Voice / P2P Release segment
     if (voices.length >= 1) {
       const curV = voices[activeVoiceIdx] || voices[0];
-      addSegment('voice', 'Озвучка', curV.title, curV.groupTitle);
-    } else if (videos.length > 1 && !seasons.length && ! videos[0]?.episode) {
+      const segTitle = activeSourceKey === 'oulo_p2p' ? 'Раздача' : 'Озвучка';
+      const segBadge = activeSourceKey === 'oulo_p2p' ? (curV.badge || curV.quality || 'P2P') : curV.groupTitle;
+      addSegment('voice', segTitle, curV.title, segBadge);
+    } else if (videos.length > 1 && !seasons.length && !videos[0]?.episode) {
       // Movie with multiple voice items inside videos
       const curItem = videos[activeVideoIdx] || videos[0];
       addSegment('movie_voice', 'Перевод', curItem.voice_name || curItem.title, curItem.quality);
@@ -7597,9 +7974,11 @@
       sources.forEach(s => {
         const btn = document.createElement('button');
         btn.className = `z01-opt ${s.key === activeSourceKey ? 'active' : ''}`;
-        const noteText = s.key === 'kinogo'
-          ? 'Без рекламы'
-          : (s.show ? 'Онлайн' : 'Доп. источник');
+        const noteText = s.key === 'oulo_p2p'
+          ? 'P2P · Локальный движок'
+          : (s.key === 'kinogo'
+            ? 'Без рекламы'
+            : (s.show ? 'Онлайн' : 'Доп. источник'));
         btn.innerHTML = `
           <div class="z01-opt-title">${s.badge ? `<span class="z01-tag">${esc(s.badge)}</span> ` : ''}${esc(s.name)}</div>
           <div class="z01-opt-note">${noteText}</div>
@@ -7621,11 +8000,16 @@
       voices.forEach((v, idx) => {
         const btn = document.createElement('button');
         btn.className = `z01-opt ${idx === activeVoiceIdx ? 'active' : ''}`;
+        if (v.fullTitle) btn.title = v.fullTitle;
         btn.innerHTML = `
-          <div class="z01-opt-title">${esc(v.title)}</div>
+          <div class="z01-opt-title">${v._isOuloRelease && v.badge ? `<span class="z01-tag">${esc(v.badge)}</span> ` : ''}${esc(v.title)}</div>
           <div class="z01-opt-note">${esc(v.groupTitle || '')}</div>
         `;
         btn.onclick = () => {
+          if (v._isOuloRelease) {
+            openOuloBalancerRelease(idx, true);
+            return;
+          }
           if (v.title) localStorage.setItem('oulo_preferred_voice', v.title);
           queryZ01SubUrl(v.url, 'voice', idx);
         };
@@ -7708,9 +8092,12 @@
         const epBtn = document.createElement('button');
         epBtn.className = `ep-btn ${idx === activeVideoIdx ? 'active' : ''}`;
         const epNum = v.episode || idx + 1;
+        const epTitle = v.epLabel || `${epNum < 10 ? '0' + epNum : epNum} серия`;
+        const epSub = v._isOuloTorrentFile ? (v.fileSizeStr || v.quality || '') : (v.quality || v.voice_name || '');
+        if (v._isOuloTorrentFile && v.title) epBtn.title = v.title;
         epBtn.innerHTML = `
-          <span class="ep-num">${epNum < 10 ? '0' + epNum : epNum} серия</span>
-          <span class="ep-sub">${esc(v.quality || v.voice_name || '')}</span>
+          <span class="ep-num">${esc(epTitle)}</span>
+          <span class="ep-sub">${esc(epSub)}</span>
         `;
         epBtn.onclick = () => selectZ01VideoItem(idx, true);
         epStrip.appendChild(epBtn);
@@ -8317,7 +8704,8 @@
     // Case 2: Local Rust P2P Torrent or HLS (.m3u8 / .m3u) or MP4 stream
     if (media && media.type === 'torrent' && media.magnet) {
       const localBase = getLocalTorrentBaseUrl();
-      if (!String(media.streamUrl || '').startsWith(localBase)) {
+      const alreadyOpenedHere = localOpenedTorrents.has(media.magnet);
+      if (!alreadyOpenedHere || !String(media.streamUrl || '').startsWith(localBase)) {
         setPlayerOverlay(true, true, 'Подключаемся к P2P-торренту локально...');
         openLocalTorrentMagnet(
           media.magnet,
@@ -8326,7 +8714,17 @@
           true
         ).then((res) => {
           if (res && res.file && res.file.streamUrl) {
-            const resolved = { ...media, streamUrl: res.file.streamUrl, rawUrl: res.file.streamUrl, streamType: 'mp4', needsProxy: false };
+            activeLocalTorrentId = res.data?.id ?? media.torrentId ?? null;
+            const resolved = {
+              ...media,
+              torrentId: res.data?.id ?? media.torrentId,
+              torrentFileIdx: res.file.idx,
+              streamUrl: res.file.streamUrl,
+              rawUrl: res.file.streamUrl,
+              recommendedUrl: res.file.streamUrl,
+              streamType: 'mp4',
+              needsProxy: false
+            };
             if (state.room) state.room.media = resolved;
             loadMediaIntoPlayer(resolved, playback);
           } else {
@@ -8376,10 +8774,45 @@
     const clearStreamWatchdog = () => {
       streamReady = true;
       clearTimeout(state.streamStartWatchdog);
+      if (state.torrentStatsTimer) {
+        clearInterval(state.torrentStatsTimer);
+        state.torrentStatsTimer = 0;
+      }
     };
+
+    if (state.torrentStatsTimer) {
+      clearInterval(state.torrentStatsTimer);
+      state.torrentStatsTimer = 0;
+    }
+    const isTorrentMedia = Boolean(media && media.type === 'torrent');
+    if (isTorrentMedia) {
+      const tid = typeof media.torrentId === 'number' ? media.torrentId : activeLocalTorrentId;
+      setPlayerOverlay(true, true, 'Подключаемся к пирам торрента...');
+      if (typeof tid === 'number') {
+        const localBase = getLocalTorrentBaseUrl();
+        state.torrentStatsTimer = setInterval(async () => {
+          if (streamReady || state.loadedStreamKey !== loadKeyForWatchdog) {
+            clearInterval(state.torrentStatsTimer);
+            state.torrentStatsTimer = 0;
+            return;
+          }
+          try {
+            const r = await fetch(`${localBase}/api/stats/${tid}`, { cache: 'no-store' });
+            if (!r.ok) return;
+            const st = await r.json();
+            if (!st || !st.ok || streamReady) return;
+            const mb = (Number(st.progressBytes || 0) / (1024 * 1024)).toFixed(1);
+            const spd = Number(st.downloadMbps || 0).toFixed(1);
+            const peers = Number(st.peers || 0);
+            setPlayerOverlay(true, true, `Буферизация P2P · пиры: ${peers} · ${spd} МБ/с · ${mb} МБ`);
+          } catch {}
+        }, 900);
+      }
+    }
 
     const onLoaded = () => {
       clearStreamWatchdog();
+      setPlayerOverlay(false, false, '');
       state.suppressSyncEmit = true;
       state.justLoadedMediaUntil = Date.now() + 2200;
       if (playback.currentTime && Math.abs(video.currentTime - playback.currentTime) > 1.0) {
@@ -8435,19 +8868,29 @@
 
       video.src = initialUrl;
       video.addEventListener('loadedmetadata', onLoaded, { once: true });
-      video.addEventListener('error', () => {
-        clearTimeout(state.streamStartWatchdog);
-        triggerNativeFallback('Не удалось воспроизвести поток. Попробуйте другой источник.');
+      video.addEventListener('canplay', () => {
+        clearStreamWatchdog();
+        setPlayerOverlay(false, false, '');
       }, { once: true });
+      video.addEventListener('error', () => {
+        clearStreamWatchdog();
+        triggerNativeFallback(isTorrentMedia
+          ? 'Браузер не поддерживает кодек этого MKV-торрента — выберите раздачу с MP4 / H.264'
+          : 'Не удалось воспроизвести поток. Попробуйте другой источник.');
+      }, { once: true });
+      const watchdogMs = isTorrentMedia ? 60000 : 12000;
       state.streamStartWatchdog = setTimeout(() => {
         if (streamReady || state.loadedStreamKey !== loadKeyForWatchdog || video.readyState >= 1) return;
+        clearStreamWatchdog();
         if (!triedStartupFallback) {
           triedStartupFallback = true;
-          triggerNativeFallback('Источник слишком долго не отвечает. Выберите другой источник.');
+          triggerNativeFallback(isTorrentMedia
+            ? 'Торрент слишком долго ищет пиров — попробуйте раздачу с большим числом сидов.'
+            : 'Источник слишком долго не отвечает. Выберите другой источник.');
         } else if (!tryFallbackToNextBalancer()) {
           setPlayerOverlay(true, false, 'Источник слишком долго не отвечает. Выберите другой источник.');
         }
-      }, 12000);
+      }, watchdogMs);
     };
 
     // Only use native HLS on Apple Safari / iOS where MSE isn't preferred; always use Hls.js on Chrome/Edge/WebView2/Firefox!
@@ -11945,8 +12388,8 @@
       const streamKey = room.media.streamUrl || room.media.youtubeId || '';
       const isAlreadyPlayingSameMedia = isRejoin && state.loadedStreamKey && state.loadedStreamKey === streamKey;
 
-      if (room.media.type === 'z01' && room.media.movie) {
-        if (room.media.streamUrl || room.media.youtubeId) {
+      if ((room.media.type === 'z01' || room.media.type === 'torrent') && room.media.movie) {
+        if (room.media.streamUrl || room.media.youtubeId || room.media.magnet) {
           state.pendingRestoreState = null;
           if (isAlreadyPlayingSameMedia) {
             applyRemoteSync(room.playback, false);
@@ -12013,7 +12456,7 @@
     if (!alreadyJustLoaded) {
       loadMediaIntoPlayer(media, playback);
     }
-    if (media && media.type === 'z01' && media.movie && (!state.z01.movie || String(state.z01.movie.id) !== String(media.movie.id))) {
+    if (media && (media.type === 'z01' || media.type === 'torrent') && media.movie && (!state.z01.movie || String(state.z01.movie.id) !== String(media.movie.id))) {
       loadZ01ForMovieInRoom(media.movie, false);
     }
   });
@@ -18248,7 +18691,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_235')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_236')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
