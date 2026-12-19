@@ -7025,7 +7025,8 @@
           torrentId: data.id,
           torrentFileIdx: f.idx,
           magnet: rel.magnet,
-          streamUrl: f.streamUrl
+          streamUrl: f.streamUrl,
+          streamType: f.streamType || (/\.m3u8(\?|$)/i.test(f.streamUrl || '') ? 'hls' : 'mp4')
         };
       });
 
@@ -7116,6 +7117,7 @@
       ? `${torrentData.name} · ${fileObj.name}`
       : (torrentData.name || fileObj.name || 'Торрент');
 
+    const torrentStreamType = (fileObj.streamType === 'hls' || /\.m3u8(\?|$)/i.test(fileObj.streamUrl)) ? 'hls' : 'mp4';
     const torrentMedia = {
       type: 'torrent',
       title,
@@ -7124,7 +7126,7 @@
       torrentFileIdx: fileObj.idx,
       streamUrl: fileObj.streamUrl,
       rawUrl: fileObj.streamUrl,
-      streamType: 'mp4',
+      streamType: torrentStreamType,
       needsProxy: false
     };
 
@@ -7651,7 +7653,7 @@
           recommendedUrl: item.streamUrl,
           streamUrl: item.streamUrl,
           youtubeId: '',
-          streamType: 'mp4',
+          streamType: item.streamType || (/\.m3u8(\?|$)/i.test(item.streamUrl || '') ? 'hls' : 'mp4'),
           subtitles: [],
           defaultSubtitle: ''
         };
@@ -8715,6 +8717,7 @@
         ).then((res) => {
           if (res && res.file && res.file.streamUrl) {
             activeLocalTorrentId = res.data?.id ?? media.torrentId ?? null;
+            const resolvedType = (res.file.streamType === 'hls' || /\.m3u8(\?|$)/i.test(res.file.streamUrl)) ? 'hls' : 'mp4';
             const resolved = {
               ...media,
               torrentId: res.data?.id ?? media.torrentId,
@@ -8722,7 +8725,7 @@
               streamUrl: res.file.streamUrl,
               rawUrl: res.file.streamUrl,
               recommendedUrl: res.file.streamUrl,
-              streamType: 'mp4',
+              streamType: resolvedType,
               needsProxy: false
             };
             if (state.room) state.room.media = resolved;
@@ -8906,7 +8909,7 @@
           attachNativeStream();
           return;
         }
-        if (mesh) {
+        if (!isTorrentMedia && mesh) {
           mesh.setMediaIdentity(media);
           if (state.room && state.room.code) mesh.joinRoom(state.room.code);
         }
@@ -8914,22 +8917,22 @@
           enableWorker: true,
           enableWebVTT: false,
           lowLatencyMode: false,
-          maxBufferLength: 35,
-          maxMaxBufferLength: 90,
+          maxBufferLength: isTorrentMedia ? 20 : 35,
+          maxMaxBufferLength: isTorrentMedia ? 60 : 90,
           maxBufferSize: 45 * 1000 * 1000,
           backBufferLength: 15,
           maxBufferHole: 0.6,
           highBufferWatchdogPeriod: 2,
           nudgeOffset: 0.1,
           nudgeMaxRetry: 4,
-          manifestLoadingTimeOut: 8000,
-          manifestLoadingMaxRetry: 1,
-          levelLoadingTimeOut: 9000,
-          fragLoadingTimeOut: 18000,
-          fragLoadingMaxRetry: 3,
+          manifestLoadingTimeOut: isTorrentMedia ? 35000 : 8000,
+          manifestLoadingMaxRetry: isTorrentMedia ? 3 : 1,
+          levelLoadingTimeOut: isTorrentMedia ? 35000 : 9000,
+          fragLoadingTimeOut: isTorrentMedia ? 55000 : 18000,
+          fragLoadingMaxRetry: isTorrentMedia ? 4 : 3,
           levelLoadingMaxRetry: 2
         };
-        if (mesh && typeof mesh.createHlsFragmentLoader === 'function' && Hls.DefaultConfig?.loader) {
+        if (!isTorrentMedia && mesh && typeof mesh.createHlsFragmentLoader === 'function' && Hls.DefaultConfig?.loader) {
           hlsCfg.fLoader = mesh.createHlsFragmentLoader(Hls.DefaultConfig.loader);
         }
         const hls = new Hls(hlsCfg);
@@ -8955,11 +8958,19 @@
           hls.destroy();
           state.hls = null;
           if (!tryFallbackToNextBalancer()) {
-            setPlayerOverlay(true, false, 'Источник не отвечает. Выберите другой источник.');
+            setPlayerOverlay(true, false, isTorrentMedia
+              ? 'Торрент слишком долго буферизуется — попробуйте раздачу с большим числом сидов.'
+              : 'Источник не отвечает. Выберите другой источник.');
           }
-        }, 11000);
+        }, isTorrentMedia ? 60000 : 11000);
+        if (isTorrentMedia) {
+          video.addEventListener('canplay', () => {
+            clearStreamWatchdog();
+            setPlayerOverlay(false, false, '');
+          }, { once: true });
+        }
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          clearStreamWatchdog();
+          if (!isTorrentMedia) clearStreamWatchdog();
           fatalRecoveries = 0;
           const existingQKeys = Object.keys(state.z01.qualities || {});
           const hasUrlMap = existingQKeys.length > 1 && state.z01.qualities[existingQKeys[0]]?.raw;
