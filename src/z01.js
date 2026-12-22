@@ -1940,14 +1940,25 @@ async function getZ01Sources(movie, lang = 'ru') {
     });
   }
 
-  // Sort: shown first, then higher quality badge (prefer fast reliable VeoVeo/HDVB/KiNOGRAM/Filmix)
+  // Sort Russian Z01 balancers by live reliability & quality (VeoVeo -> HDVB -> KiNOGRAM -> Filmix -> Geosaitebi)
+  const ruPriority = {
+    veoveo: 100,
+    hdvb: 90,
+    kinogram: 80,
+    filmix: 60,
+    geosaitebi: 50
+  };
   const qRank = { '4K': 4, 'FHD': 3, 'HD': 2, 'SD': 1, '': 0 };
   sources.sort((a, b) => {
     if (a.show !== b.show) return a.show ? -1 : 1;
+    const pa = ruPriority[a.key] || 0;
+    const pb = ruPriority[b.key] || 0;
+    if (pa !== pb) return pb - pa;
     return (qRank[b.badge] || 0) - (qRank[a.badge] || 0);
   });
 
-  // Russian (/) version: reliable working Russian balancers first (HDRezka omitted while upstream blocks Oracle datacenter IPs with url:false / 403)
+  // Russian (/) version: reliable Russian-dubbed balancers FIRST; KinoGo & Original+Subtitles AFTER primary Russian dubs
+  // so the player never skips Russian dubs and falls back into English!
   const kinogoSource = {
     key: 'kinogo',
     name: 'KinoGo',
@@ -1964,7 +1975,12 @@ async function getZ01Sources(movie, lang = 'ru') {
     url: 'origsubs://details?lang=ru',
     show: true
   };
-  sources.unshift(kinogoSource, origSubsSource);
+  const firstHiddenIdx = sources.findIndex(s => !s.show);
+  if (firstHiddenIdx === -1) {
+    sources.push(kinogoSource, origSubsSource);
+  } else {
+    sources.splice(firstHiddenIdx, 0, kinogoSource, origSubsSource);
+  }
 
   const result = {
     movie: enrichedMovie,
