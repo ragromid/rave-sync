@@ -215,7 +215,7 @@ app.use((req, res, next) => {
   // Block automated AI scrapers / site cloners on public production traffic (exempt localhost for dev/testing)
   const hostHeader = String(req.headers.host || '').split(':')[0].toLowerCase();
   const isLocalReq = hostHeader === '127.0.0.1' || hostHeader === 'localhost';
-  if (!isLocalReq && req.path !== '/api/stream-proxy') {
+  if (!isLocalReq && req.path !== '/api/stream-proxy' && !req.path.startsWith('/downloads/')) {
     const ua = String(req.headers['user-agent'] || '').trim();
     if (!ua || AI_SCRAPER_UA_RE.test(ua)) {
       return res.status(403).type('text/plain').send('Access denied');
