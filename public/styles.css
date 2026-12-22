@@ -769,6 +769,7 @@ button {
   margin: 0;
   width: 100%;
   text-align: left;
+  contain: layout style;
   color: inherit;
   font: inherit;
   cursor: pointer;
@@ -15957,7 +15958,7 @@ body.touch-device * {
     background: transparent !important;
     border-bottom: none !important;
     box-shadow: none !important;
-    transition: background-color 0.28s ease, border-color 0.28s ease, backdrop-filter 0.28s ease, transform 0.28s ease, opacity 0.24s ease;
+    transition: background-color 0.24s ease, border-color 0.24s ease, transform 0.24s ease, opacity 0.22s ease;
   }
 
   #mainTopbar.topbar.is-scrolled,
@@ -15966,14 +15967,22 @@ body.touch-device * {
   body:not(.on-explore-view) .topbar,
   body.in-room-view #mainTopbar.topbar,
   body.in-room-view .topbar {
-    background: rgba(8, 10, 16, 0.78) !important;
-    backdrop-filter: blur(22px) saturate(165%);
-    -webkit-backdrop-filter: blur(22px) saturate(165%);
+    background: rgba(8, 10, 16, 0.84) !important;
+    backdrop-filter: blur(12px) saturate(130%);
+    -webkit-backdrop-filter: blur(12px) saturate(130%);
     border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35) !important;
   }
 
-  /* Compact frosted glass search pill tucked gracefully on the right */
+  /* Avoid expensive 60fps full-width D3D11 backdrop blur directly over live WebGL Ambilight video */
+  body.in-room-view.ambient-on #mainTopbar.topbar,
+  body.in-room-view.ambient-on .topbar {
+    background: rgba(8, 10, 16, 0.86) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  /* Compact frosted glass search pill tucked gracefully on the right (no double nested backdrop-filter) */
   .topbar .search-box {
     margin-left: auto !important;
     margin-right: 4px !important;
@@ -15983,9 +15992,7 @@ body.touch-device * {
     max-width: 176px !important;
     height: 38px !important;
     border-radius: 999px !important;
-    background: rgba(16, 20, 30, 0.56) !important;
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
+    background: rgba(16, 20, 30, 0.72) !important;
     border: 1px solid rgba(255, 255, 255, 0.12) !important;
     transition: width 0.26s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.26s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, background-color 0.2s ease;
   }
@@ -16016,9 +16023,9 @@ body.touch-device * {
     justify-content: center !important;
     gap: 2px !important;
     border-radius: 999px !important;
-    background: rgba(15, 19, 28, 0.66) !important;
-    backdrop-filter: blur(28px) saturate(190%) !important;
-    -webkit-backdrop-filter: blur(28px) saturate(190%) !important;
+    background: rgba(15, 19, 28, 0.78) !important;
+    backdrop-filter: blur(14px) saturate(135%) !important;
+    -webkit-backdrop-filter: blur(14px) saturate(135%) !important;
     border: 1px solid rgba(255, 255, 255, 0.14) !important;
     border-right: 1px solid rgba(255, 255, 255, 0.14) !important;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 14px 36px rgba(0, 0, 0, 0.5) !important;
