@@ -7106,7 +7106,7 @@
       txt.textContent = `Rust P2P-движок активен (${info.engine || 'oulo-rqbit'}) · 0% трафика через VPS`;
     } else {
       bar.classList.add('offline');
-      txt.textContent = 'Запустите oulo-desktop.exe для встроенного P2P-торрента (127.0.0.1:47321)';
+      txt.innerHTML = 'Для P2P-источника oulo установите <a href="/download" style="color:var(--accent);text-decoration:underline;font-weight:600;">oulo-desktop.exe</a>';
     }
   }
 
@@ -19995,12 +19995,54 @@
     } catch {}
   }
 
-  // Smart PWA Auto-Install Prompt (beforeinstallprompt + iOS Safari fallback)
+  // Smart App Install Prompt:
+  // - Desktop browsers: NEVER offer PWA web-app; offer native Windows desktop app (.exe) via /download!
+  // - Already inside oulo-desktop.exe: hide install banner cleanly.
+  // - Mobile devices (iOS / Android): keep native PWA install flow.
   let deferredPwaPrompt = null;
   const isStandalonePwa = window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator.standalone === true;
   const isIosDevice = /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+  const isMobileOrTablet = /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || '')
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isDesktopBrowser = !isMobileOrTablet && !state.tvMode;
+  const isRunningInDesktopApp = () => Boolean(window.__ouloDesktopInit || localTorrentOnline);
+
+  function syncDesktopInstallUi() {
+    if (!isDesktopBrowser) return;
+    const runningApp = isRunningInDesktopApp();
+    const titleEl = $('settingsInstallPwaTitle');
+    const subEl = $('settingsInstallPwaSub');
+    const btnEl = $('settingsInstallPwaBtn');
+    const bannerTitle = $('pwaInstallBannerTitle');
+    const bannerSub = $('pwaInstallBannerSub');
+    const bannerBtn = $('pwaInstallNowBtn');
+
+    if (titleEl) titleEl.textContent = 'Приложение oulo для ПК';
+    if (subEl) {
+      subEl.textContent = runningApp
+        ? 'Вы уже используете десктопное приложение oulo'
+        : 'Нативный клиент (.exe) со встроенным источником oulo 4K/1080p';
+    }
+    if (btnEl) {
+      btnEl.textContent = runningApp ? 'Установлено ✓' : 'Скачать .exe';
+    }
+    if (bannerTitle) bannerTitle.textContent = 'Приложение oulo для ПК';
+    if (bannerSub) bannerSub.textContent = 'Собственный источник oulo 4K/1080p и плавный Ambilight';
+    if (bannerBtn) bannerBtn.textContent = 'Скачать .exe';
+    if (runningApp) {
+      $('pwaInstallBanner')?.classList.add('hidden');
+    }
+  }
 
   async function triggerPwaInstall() {
+    if (isDesktopBrowser) {
+      if (isRunningInDesktopApp()) {
+        showToast('Десктопное приложение oulo уже запущено');
+        return;
+      }
+      window.location.href = '/download';
+      return;
+    }
     if (deferredPwaPrompt) {
       deferredPwaPrompt.prompt();
       try {
@@ -20024,6 +20066,11 @@
 
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
+    if (isDesktopBrowser) {
+      // Never offer PWA web-app on desktop computers
+      deferredPwaPrompt = null;
+      return;
+    }
     deferredPwaPrompt = e;
     const dismissedAt = Number(localStorage.getItem('oulo_pwa_dismissed_at') || 0);
     if (!isStandalonePwa && !state.tvMode && (Date.now() - dismissedAt > 3 * 86400000)) {
@@ -20036,10 +20083,24 @@
   window.addEventListener('appinstalled', () => {
     deferredPwaPrompt = null;
     $('pwaInstallBanner')?.classList.add('hidden');
-    if ($('settingsInstallPwaBtn')) $('settingsInstallPwaBtn').textContent = 'Установлено ✓';
+    if (!isDesktopBrowser && $('settingsInstallPwaBtn')) {
+      $('settingsInstallPwaBtn').textContent = 'Установлено ✓';
+    }
   });
 
-  if (isIosDevice && !isStandalonePwa && !state.tvMode) {
+  if (isDesktopBrowser) {
+    syncDesktopInstallUi();
+    setTimeout(async () => {
+      if (!isRunningInDesktopApp()) {
+        await probeLocalTorrentDaemon().catch(() => null);
+      }
+      syncDesktopInstallUi();
+      const dismissedAt = Number(localStorage.getItem('oulo_desktop_banner_dismissed_at') || 0);
+      if (!isRunningInDesktopApp() && (Date.now() - dismissedAt > 3 * 86400000)) {
+        $('pwaInstallBanner')?.classList.remove('hidden');
+      }
+    }, 2200);
+  } else if (isIosDevice && !isStandalonePwa && !state.tvMode) {
     const dismissedAt = Number(localStorage.getItem('oulo_pwa_dismissed_at') || 0);
     if (Date.now() - dismissedAt > 7 * 86400000) {
       setTimeout(() => {
@@ -20053,7 +20114,10 @@
   $('settingsInstallPwaBtn')?.addEventListener('click', triggerPwaInstall);
   $('pwaInstallDismissBtn')?.addEventListener('click', () => {
     $('pwaInstallBanner')?.classList.add('hidden');
-    try { localStorage.setItem('oulo_pwa_dismissed_at', String(Date.now())); } catch {}
+    try {
+      const k = isDesktopBrowser ? 'oulo_desktop_banner_dismissed_at' : 'oulo_pwa_dismissed_at';
+      localStorage.setItem(k, String(Date.now()));
+    } catch {}
   });
 
   boot();

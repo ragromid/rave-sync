@@ -428,6 +428,53 @@ app.get(['/msx/plugin.html', '/msx/index.html'], (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'msx', 'plugin.html'));
 });
 
+// ================= DEDICATED DESKTOP APP DOWNLOAD PAGE & BINARY HOSTING =================
+const DOWNLOADS_DIR = path.join(__dirname, 'data', 'downloads');
+const ALLOWED_DOWNLOAD_FILES = new Set(['oulo-desktop.exe', 'ffmpeg.exe']);
+
+app.get(['/download', '/app', '/desktop'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.sendFile(path.join(PUBLIC_DIR, 'download.html'));
+});
+
+app.get('/api/desktop/release', (req, res) => {
+  try {
+    const exePath = path.join(DOWNLOADS_DIR, 'oulo-desktop.exe');
+    if (!fs.existsSync(exePath)) {
+      return res.json({ ok: true, available: false, version: '1.1', downloadUrl: '/downloads/oulo-desktop.exe', pageUrl: '/download' });
+    }
+    const st = fs.statSync(exePath);
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.json({
+      ok: true,
+      available: true,
+      version: '1.1',
+      filename: 'oulo-desktop.exe',
+      sizeBytes: st.size,
+      updatedAt: st.mtime.toISOString(),
+      downloadUrl: '/downloads/oulo-desktop.exe',
+      pageUrl: '/download'
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/downloads/:filename', (req, res) => {
+  const filename = String(req.params.filename || '').trim();
+  if (!ALLOWED_DOWNLOAD_FILES.has(filename)) {
+    return res.status(404).send('Not found');
+  }
+  const filePath = path.join(DOWNLOADS_DIR, filename);
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).send('Binary not uploaded yet');
+  }
+  res.setHeader('Content-Type', 'application/vnd.microsoft.portable-executable');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.sendFile(filePath);
+});
+
 // Zero-I/O, Zero-CPU RAM Pre-Compressed Static Asset Server for JS/CSS/JSON/SVG
 app.use((req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
@@ -4973,11 +5020,14 @@ db.initCloudDb().finally(() => {
     const feedWarmTimer = setInterval(() => warmFeeds(true), 8 * 60 * 1000);
     if (feedWarmTimer.unref) feedWarmTimer.unref();
 
-    // Start Weekly Per-Language Availability Cron Job (moves unavailable titles to "Скоро" per language)
-    availability.startWeeklyScheduler(
-      { z01, filmcehennemi, filmpalast, vidsrc, origsubs },
-      notifyTitleBecameAvailable
-    );
+    // Weekly Availability Cron disabled by default to protect VPS IP from upstream rate-limits
+    // (enable explicitly via ENABLE_AVAILABILITY_CRON=1 or trigger manually via /api/admin/availability-scan)
+    if (process.env.ENABLE_AVAILABILITY_CRON === '1') {
+      availability.startWeeklyScheduler(
+        { z01, filmcehennemi, filmpalast, vidsrc, origsubs },
+        notifyTitleBecameAvailable
+      );
+    }
 
     // Start New Episode Update Watcher (checks bookmarked TV shows every 6h)
     setTimeout(() => checkBookmarkedTvUpdates().catch(() => {}), 3 * 60 * 1000).unref();

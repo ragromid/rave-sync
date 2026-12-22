@@ -224,7 +224,7 @@ async function probeTitleOnLang(movie, lang, deps) {
       return { available: false, source: '' };
     }
 
-    // 4. Russian: Z01 sources check + HDRezka/KinoGo/OrigSubs
+    // 4. Russian: Z01 sources check + OrigSubs (never hammers HDRezka)
     const srcRes = await Promise.race([
       z01.getZ01Sources(movie, 'ru').catch(() => null),
       new Promise(r => setTimeout(() => r(null), 10000))
@@ -234,13 +234,6 @@ async function probeTitleOnLang(movie, lang, deps) {
     );
     if (shownZ01.length > 0) {
       return { available: true, source: shownZ01[0].name || 'Z01' };
-    }
-    const rezkaRes = await Promise.race([
-      z01.queryZ01Balancer({ url: 'rezka://details', movie }).catch(() => null),
-      new Promise(r => setTimeout(() => r(null), 9000))
-    ]);
-    if (rezkaRes && Array.isArray(rezkaRes.videos) && rezkaRes.videos.length > 0) {
-      return { available: true, source: 'HDRezka' };
     }
     const orig = await Promise.race([
       origsubs.discoverOriginalSource(movie, 'ru').catch(() => null),
@@ -283,12 +276,10 @@ async function runWeeklyAvailabilityScan({ deps, onBecameAvailable, force = fals
       }
 
       const items = Array.from(seen.values()).slice(0, maxPerLang);
-      // Polite concurrency = 2 to protect VPS IP from upstream rate-limits
-      for (let i = 0; i < items.length; i += 2) {
-        const batch = items.slice(i, i + 2);
-        await Promise.all(batch.map(async (movie) => {
-          const res = await probeTitleOnLang(movie, lang, deps);
-          if (res.source === 'skip-on-error') return;
+      // Gentle sequential rate (1 item / 1.5s) to protect VPS IP from upstream rate-limits even on manual scan
+      for (const movie of items) {
+        const res = await probeTitleOnLang(movie, lang, deps);
+        if (res.source !== 'skip-on-error') {
           const rec = recordAvailability(movie, lang, res.available, res.source);
           if (res.available) {
             summary[lang].ok++;
@@ -298,8 +289,8 @@ async function runWeeklyAvailabilityScan({ deps, onBecameAvailable, force = fals
           } else {
             summary[lang].miss++;
           }
-        }));
-        await new Promise(r => setTimeout(r, 450));
+        }
+        await new Promise(r => setTimeout(r, 1500));
       }
     }
 

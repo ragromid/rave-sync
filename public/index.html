@@ -17,11 +17,11 @@
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_237" />
+  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_238" />
   <link rel="preload" as="script" href="/socket.io/socket.io.js" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_237" />
+  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_238" />
 </head>
 <body>
   <!-- Full-Viewport Seamless Ambient Lighting Canvas (EMA low-pass blurred 160x90 — zero clipping edges) -->
@@ -104,7 +104,7 @@
       <div class="notif-perm-left">
         <span class="notif-perm-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
         <div class="notif-perm-text">
-          <strong>Установить oulo</strong>
+          <strong id="pwaInstallBannerTitle">Установить oulo</strong>
           <span id="pwaInstallBannerSub">Быстрый запуск с рабочего стола</span>
         </div>
       </div>
@@ -1628,7 +1628,7 @@
                   <div class="settings-item-left">
                     <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
                     <div class="settings-item-info">
-                      <span class="settings-item-title">Установить приложение (PWA)</span>
+                      <span class="settings-item-title" id="settingsInstallPwaTitle">Установить приложение (PWA)</span>
                       <span class="settings-item-sub" id="settingsInstallPwaSub">Добавить oulo на главный экран</span>
                     </div>
                   </div>
@@ -2722,7 +2722,7 @@
           typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.closest === 'function' &&
           typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
-      var v = '20261217_oulo_237';
+      var v = '20261217_oulo_238';
       function loadSeq(src) {
         var el = document.createElement('script');
         el.src = src;
