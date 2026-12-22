@@ -1403,6 +1403,280 @@ def run_single_connection_stream(
     }
 
 
+def _parse_vod_ts_media_playlist(playlist_url: str, hdrs: dict):
+    """
+    Fetch an HLS media playlist and return [(abs_url, dur_sec), ...] if it is a plain
+    unencrypted MPEG-TS VOD playlist suitable for parallel segment prefetching.
+    Returns None if encrypted (#EXT-X-KEY), fMP4 (#EXT-X-MAP), byte-range, or unreadable.
+    """
+    try:
+        req = urllib.request.Request(playlist_url, headers=hdrs)
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            final_url = resp.geturl() or playlist_url
+            body = resp.read(2 * 1024 * 1024).decode("utf-8", "ignore")
+        if "#EXTINF:" not in body:
+            return None
+        if "#EXT-X-KEY" in body or "#EXT-X-MAP" in body or "#EXT-X-BYTERANGE" in body:
+            return None
+        segs = []
+        cur_dur = 0.0
+        for raw_ln in body.splitlines():
+            ln = raw_ln.strip()
+            if not ln:
+                continue
+            if ln.startswith("#EXTINF:"):
+                try:
+                    cur_dur = float(ln.split(":", 1)[1].split(",", 1)[0].strip())
+                except ValueError:
+                    cur_dur = 6.0
+            elif not ln.startswith("#"):
+                segs.append((urllib.parse.urljoin(final_url, ln), cur_dur if cur_dur > 0 else 6.0))
+                cur_dur = 0.0
+        return segs if len(segs) >= 3 else None
+    except Exception:
+        return None
+
+
+def _download_segment_bytes(seg_url: str, hdrs: dict) -> bytes:
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(seg_url, headers=hdrs)
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                data = resp.read()
+                if data:
+                    return data
+        except Exception:
+            if attempt == 0:
+                time.sleep(0.15)
+    return b""
+
+
+def run_parallel_hls_stream(
+    url: str,
+    referer: str,
+    ua: str,
+    origin: str,
+    max_duration: int,
+    total_sec: float,
+    tmp_dir: str,
+    out_path: str,
+    ai_models: AIModels,
+    clip_fps: float,
+    t_start: float,
+):
+    """
+    High-speed parallel HLS analyzer: picks ONLY the lowest-bitrate video playlist + 1 default
+    audio playlist, prefetches MPEG-TS segments with 16 concurrent HTTP workers in pipelined
+    batches (fast 60s first batch -> live cues in ~4s, then 180s batches), and decodes locally
+    at 500x realtime via ffmpeg. Returns None to fall back to single-connection mode if unsupported.
+    """
+    if not (url.startswith("http://") or url.startswith("https://")) or not is_hls_url(url):
+        return None
+
+    hdrs = {}
+    if ua:
+        hdrs["User-Agent"] = ua
+    if referer:
+        hdrs["Referer"] = referer
+    if origin:
+        hdrs["Origin"] = origin
+
+    video_url, audio_url = resolve_minimal_hls_inputs(url, referer, ua, origin)
+    v_segs = _parse_vod_ts_media_playlist(video_url, hdrs)
+    if not v_segs:
+        return None
+    a_segs = _parse_vod_ts_media_playlist(audio_url, hdrs) if audio_url else None
+    if audio_url and not a_segs:
+        return None
+
+    # Enforce max_duration cap on segment list
+    def _cap_segs(segs):
+        out = []
+        acc = 0.0
+        for u, d in segs:
+            if acc >= max_duration:
+                break
+            out.append((u, d))
+            acc += d
+        return out, acc
+
+    v_segs, v_total = _cap_segs(v_segs)
+    if a_segs is not None:
+        a_segs, a_total = _cap_segs(a_segs)
+        est_total = max(total_sec, v_total, a_total)
+    else:
+        est_total = max(total_sec, v_total)
+
+    if est_total <= 1.0:
+        return None
+
+    # Build time-aligned batches: fast 60s opening batch, then 180s batches
+    batches = []
+    v_idx = 0
+    a_idx = 0
+    t_cursor = 0.0
+    while v_idx < len(v_segs) or (a_segs is not None and a_idx < len(a_segs)):
+        target_dur = 60.0 if len(batches) == 0 else 180.0
+        b_v = []
+        b_v_dur = 0.0
+        while v_idx < len(v_segs) and (b_v_dur < target_dur or not b_v):
+            b_v.append(v_segs[v_idx])
+            b_v_dur += v_segs[v_idx][1]
+            v_idx += 1
+        b_a = []
+        b_a_dur = 0.0
+        if a_segs is not None:
+            while a_idx < len(a_segs) and (b_a_dur < max(target_dur, b_v_dur - 1.0) or not b_a):
+                b_a.append(a_segs[a_idx])
+                b_a_dur += a_segs[a_idx][1]
+                a_idx += 1
+        b_dur = max(b_v_dur, b_a_dur)
+        if b_dur <= 0.1:
+            break
+        batches.append((t_cursor, b_dur, b_v, b_a))
+        t_cursor += b_dur
+
+    if not batches:
+        return None
+
+    video_fps = 2.0
+    model_names = ai_models.active_names()
+    all_cues = []
+    total_audio_cues = 0
+    total_video_cues = 0
+    total_ai_cues = 0
+    covered_sec = 0.0
+    ok_batches = 0
+
+    dl_pool = concurrent.futures.ThreadPoolExecutor(max_workers=16)
+
+    def _prefetch_batch(batch_idx: int):
+        _, _, b_v, b_a = batches[batch_idx]
+        v_futs = [dl_pool.submit(_download_segment_bytes, u, hdrs) for u, _ in b_v]
+        a_futs = [dl_pool.submit(_download_segment_bytes, u, hdrs) for u, _ in b_a]
+        return v_futs, a_futs
+
+    try:
+        # Kick off Batch 0 immediately (and keep 1 batch prefetched ahead for full pipeline overlap!)
+        next_pref = _prefetch_batch(0)
+        for bi, (b_offset, b_dur, b_v, b_a) in enumerate(batches):
+            if time.monotonic() - t_start > 320.0:
+                break
+            v_futs, a_futs = next_pref
+            next_pref = _prefetch_batch(bi + 1) if (bi + 1 < len(batches)) else None
+
+            v_ts_path = os.path.join(tmp_dir, f"bv_{bi}.ts")
+            a_ts_path = os.path.join(tmp_dir, f"ba_{bi}.ts")
+            pcm_p = os.path.join(tmp_dir, f"bp_{bi}.pcm")
+            rgb_p = os.path.join(tmp_dir, f"br_{bi}.rgb")
+            clip_p = os.path.join(tmp_dir, f"bc_{bi}.clip")
+
+            v_bytes = 0
+            with open(v_ts_path, "wb") as vf:
+                for fut in v_futs:
+                    chunk = fut.result()
+                    if chunk:
+                        vf.write(chunk)
+                        v_bytes += len(chunk)
+
+            a_bytes = 0
+            if a_futs:
+                with open(a_ts_path, "wb") as af:
+                    for fut in a_futs:
+                        chunk = fut.result()
+                        if chunk:
+                            af.write(chunk)
+                            a_bytes += len(chunk)
+
+            if v_bytes == 0 and a_bytes == 0:
+                for p in (v_ts_path, a_ts_path):
+                    try:
+                        if os.path.exists(p):
+                            os.unlink(p)
+                    except Exception:
+                        pass
+                continue
+
+            # Decode local concatenated .ts files at 500x realtime!
+            cmd = ["ffmpeg", "-y", "-nostdin", "-loglevel", "error"]
+            if v_bytes > 0:
+                cmd += ["-skip_frame", "nokey", "-i", v_ts_path]
+            if a_futs and a_bytes > 0:
+                cmd += ["-i", a_ts_path]
+
+            audio_map = "1:a:0?" if (v_bytes > 0 and a_futs and a_bytes > 0) else "0:a:0?"
+            cmd += ["-map", audio_map, "-ac", "2", "-ar", "16000", "-f", "s16le", pcm_p]
+            if v_bytes > 0:
+                cmd += [
+                    "-map", "0:v:0?", "-threads", "2",
+                    "-vf", f"fps={video_fps:.1f},scale=32:18:flags=fast_bilinear",
+                    "-pix_fmt", "rgb24", "-f", "rawvideo", rgb_p,
+                ]
+                if ai_models and ai_models.clip_ready:
+                    cmd += [
+                        "-map", "0:v:0?", "-threads", "2",
+                        "-vf", f"fps={clip_fps:.4f},scale=224:224:flags=fast_bilinear",
+                        "-pix_fmt", "rgb24", "-f", "rawvideo", clip_p,
+                    ]
+
+            try:
+                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+            except Exception:
+                pass
+
+            audio_cues, audio_dur, yamnet_timeline = detect_audio_and_ai_cues(pcm_p, time_offset=b_offset, ai_models=ai_models)
+            video_cues, palette = detect_video_cues(rgb_p, time_offset=b_offset, video_fps=video_fps)
+            clip_timeline = (
+                ai_models.run_clip_on_rgb224(clip_p, b_offset, clip_fps)
+                if (ai_models and ai_models.clip_ready and os.path.exists(clip_p))
+                else []
+            )
+            atmo_cues = fuse_atmosphere_cues(clip_timeline, yamnet_timeline, b_offset, max(audio_dur, b_dur))
+            enrich_cues_with_palette(audio_cues, palette)
+
+            for p in (v_ts_path, a_ts_path, pcm_p, rgb_p, clip_p):
+                try:
+                    if os.path.exists(p):
+                        os.unlink(p)
+                except Exception:
+                    pass
+
+            all_cues.extend(audio_cues + video_cues + atmo_cues)
+            total_audio_cues += len(audio_cues)
+            total_video_cues += len(video_cues)
+            total_ai_cues += len(atmo_cues)
+            ok_batches += 1
+            covered_sec = max(covered_sec, b_offset + b_dur)
+
+            if all_cues:
+                cur_c = write_webvtt(all_cues, out_path, est_total, is_final=False, model_names=model_names)
+                pct = int(min(97, max(4, round((covered_sec / max(1.0, est_total)) * 97.0))))
+                emit_progress(pct, min(covered_sec, est_total), est_total, "scanning", cur_c, True)
+            else:
+                pct = int(min(95, max(3, round((covered_sec / max(1.0, est_total)) * 95.0))))
+                emit_progress(pct, min(covered_sec, est_total), est_total, "scanning", 0, False)
+    finally:
+        dl_pool.shutdown(wait=False, cancel_futures=True)
+
+    if ok_batches == 0:
+        return None
+
+    final_dur = max(est_total, covered_sec)
+    cov_ratio = (covered_sec / final_dur) if final_dur > 30.0 else 1.0
+    return {
+        "ok": covered_sec > 1.0 and cov_ratio >= 0.55,
+        "coveredSec": round(covered_sec, 1),
+        "duration": round(final_dur, 1),
+        "covRatio": round(cov_ratio, 3),
+        "cues": all_cues,
+        "audioCues": total_audio_cues,
+        "videoCues": total_video_cues,
+        "aiCues": total_ai_cues,
+        "mode": "parallel_hls_16",
+        "err": "",
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description="oulo 4D FX AI Analyzer v4.2 (YAMNet + CLIP Vision) -> WebVTT")
     parser.add_argument("--url", required=True, help="Media URL or local path")
@@ -1458,17 +1732,29 @@ def main():
     emit_progress(2, 0.0, total_sec, "scanning", 0, False)
 
     try:
-        res = run_single_connection_stream(
+        res = run_parallel_hls_stream(
             args.url, args.referer, args.ua, args.origin,
             args.max_duration, total_sec, tmp_dir, args.out,
             ai_models, clip_fps, t_start,
         )
+        if res is None:
+            res = run_single_connection_stream(
+                args.url, args.referer, args.ua, args.origin,
+                args.max_duration, total_sec, tmp_dir, args.out,
+                ai_models, clip_fps, t_start,
+            )
         if not res["ok"] and args.fallback_url and args.fallback_url != args.url and (time.monotonic() - t_start) < 200.0:
-            fb_res = run_single_connection_stream(
+            fb_res = run_parallel_hls_stream(
                 args.fallback_url, args.referer, args.ua, args.origin,
                 args.max_duration, total_sec, tmp_dir, args.out,
                 ai_models, clip_fps, t_start,
             )
+            if fb_res is None:
+                fb_res = run_single_connection_stream(
+                    args.fallback_url, args.referer, args.ua, args.origin,
+                    args.max_duration, total_sec, tmp_dir, args.out,
+                    ai_models, clip_fps, t_start,
+                )
             if fb_res["coveredSec"] > res["coveredSec"]:
                 res = fb_res
 
@@ -1497,7 +1783,7 @@ def main():
             "aiCues": res["aiCues"],
             "duration": res["duration"],
             "coveredSec": res["coveredSec"],
-            "mode": "single_stream",
+            "mode": res.get("mode", "single_stream"),
             "elapsedSec": elapsed,
         }), flush=True)
     finally:
