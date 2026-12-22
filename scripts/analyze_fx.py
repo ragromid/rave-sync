@@ -16,12 +16,15 @@ import csv
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.parse
+import urllib.request
 
 try:
     import numpy as np
@@ -235,7 +238,7 @@ class AIModels:
             return
         try:
             so = ort.SessionOptions()
-            so.intra_op_num_threads = 1
+            so.intra_op_num_threads = min(2, max(1, os.cpu_count() or 1))
             so.inter_op_num_threads = 1
             so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
             so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
@@ -1050,6 +1053,82 @@ def _copy_file_slice(src_path: str, dst_path: str, byte_start: int, byte_end: in
     return n - rem
 
 
+def resolve_minimal_hls_inputs(url: str, referer: str = "", ua: str = "", origin: str = ""):
+    """
+    If `url` is an HLS master playlist with multiple resolutions (1080p/720p/480p),
+    10+ audio tracks, and 18+ subtitle tracks, passing the raw master playlist to ffmpeg
+    causes ffmpeg to download ALL variants/tracks simultaneously (often 15-30x extra traffic!).
+    This picks ONLY the single lowest-bandwidth video playlist + 1 default audio playlist.
+    Returns (video_url, separate_audio_url_or_empty).
+    """
+    if not (url.startswith("http://") or url.startswith("https://")) or not is_hls_url(url):
+        return url, ""
+    try:
+        hdrs = {}
+        if ua:
+            hdrs["User-Agent"] = ua
+        if referer:
+            hdrs["Referer"] = referer
+        if origin:
+            hdrs["Origin"] = origin
+        req = urllib.request.Request(url, headers=hdrs)
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            final_url = resp.geturl() or url
+            body = resp.read(512 * 1024).decode("utf-8", "ignore")
+        if "#EXT-X-STREAM-INF" not in body:
+            return final_url, ""
+
+        lines = [ln.strip() for ln in body.splitlines() if ln.strip()]
+        # Collect audio renditions by GROUP-ID
+        audio_groups = {}
+        for ln in lines:
+            if not ln.startswith("#EXT-X-MEDIA:") or "TYPE=AUDIO" not in ln:
+                continue
+            gid_m = re.search(r'GROUP-ID="([^"]+)"', ln)
+            uri_m = re.search(r'URI="([^"]+)"', ln)
+            if not gid_m or not uri_m:
+                continue
+            gid = gid_m.group(1)
+            abs_uri = urllib.parse.urljoin(final_url, uri_m.group(1))
+            is_def = "DEFAULT=YES" in ln.upper()
+            audio_groups.setdefault(gid, []).append((is_def, abs_uri))
+
+        # Collect video variants and pick lowest BANDWIDTH (we downscale to 32x18 and 224x224 anyway!)
+        variants = []
+        i = 0
+        while i < len(lines):
+            ln = lines[i]
+            if ln.startswith("#EXT-X-STREAM-INF:"):
+                bw_m = re.search(r'BANDWIDTH=(\d+)', ln)
+                bw = int(bw_m.group(1)) if bw_m else 9_999_999
+                aud_m = re.search(r'AUDIO="([^"]+)"', ln)
+                aud_gid = aud_m.group(1) if aud_m else ""
+                j = i + 1
+                while j < len(lines) and lines[j].startswith("#"):
+                    j += 1
+                if j < len(lines):
+                    v_uri = urllib.parse.urljoin(final_url, lines[j])
+                    variants.append((bw, v_uri, aud_gid))
+                i = j + 1
+            else:
+                i += 1
+
+        if not variants:
+            return final_url, ""
+        variants.sort(key=lambda x: x[0])
+        _, best_video_url, best_aud_gid = variants[0]
+
+        best_audio_url = ""
+        if best_aud_gid and best_aud_gid in audio_groups:
+            group_list = audio_groups[best_aud_gid]
+            def_items = [u for is_def, u in group_list if is_def]
+            best_audio_url = def_items[0] if def_items else group_list[0][1]
+
+        return best_video_url, best_audio_url
+    except Exception:
+        return url, ""
+
+
 def run_single_connection_stream(
     url: str,
     referer: str,
@@ -1064,16 +1143,20 @@ def run_single_connection_stream(
     t_start: float,
 ):
     """
-    Stream the entire movie through ONE single FFmpeg TCP/HTTP connection (immune to CDN
-    anti-leech multi-connection bans like voidboost.one) while incrementally analyzing
-    7-minute slices as data arrives so live progressive .vtt effects appear within seconds.
+    Stream the entire movie through ONE minimal FFmpeg connection (immune to CDN
+    anti-leech multi-connection bans) using ONLY the lowest-bitrate video variant +
+    1 default audio track (skipping redundant 1080p/720p/10x-audio/18x-sub tracks),
+    while incrementally analyzing an instant 90s first window + 240s windows so live
+    progressive .vtt effects appear in seconds.
     """
-    is_http = url.startswith("http://") or url.startswith("https://")
+    video_url, audio_url = resolve_minimal_hls_inputs(url, referer, ua, origin)
+    is_http = video_url.startswith("http://") or video_url.startswith("https://")
     video_fps = 2.0
     pcm_bps = 16000 * 2 * 2  # s16le stereo 16kHz = 64000 B/s
     rgb_bpf = 32 * 18 * 3     # 1728 B/frame
     clip_bpf = 224 * 224 * 3  # 150528 B/frame
-    slice_sec = 420.0         # incremental 7-minute analysis window
+    first_slice_sec = 90.0    # fast first cues within seconds!
+    slice_sec = 240.0         # incremental 4-minute analysis windows afterwards
     model_names = ai_models.active_names()
 
     all_cues = []
@@ -1142,8 +1225,9 @@ def run_single_connection_stream(
         rem_dur = max(10.0, (total_sec - start_sec + 15.0) if total_sec > 10.0 else float(max_duration))
 
         cmd = ["ffmpeg", "-y", "-nostdin", "-loglevel", "error"]
+        http_input_opts = []
         if is_http:
-            cmd += [
+            http_input_opts += [
                 "-reconnect", "1",
                 "-reconnect_streamed", "1",
                 "-reconnect_on_network_error", "1",
@@ -1152,24 +1236,35 @@ def run_single_connection_stream(
                 "-multiple_requests", "1",
                 "-rw_timeout", "20000000",
             ]
-            cmd += build_http_header_args(url, referer, ua, origin)
+            http_input_opts += build_http_header_args(video_url, referer, ua, origin)
             if force_hls:
-                cmd += ["-f", "hls", "-allowed_extensions", "ALL"]
-            elif is_hls_url(url):
-                cmd += ["-allowed_extensions", "ALL"]
+                http_input_opts += ["-f", "hls", "-allowed_extensions", "ALL"]
+            elif is_hls_url(video_url):
+                http_input_opts += ["-allowed_extensions", "ALL"]
 
+        # Input 0: minimal video stream (keyframes only)
+        cmd += list(http_input_opts)
         if start_sec > 0.5:
             cmd += ["-ss", f"{start_sec:.2f}"]
+        cmd += ["-skip_frame", "nokey", "-i", video_url]
+
+        audio_map = "0:a:0?"
+        if audio_url:
+            # Input 1: single default audio track (avoids downloading 10-30 extra audio tracks!)
+            cmd += list(http_input_opts)
+            if start_sec > 0.5:
+                cmd += ["-ss", f"{start_sec:.2f}"]
+            cmd += ["-i", audio_url]
+            audio_map = "1:a:0?"
+
         cmd += [
-            "-skip_frame", "nokey",
-            "-i", url,
             "-progress", "pipe:1",
-            "-map", "0:a:0?", "-t", f"{rem_dur:.2f}", "-ac", "2", "-ar", "16000", "-f", "s16le", pcm_p,
-            "-map", "0:v:0?", "-t", f"{rem_dur:.2f}", "-threads", "1", "-vf", f"fps={video_fps:.1f},scale=32:18:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", rgb_p,
+            "-map", audio_map, "-t", f"{rem_dur:.2f}", "-ac", "2", "-ar", "16000", "-f", "s16le", pcm_p,
+            "-map", "0:v:0?", "-t", f"{rem_dur:.2f}", "-threads", "2", "-vf", f"fps={video_fps:.1f},scale=32:18:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", rgb_p,
         ]
         if ai_models and ai_models.clip_ready:
             cmd += [
-                "-map", "0:v:0?", "-t", f"{rem_dur:.2f}", "-threads", "1", "-vf", f"fps={clip_fps:.4f},scale=224:224:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", clip_p,
+                "-map", "0:v:0?", "-t", f"{rem_dur:.2f}", "-threads", "2", "-vf", f"fps={clip_fps:.4f},scale=224:224:flags=fast_bilinear", "-pix_fmt", "rgb24", "-f", "rawvideo", clip_p,
             ]
 
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
@@ -1207,14 +1302,16 @@ def run_single_connection_stream(
                     now = time.monotonic()
                     if now - last_ping >= 0.8 or line == "progress=end":
                         last_ping = now
-                        # Check if a fresh 7-minute slice is completely buffered on disk
+                        # Check if a fresh slice is completely buffered on disk (fast 90s first slice, then 240s)
                         pcm_avail = (os.path.getsize(pcm_p) / float(pcm_bps)) if os.path.exists(pcm_p) else 0.0
                         rgb_avail = (os.path.getsize(rgb_p) / float(rgb_bpf * video_fps)) if os.path.exists(rgb_p) else 0.0
                         safe_avail = min(pcm_avail, rgb_avail) if (pcm_avail > 0 and rgb_avail > 0) else max(pcm_avail, rgb_avail)
-                        while safe_avail - analyzed_local >= slice_sec + 4.0:
-                            win_end = analyzed_local + slice_sec
+                        cur_win = first_slice_sec if (analyzed_local < 1.0 and start_sec < 1.0) else slice_sec
+                        while safe_avail - analyzed_local >= cur_win + 4.0:
+                            win_end = analyzed_local + cur_win
                             analyze_segment_window(pcm_p, rgb_p, clip_p, start_sec, analyzed_local, win_end, is_tail=False)
                             analyzed_local = win_end
+                            cur_win = slice_sec
                             if all_cues:
                                 est_dur = max(total_sec, start_sec + safe_avail)
                                 cur_c = write_webvtt(all_cues, out_path, est_dur, is_final=False, model_names=model_names)
