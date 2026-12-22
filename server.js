@@ -579,16 +579,74 @@ function persistRoomsToDb(immediate = true) {
   db.saveRoomsSnapshot(out, immediate);
 }
 
+function pruneDeadParticipants(room) {
+  if (!room || !room.participants) return 0;
+  const now = Date.now();
+  const activeSockets = (typeof io !== 'undefined' && io && io.sockets && io.sockets.sockets) ? io.sockets.sockets : null;
+  let removed = false;
+  for (const [key, p] of room.participants.entries()) {
+    if (String(key).startsWith('http_')) {
+      const ts = (p && (p.joinedAt || p.lastSeenAt)) || room.createdAt || 0;
+      // HTTP placeholder only bridges room create/join until Socket.io connects (45s max)
+      if (now - ts > 45000) {
+        room.participants.delete(key);
+        removed = true;
+      }
+    } else if (activeSockets && !activeSockets.has(key)) {
+      room.participants.delete(key);
+      removed = true;
+    }
+  }
+  if (removed && room.participants.size > 0 && !Array.from(room.participants.values()).some(p => p.id === room.hostId)) {
+    const remaining = Array.from(room.participants.values());
+    room.hostId = remaining[0].id;
+  }
+  return room.participants.size;
+}
+
+function closeEmptyRoom(code) {
+  const room = rooms.get(code);
+  if (!room) return false;
+  if (pruneDeadParticipants(room) > 0) return false;
+  if (room._cleanupTimer) {
+    clearTimeout(room._cleanupTimer);
+    room._cleanupTimer = null;
+  }
+  if (room._hostTransferTimer) {
+    clearTimeout(room._hostTransferTimer);
+    room._hostTransferTimer = null;
+  }
+  rooms.delete(code);
+  db.deleteSavedRoom(code);
+  persistRoomsToDb(true);
+  broadcastPublicRooms();
+  return true;
+}
+
 function hydrateRoomsFromDb() {
   const saved = db.getSavedRoomsSnapshot();
+  const now = Date.now();
+  const activeSockets = (typeof io !== 'undefined' && io && io.sockets && io.sockets.sockets) ? io.sockets.sockets : null;
   for (const [code, sr] of Object.entries(saved)) {
     if (!sr || !sr.code) continue;
     if (!rooms.has(code)) {
       const pMap = new Map();
       if (Array.isArray(sr.participants)) {
         sr.participants.forEach(p => {
-          if (p && (p.socketId || p.id)) pMap.set(p.socketId || `http_${p.id}`, p);
+          if (!p || !(p.socketId || p.id)) return;
+          const key = p.socketId || `http_${p.id}`;
+          if (String(key).startsWith('http_')) {
+            const ts = p.joinedAt || sr.createdAt || 0;
+            if (now - ts <= 45000) pMap.set(key, p);
+          } else if (activeSockets && activeSockets.has(key)) {
+            pMap.set(key, p);
+          }
         });
+      }
+      // Never resurrect empty zombie rooms from DB
+      if (pMap.size === 0) {
+        db.deleteSavedRoom(code);
+        continue;
       }
       rooms.set(code, {
         code: sr.code,
@@ -597,16 +655,16 @@ function hydrateRoomsFromDb() {
         creatorId: sr.creatorId || sr.hostId,
         hostId: sr.hostId,
         hostOnlyControl: !!sr.hostOnlyControl,
-        createdAt: sr.createdAt || Date.now(),
+        createdAt: sr.createdAt || now,
         participants: pMap,
         media: sr.media || null,
-        playback: sr.playback || { playing: false, currentTime: 0, rate: 1, updatedAt: Date.now() },
+        playback: sr.playback || { playing: false, currentTime: 0, rate: 1, updatedAt: now },
         queue: Array.isArray(sr.queue) ? sr.queue : [],
         messages: Array.isArray(sr.messages) ? sr.messages : [],
         viewOnceStore: sr.viewOnceStore || {}
       });
     } else {
-      // Merge newer messages and playback state from Cloud DB into warm in-memory room
+      // Merge newer messages and playback state from Cloud DB into warm in-memory room (NEVER resurrect departed participants!)
       const existing = rooms.get(code);
       if (Array.isArray(sr.messages) && sr.messages.length > 0) {
         const msgMap = new Map();
@@ -624,16 +682,25 @@ function hydrateRoomsFromDb() {
         existing.playback = sr.playback;
         if (sr.media) existing.media = sr.media;
       }
-      if (Array.isArray(sr.participants)) {
-        for (const p of sr.participants) {
-          if (p && p.id && !Array.from(existing.participants.values()).some(ep => ep.id === p.id)) {
-            existing.participants.set(p.socketId || `http_${p.id}`, p);
-          }
-        }
-      }
     }
   }
 }
+
+// Lightweight background reaper: auto-close any room that loses all live participants
+setInterval(() => {
+  for (const [code, room] of Array.from(rooms.entries())) {
+    if (!room) continue;
+    const prevSize = room.participants.size;
+    const nextSize = pruneDeadParticipants(room);
+    if (nextSize === 0 && !room._cleanupTimer) {
+      closeEmptyRoom(code);
+    } else if (nextSize !== prevSize) {
+      io.to(code).emit('room:participants', getUniqueParticipants(room));
+      persistRoomsToDb(false);
+      broadcastPublicRooms();
+    }
+  }
+}, 30000).unref();
 
 // Middleware to ensure optional Cloud DB is hydrated before DB-backed API requests
 app.use(async (req, res, next) => {
@@ -665,6 +732,7 @@ function getEffectiveTime(playback) {
 function buildRoomParticipant(socketId, user, prev = null) {
   return {
     socketId,
+    joinedAt: Date.now(),
     id: user.id,
     username: user.username,
     displayName: user.displayName,
@@ -3802,13 +3870,8 @@ app.post('/api/rooms/:code/leave', authMiddleware, (req, res) => {
         room.participants.delete(k);
       }
     }
-    if (room.participants.size === 0) {
-      if (room._cleanupTimer) clearTimeout(room._cleanupTimer);
-      if (room._hostTransferTimer) clearTimeout(room._hostTransferTimer);
-      rooms.delete(code);
-      db.deleteSavedRoom(code);
-      persistRoomsToDb();
-      broadcastPublicRooms();
+    if (pruneDeadParticipants(room) === 0) {
+      closeEmptyRoom(code);
       return res.json({ ok: true, deleted: true });
     }
     // Transfer host to next active viewer instead of kicking everyone out
@@ -3821,7 +3884,7 @@ app.post('/api/rooms/:code/leave', authMiddleware, (req, res) => {
     } else {
       io.to(code).emit('room:participants', getUniqueParticipants(room));
     }
-    persistRoomsToDb();
+    persistRoomsToDb(true);
     broadcastPublicRooms();
   }
   res.json({ ok: true });
@@ -4138,6 +4201,9 @@ io.on('connection', (socket) => {
 
     const departing = room.participants.get(socket.id);
     room.participants.delete(socket.id);
+    if (currentUser?.id) {
+      room.participants.delete('http_' + currentUser.id);
+    }
 
     if (departing) {
       socket.to(code).emit('voice:peer_left', { socketId: socket.id });
@@ -4146,28 +4212,22 @@ io.on('connection', (socket) => {
       socket.to(code).emit('mesh:peer_left', { socketId: socket.id });
     }
 
-    // 1. If room is now empty
-    if (room.participants.size === 0) {
-      if (room._cleanupTimer) clearTimeout(room._cleanupTimer);
+    // 1. If room is now empty (after pruning any stale sockets)
+    if (pruneDeadParticipants(room) === 0) {
+      if (room._cleanupTimer) {
+        clearTimeout(room._cleanupTimer);
+        room._cleanupTimer = null;
+      }
       if (isExplicitLeave) {
-        // Last person clicked explicit exit -> delete room immediately
-        rooms.delete(code);
-        db.deleteSavedRoom(code);
-        persistRoomsToDb();
-        broadcastPublicRooms();
+        // Last person exited room -> close & delete room immediately
+        closeEmptyRoom(code);
         if (currentUser) notifyFriendsPresence(currentUser.id);
         return;
       }
-      // Unexpected disconnect (mobile screen lock / refresh / network drop) -> keep room alive for 10 minutes!
+      // Tab/app closed or network drop -> short 15s grace window for F5 reload, then auto-close empty room!
       room._cleanupTimer = setTimeout(() => {
-        const r = rooms.get(code);
-        if (r && r.participants.size === 0) {
-          rooms.delete(code);
-          db.deleteSavedRoom(code);
-          persistRoomsToDb();
-          broadcastPublicRooms();
-        }
-      }, 600000);
+        closeEmptyRoom(code);
+      }, 15000);
     } else {
       // Room still has other viewers — transfer host cleanly instead of kicking active viewers!
       if (room.hostId === currentUser?.id) {
@@ -4230,7 +4290,7 @@ io.on('connection', (socket) => {
 
     const prevMetaBefore = socketMeta.get(socket.id);
     if (prevMetaBefore && prevMetaBefore.roomCode && prevMetaBefore.roomCode !== cleanCode) {
-      leaveCurrentRoom();
+      leaveCurrentRoom(true);
     }
 
     // Cancel pending cleanup timer if any

@@ -320,6 +320,7 @@ class OuloImaxOpticsEngine {
 
     this.corsCheckedSrc = '';
     this.corsBlocked = false;
+    this.lastProbedVideoTime = -1;
     this.windHoldCount = 0;
     this.windSmoothVx = 0;
     this.windSmoothVy = 0;
@@ -605,6 +606,7 @@ class OuloImaxOpticsEngine {
   resetForNewMedia() {
     this.corsCheckedSrc = '';
     this.corsBlocked = false;
+    this.lastProbedVideoTime = -1;
     this.clearVisuals();
   }
 
@@ -924,7 +926,10 @@ class OuloImaxOpticsEngine {
     if (this.corsBlocked) return;
     const probeMs = (typeof window !== 'undefined' && window.__ouloQualityProfile && window.__ouloQualityProfile.imaxProbeMs) || PROBE_INTERVAL_MS;
     if (now - this.lastProbeTs < probeMs) return;
+    const curVidTime = this.video.currentTime || 0;
+    if (Math.abs(curVidTime - this.lastProbedVideoTime) < 0.002) return;
     this.lastProbeTs = now;
+    this.lastProbedVideoTime = curVidTime;
 
     try {
       this.probeCtx.drawImage(this.video, 0, 0, PROBE_W, PROBE_H);

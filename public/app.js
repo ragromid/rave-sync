@@ -1558,15 +1558,30 @@
       }
       return;
     }
-    if (path === '/rooms') switchView('rooms', { updateHistory: false });
-    else if (path === '/friends') switchView('friends', { updateHistory: false });
-    else if (path === '/saved') switchView('saved', { updateHistory: false });
-    else if (path === '/notifications') switchView('notifications', { updateHistory: false });
-    else switchView('explore', { updateHistory: false });
+    const nextView = path === '/rooms' ? 'rooms'
+      : (path === '/friends' ? 'friends'
+        : (path === '/saved' ? 'saved'
+          : (path === '/notifications' ? 'notifications' : 'explore')));
+    if (state.currentView === 'room' && state.room) {
+      leaveRoom({ targetView: nextView, updateHistory: false });
+      return;
+    }
+    switchView(nextView, { updateHistory: false });
   });
 
   document.querySelectorAll('.nav-item').forEach(btn => {
-    btn.addEventListener('click', () => switchView(btn.dataset.view));
+    btn.addEventListener('click', () => {
+      const nextView = btn.dataset.view;
+      if (state.currentView === 'room' && state.room && nextView !== 'room') {
+        // If user is alone in the room, leaving to another tab closes the empty room immediately
+        const viewerCount = Array.isArray(state.room.participants) ? state.room.participants.length : 1;
+        if (viewerCount <= 1) {
+          leaveRoom({ targetView: nextView });
+          return;
+        }
+      }
+      switchView(nextView);
+    });
   });
 
   document.querySelectorAll('[data-goto]').forEach(btn => {
@@ -6146,7 +6161,9 @@
     }
   }
 
-  function leaveRoom() {
+  function leaveRoom(opts = {}) {
+    const targetView = (opts && typeof opts.targetView === 'string') ? opts.targetView : 'explore';
+    const updateHistory = !(opts && opts.updateHistory === false);
     const prevCode = state.room?.code;
     flushProgressToServer(true);
     clearSavedWatchState();
@@ -6177,10 +6194,10 @@
     if (ouloMeshEngine) ouloMeshEngine.leaveRoom();
     document.body.classList.remove('ios-video-fullscreen', 'fs-chat-open');
     $('tvFsChatBtn')?.classList.remove('active');
-    switchView('explore');
+    switchView(targetView, { updateHistory });
   }
 
-  $('leaveRoomBtn').addEventListener('click', leaveRoom);
+  $('leaveRoomBtn').addEventListener('click', () => leaveRoom());
 
   $('copyRoomCodeBtn').addEventListener('click', () => {
     if (!state.room) return;
@@ -15401,11 +15418,11 @@
 
   // ================= DEVICE-ADAPTIVE QUALITY ENGINE (AUTO-TUNED PER DEVICE) =================
   const DEVICE_QUALITY_PROFILES = {
-    tv:   { tier: 'tv',   label: 'Smart TV', ambientW: 240,  ambientH: 135, ambientMs: 66, particleDpr: 0.85, particleMs: 55, particleDensity: 0.40, imaxMaxW: 420,  imaxMaxH: 236,  imaxFrameMs: 55, imaxProbeMs: 360 },
-    low:  { tier: 'low',  label: 'Эконом',   ambientW: 320,  ambientH: 180, ambientMs: 42, particleDpr: 1.00, particleMs: 48, particleDensity: 0.55, imaxMaxW: 480,  imaxMaxH: 270,  imaxFrameMs: 48, imaxProbeMs: 300 },
-    mid:  { tier: 'mid',  label: 'Баланс',   ambientW: 640,  ambientH: 360, ambientMs: 33, particleDpr: 1.15, particleMs: 33, particleDensity: 0.85, imaxMaxW: 640,  imaxMaxH: 360,  imaxFrameMs: 36, imaxProbeMs: 220 },
-    high: { tier: 'high', label: 'Ультра',   ambientW: 960,  ambientH: 540, ambientMs: 24, particleDpr: 1.50, particleMs: 20, particleDensity: 1.05, imaxMaxW: 1280, imaxMaxH: 720,  imaxFrameMs: 22, imaxProbeMs: 160 },
-    max:  { tier: 'max',  label: 'Максимум', ambientW: 1280, ambientH: 720, ambientMs: 16, particleDpr: 1.80, particleMs: 16, particleDensity: 1.25, imaxMaxW: 1920, imaxMaxH: 1080, imaxFrameMs: 16, imaxProbeMs: 120 }
+    tv:   { tier: 'tv',   label: 'Smart TV', ambientW: 240, ambientH: 135, ambientMs: 66, particleDpr: 0.85, particleMs: 55, particleDensity: 0.40, imaxMaxW: 420,  imaxMaxH: 236, imaxFrameMs: 55, imaxProbeMs: 360 },
+    low:  { tier: 'low',  label: 'Эконом',   ambientW: 320, ambientH: 180, ambientMs: 42, particleDpr: 0.95, particleMs: 48, particleDensity: 0.55, imaxMaxW: 480,  imaxMaxH: 270, imaxFrameMs: 48, imaxProbeMs: 300 },
+    mid:  { tier: 'mid',  label: 'Баланс',   ambientW: 512, ambientH: 288, ambientMs: 33, particleDpr: 1.00, particleMs: 33, particleDensity: 0.85, imaxMaxW: 640,  imaxMaxH: 360, imaxFrameMs: 36, imaxProbeMs: 260 },
+    high: { tier: 'high', label: 'Ультра',   ambientW: 768, ambientH: 432, ambientMs: 24, particleDpr: 1.05, particleMs: 20, particleDensity: 1.05, imaxMaxW: 960,  imaxMaxH: 540, imaxFrameMs: 22, imaxProbeMs: 240 },
+    max:  { tier: 'max',  label: 'Максимум', ambientW: 960, ambientH: 540, ambientMs: 16, particleDpr: 1.15, particleMs: 16, particleDensity: 1.25, imaxMaxW: 1280, imaxMaxH: 720, imaxFrameMs: 16, imaxProbeMs: 220 }
   };
 
   function detectDeviceHardwareTier() {
@@ -15519,14 +15536,14 @@
           antialias: false,
           depth: false,
           stencil: false,
-          preserveDrawingBuffer: true,
+          preserveDrawingBuffer: false,
           powerPreference: 'high-performance'
         }) || canvas.getContext('experimental-webgl', {
           alpha: false,
           antialias: false,
           depth: false,
           stencil: false,
-          preserveDrawingBuffer: true
+          preserveDrawingBuffer: false
         });
         if (!g) return null;
 
@@ -15625,15 +15642,14 @@
           }
         `;
 
-        // Final Composite: Porter-Duff Layer B (premultiplied RGBA) over Layer A + IGN dithering onto HD 1280x720 screen!
-        const fsFinal = `
+        // Pass 1 (EMA Composite): Porter-Duff Layer B (premultiplied RGBA) over Layer A into 160x90 persistent EMA FBO
+        const fsEma = `
           precision mediump float;
           varying vec2 vUv;
           uniform sampler2D uLayerA;
           uniform sampler2D uLayerB;
           uniform float uEdgeBlend;
           uniform float uBlendAlpha;
-          uniform float uSeed;
 
           void main() {
             vec2 fboUv = vec2(vUv.x, 1.0 - vUv.y);
@@ -15644,10 +15660,24 @@
               // Exact Porter-Duff source-over (identical to 2D canvas drawImage of blur(5px) over blur(16px)!)
               outCol = colB.rgb + colA * (1.0 - colB.a);
             }
-            // Interleaved Gradient Noise dithering -> ZERO 8-bit dark shadow banding!
+            gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), uBlendAlpha);
+          }
+        `;
+
+        // Pass 2 (Zero-copy Present): Full-res IGN anti-banding dither onto flip-chain screen canvas (preserveDrawingBuffer: false!)
+        const fsPresent = `
+          precision mediump float;
+          varying vec2 vUv;
+          uniform sampler2D uEmaTex;
+          uniform float uSeed;
+
+          void main() {
+            vec2 fboUv = vec2(vUv.x, 1.0 - vUv.y);
+            vec3 outCol = texture2D(uEmaTex, fboUv).rgb;
+            // Interleaved Gradient Noise dithering at native output resolution -> ZERO 8-bit dark shadow banding!
             float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy + vec2(uSeed, uSeed * 0.73), vec2(0.06711056, 0.00583715))));
             outCol += (ign - 0.5) * (1.35 / 255.0);
-            gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), uBlendAlpha);
+            gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), 1.0);
           }
         `;
 
@@ -15676,8 +15706,9 @@
         const progSeedA = buildProg(vsSrc, fsSeedA);
         const progSeedB = buildProg(vsSrc, fsSeedB);
         const progBlur = buildProg(vsSrc, fsBlur1D);
-        const progFinal = buildProg(vsSrc, fsFinal);
-        if (!progSeedA || !progSeedB || !progBlur || !progFinal) return null;
+        const progEma = buildProg(vsSrc, fsEma);
+        const progPresent = buildProg(vsSrc, fsPresent);
+        if (!progSeedA || !progSeedB || !progBlur || !progEma || !progPresent) return null;
 
         const vbo = g.createBuffer();
         g.bindBuffer(g.ARRAY_BUFFER, vbo);
@@ -15709,25 +15740,30 @@
         // Layer B FBOs (160x90 RGBA -> EXACT 1:1 blur(5px@160x90) translucent edge bridge!)
         const fboB1 = makeFbo(160, 90);
         const fboB2 = makeFbo(160, 90);
+        // Persistent EMA FBO (160x90 -> unlocks preserveDrawingBuffer:false D3D11 zero-copy flip-chain!)
+        const fboEma = makeFbo(160, 90);
         g.bindFramebuffer(g.FRAMEBUFFER, null);
-        if (!fboA1 || !fboA2 || !fboB1 || !fboB2) return null;
+        if (!fboA1 || !fboA2 || !fboB1 || !fboB2 || !fboEma) return null;
 
         gl = g;
         return {
           progSeedA,
           progSeedB,
           progBlur,
-          progFinal,
+          progEma,
+          progPresent,
           vbo,
           videoTex,
           fboA1,
           fboA2,
           fboB1,
           fboB2,
+          fboEma,
           aPosA: g.getAttribLocation(progSeedA, 'aPos'),
           aPosB: g.getAttribLocation(progSeedB, 'aPos'),
           aPosBlur: g.getAttribLocation(progBlur, 'aPos'),
-          aPosFinal: g.getAttribLocation(progFinal, 'aPos'),
+          aPosEma: g.getAttribLocation(progEma, 'aPos'),
+          aPosPresent: g.getAttribLocation(progPresent, 'aPos'),
           uA: {
             uTex: g.getUniformLocation(progSeedA, 'uTex'),
             uVidMin: g.getUniformLocation(progSeedA, 'uVidMin'),
@@ -15749,12 +15785,15 @@
             uStep: g.getUniformLocation(progBlur, 'uStep'),
             uSigmaK: g.getUniformLocation(progBlur, 'uSigmaK')
           },
-          uFinal: {
-            uLayerA: g.getUniformLocation(progFinal, 'uLayerA'),
-            uLayerB: g.getUniformLocation(progFinal, 'uLayerB'),
-            uEdgeBlend: g.getUniformLocation(progFinal, 'uEdgeBlend'),
-            uBlendAlpha: g.getUniformLocation(progFinal, 'uBlendAlpha'),
-            uSeed: g.getUniformLocation(progFinal, 'uSeed')
+          uEma: {
+            uLayerA: g.getUniformLocation(progEma, 'uLayerA'),
+            uLayerB: g.getUniformLocation(progEma, 'uLayerB'),
+            uEdgeBlend: g.getUniformLocation(progEma, 'uEdgeBlend'),
+            uBlendAlpha: g.getUniformLocation(progEma, 'uBlendAlpha')
+          },
+          uPresent: {
+            uEmaTex: g.getUniformLocation(progPresent, 'uEmaTex'),
+            uSeed: g.getUniformLocation(progPresent, 'uSeed')
           },
           frameCounter: 0
         };
@@ -15923,6 +15962,8 @@
     function resetBassPulseVisual() {
       soundGlow = 0;
       visualPunch = 0;
+      runBassReactiveTick._lastScale = '';
+      runBassReactiveTick._lastOp = '';
       if (wasBassPulsing) {
         wasBassPulsing = false;
         canvas.classList.remove('bass-pulsing');
@@ -16023,8 +16064,16 @@
         const isOled = document.body.dataset.picPreset === 'oled';
         const baseOp = isOled ? 0.48 : (edgeBlendEnabled ? 0.94 : (canvas.classList.contains('mobile-css-blur') ? 0.88 : 0.80));
         const op = Math.min(1, Math.max(baseOp - 0.04, baseOp - 0.02 + soundGlow * 0.09 + visualPunch * 0.14));
-        canvas.style.transform = `scale(${scale.toFixed(4)})`;
-        canvas.style.opacity = op.toFixed(3);
+        const sStr = scale.toFixed(4);
+        const oStr = op.toFixed(3);
+        if (runBassReactiveTick._lastScale !== sStr) {
+          runBassReactiveTick._lastScale = sStr;
+          canvas.style.transform = `scale3d(${sStr},${sStr},1)`;
+        }
+        if (runBassReactiveTick._lastOp !== oStr) {
+          runBassReactiveTick._lastOp = oStr;
+          canvas.style.opacity = oStr;
+        }
       } else {
         resetBassPulseVisual();
       }
@@ -16130,12 +16179,14 @@
     let detectedLetterboxFrac = 0;
     let pendingLetterboxFrac = 0;
     let pendingLetterboxHits = 0;
+    let letterboxStableScans = 0;
     let letterboxScanTimer = null;
 
     function resetLetterboxCrop() {
       detectedLetterboxFrac = 0;
       pendingLetterboxFrac = 0;
       pendingLetterboxHits = 0;
+      letterboxStableScans = 0;
       if (playerWrap) {
         playerWrap.classList.remove('letterbox-cropped');
         playerWrap.style.removeProperty('--lb-zoom');
@@ -16247,8 +16298,10 @@
 
       if (Math.abs(candidate - detectedLetterboxFrac) < 0.018) {
         pendingLetterboxHits = 0;
+        letterboxStableScans++;
         return;
       }
+      letterboxStableScans = 0;
       if (Math.abs(candidate - pendingLetterboxFrac) < 0.025) {
         pendingLetterboxHits++;
       } else {
@@ -16266,7 +16319,7 @@
 
     function stopLetterboxScanner() {
       if (letterboxScanTimer) {
-        clearInterval(letterboxScanTimer);
+        clearTimeout(letterboxScanTimer);
         letterboxScanTimer = null;
       }
     }
@@ -16274,14 +16327,16 @@
     function startLetterboxScanner() {
       stopLetterboxScanner();
       if (document.hidden || state.currentView !== 'room' || mainVideo.paused || mainVideo.ended) return;
-      setTimeout(detectAndCropLetterboxBars, 650);
-      letterboxScanTimer = setInterval(() => {
-        if (document.hidden || mainVideo.paused || mainVideo.ended) {
-          stopLetterboxScanner();
-          return;
-        }
-        detectAndCropLetterboxBars();
-      }, 2400);
+      const scheduleNext = (delayMs) => {
+        letterboxScanTimer = setTimeout(() => {
+          letterboxScanTimer = null;
+          if (document.hidden || state.currentView !== 'room' || mainVideo.paused || mainVideo.ended) return;
+          detectAndCropLetterboxBars();
+          // Back off to 6.5s once aspect ratio is confirmed (avoids periodic getImageData PCIe stalls!)
+          scheduleNext(letterboxStableScans >= 3 ? 6500 : 2400);
+        }, delayMs);
+      };
+      scheduleNext(650);
     }
 
     function syncVideoAspectRatio() {
@@ -16346,16 +16401,9 @@
       const sw = Math.max(1, vw - cropX * 2);
       const sh = Math.max(1, vh - cropY * 2);
 
-      // 1. EXACT 1:1 WEBGL REPLICA OF ORIGINAL 2-LAYER EDGE-BLEND (CHAINSAW-MAN LOOK) + IGN DITHER!
+      // 1. EXACT 1:1 WEBGL REPLICA OF ORIGINAL 2-LAYER EDGE-BLEND (CHAINSAW-MAN LOOK) + ZERO-COPY SWAPCHAIN + IGN DITHER!
       canvas.classList.remove('mobile-css-blur');
       if (gl && glState) {
-        try {
-          gl.activeTexture(gl.TEXTURE0);
-          gl.bindTexture(gl.TEXTURE_2D, glState.videoTex);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mainVideo);
-        } catch {
-          return;
-        }
         // Account for .yt-cinematics-canvas-full's exact position (top:-16px, left:-16px, +32px bleed) -> 0.00px alignment with #mainVideo!
         const cLeft = -16;
         const cTop = -16;
@@ -16372,107 +16420,151 @@
         // Exact b28fbc2 padding ratios
         const padX = edgeBlendEnabled ? Math.max(0.044, Math.min(0.088, vidWFrac * 0.08)) : Math.max(0.019, Math.min(0.05, vidWFrac * 0.05));
         const padY = edgeBlendEnabled ? Math.max(0.078, Math.min(0.155, vidHFrac * 0.10)) : Math.max(0.033, Math.min(0.088, vidHFrac * 0.07));
+
+        const curVidTime = mainVideo.currentTime || 0;
+        const geomKey = `${vidMinX.toFixed(4)}|${vidMinY.toFixed(4)}|${vidMaxX.toFixed(4)}|${vidMaxY.toFixed(4)}|${cropYFrac.toFixed(4)}|${edgeBlendEnabled ? 1 : 0}`;
+        const timeDelta = Math.abs(curVidTime - lastUploadedVideoTime);
+        const needVideoPass = force || !hasPaintedFrame || geomKey !== lastUploadedGeomKey
+          || (hasRvfc ? (videoFrameDirty || timeDelta > 0.05) : timeDelta > 0.002);
+
+        if (!needVideoPass && emaSameFrameCount >= 6) {
+          // EMA already converged on the current video frame (e.g. buffering) -> 0.00ms GPU cost!
+          return;
+        }
+
         glState.frameCounter = (glState.frameCounter + 1) & 1023;
-
         gl.bindBuffer(gl.ARRAY_BUFFER, glState.vbo);
-        gl.disable(gl.BLEND);
 
-        // --- LAYER A: Exact blur(16px@160x90) full-frame atmospheric halo on 96x54 FBO ---
-        gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboA1.fbo);
-        gl.viewport(0, 0, glState.fboA1.w, glState.fboA1.h);
-        gl.useProgram(glState.progSeedA);
-        gl.enableVertexAttribArray(glState.aPosA);
-        gl.vertexAttribPointer(glState.aPosA, 2, gl.FLOAT, false, 0, 0);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, glState.videoTex);
-        gl.uniform1i(glState.uA.uTex, 0);
-        gl.uniform2f(glState.uA.uVidMin, vidMinX, vidMinY);
-        gl.uniform2f(glState.uA.uVidMax, vidMaxX, vidMaxY);
-        gl.uniform1f(glState.uA.uCropY, cropYFrac);
-        gl.uniform1f(glState.uA.uPadX, padX);
-        gl.uniform1f(glState.uA.uPadY, padY);
-        gl.uniform1f(glState.uA.uSat, edgeBlendEnabled ? 1.48 : 1.75);
-        gl.uniform1f(glState.uA.uBright, edgeBlendEnabled ? 1.04 : 1.12);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (needVideoPass) {
+          try {
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, glState.videoTex);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mainVideo);
+          } catch {
+            return;
+          }
+          videoFrameDirty = false;
+          lastUploadedVideoTime = curVidTime;
+          lastUploadedGeomKey = geomKey;
+          emaSameFrameCount = 0;
 
-        // Wide separable Gaussian for Layer A (2 iterations on 96x54 = exact blur(16px@160x90)!)
-        gl.useProgram(glState.progBlur);
-        gl.enableVertexAttribArray(glState.aPosBlur);
-        gl.vertexAttribPointer(glState.aPosBlur, 2, gl.FLOAT, false, 0, 0);
-        gl.uniform1i(glState.uBlur.uSrcTex, 0);
-        gl.uniform1f(glState.uBlur.uSigmaK, 0.017);
+          gl.disable(gl.BLEND);
 
-        gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboA2.fbo);
-        gl.bindTexture(gl.TEXTURE_2D, glState.fboA1.tex);
-        gl.uniform2f(glState.uBlur.uStep, 1.0 / glState.fboA1.w, 0.0);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-        gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboA1.fbo);
-        gl.bindTexture(gl.TEXTURE_2D, glState.fboA2.tex);
-        gl.uniform2f(glState.uBlur.uStep, 0.0, 1.0 / glState.fboA1.h);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-        gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboA2.fbo);
-        gl.bindTexture(gl.TEXTURE_2D, glState.fboA1.tex);
-        gl.uniform2f(glState.uBlur.uStep, 1.4 / glState.fboA1.w, 0.0);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-        gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboA1.fbo);
-        gl.bindTexture(gl.TEXTURE_2D, glState.fboA2.tex);
-        gl.uniform2f(glState.uBlur.uStep, 0.0, 1.4 / glState.fboA1.h);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-        // --- LAYER B: Exact blur(5px@160x90) premultiplied RGBA translucent bridge (the Chainsaw-Man secret sauce!) ---
-        if (edgeBlendEnabled) {
-          gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboB1.fbo);
-          gl.viewport(0, 0, glState.fboB1.w, glState.fboB1.h);
-          gl.useProgram(glState.progSeedB);
-          gl.enableVertexAttribArray(glState.aPosB);
-          gl.vertexAttribPointer(glState.aPosB, 2, gl.FLOAT, false, 0, 0);
+          // --- LAYER A: Exact blur(16px@160x90) full-frame atmospheric halo on 96x54 FBO ---
+          gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboA1.fbo);
+          gl.viewport(0, 0, glState.fboA1.w, glState.fboA1.h);
+          gl.useProgram(glState.progSeedA);
+          gl.enableVertexAttribArray(glState.aPosA);
+          gl.vertexAttribPointer(glState.aPosA, 2, gl.FLOAT, false, 0, 0);
+          gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, glState.videoTex);
-          gl.uniform1i(glState.uB.uTex, 0);
-          gl.uniform2f(glState.uB.uVidMin, vidMinX, vidMinY);
-          gl.uniform2f(glState.uB.uVidMax, vidMaxX, vidMaxY);
-          gl.uniform1f(glState.uB.uExactCropY, exactCropYFrac);
+          gl.uniform1i(glState.uA.uTex, 0);
+          gl.uniform2f(glState.uA.uVidMin, vidMinX, vidMinY);
+          gl.uniform2f(glState.uA.uVidMax, vidMaxX, vidMaxY);
+          gl.uniform1f(glState.uA.uCropY, cropYFrac);
+          gl.uniform1f(glState.uA.uPadX, padX);
+          gl.uniform1f(glState.uA.uPadY, padY);
+          gl.uniform1f(glState.uA.uSat, edgeBlendEnabled ? 1.48 : 1.75);
+          gl.uniform1f(glState.uA.uBright, edgeBlendEnabled ? 1.04 : 1.12);
           gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-          // Exact sigma=5px RGBA Gaussian on 160x90 FBO (blurs both RGB and Alpha outward seamlessly!)
+          // Wide separable Gaussian for Layer A (2 iterations on 96x54 = exact blur(16px@160x90)!)
           gl.useProgram(glState.progBlur);
           gl.enableVertexAttribArray(glState.aPosBlur);
           gl.vertexAttribPointer(glState.aPosBlur, 2, gl.FLOAT, false, 0, 0);
           gl.uniform1i(glState.uBlur.uSrcTex, 0);
-          gl.uniform1f(glState.uBlur.uSigmaK, 0.042);
+          gl.uniform1f(glState.uBlur.uSigmaK, 0.017);
 
-          gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboB2.fbo);
-          gl.bindTexture(gl.TEXTURE_2D, glState.fboB1.tex);
-          gl.uniform2f(glState.uBlur.uStep, 1.0 / glState.fboB1.w, 0.0);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboA2.fbo);
+          gl.bindTexture(gl.TEXTURE_2D, glState.fboA1.tex);
+          gl.uniform2f(glState.uBlur.uStep, 1.0 / glState.fboA1.w, 0.0);
           gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-          gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboB1.fbo);
-          gl.bindTexture(gl.TEXTURE_2D, glState.fboB2.tex);
-          gl.uniform2f(glState.uBlur.uStep, 0.0, 1.0 / glState.fboB1.h);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboA1.fbo);
+          gl.bindTexture(gl.TEXTURE_2D, glState.fboA2.tex);
+          gl.uniform2f(glState.uBlur.uStep, 0.0, 1.0 / glState.fboA1.h);
           gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+          gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboA2.fbo);
+          gl.bindTexture(gl.TEXTURE_2D, glState.fboA1.tex);
+          gl.uniform2f(glState.uBlur.uStep, 1.4 / glState.fboA1.w, 0.0);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+          gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboA1.fbo);
+          gl.bindTexture(gl.TEXTURE_2D, glState.fboA2.tex);
+          gl.uniform2f(glState.uBlur.uStep, 0.0, 1.4 / glState.fboA1.h);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+          // --- LAYER B: Exact blur(5px@160x90) premultiplied RGBA translucent bridge (the Chainsaw-Man secret sauce!) ---
+          if (edgeBlendEnabled) {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboB1.fbo);
+            gl.viewport(0, 0, glState.fboB1.w, glState.fboB1.h);
+            gl.useProgram(glState.progSeedB);
+            gl.enableVertexAttribArray(glState.aPosB);
+            gl.vertexAttribPointer(glState.aPosB, 2, gl.FLOAT, false, 0, 0);
+            gl.bindTexture(gl.TEXTURE_2D, glState.videoTex);
+            gl.uniform1i(glState.uB.uTex, 0);
+            gl.uniform2f(glState.uB.uVidMin, vidMinX, vidMinY);
+            gl.uniform2f(glState.uB.uVidMax, vidMaxX, vidMaxY);
+            gl.uniform1f(glState.uB.uExactCropY, exactCropYFrac);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+            // Exact sigma=5px RGBA Gaussian on 160x90 FBO (blurs both RGB and Alpha outward seamlessly!)
+            gl.useProgram(glState.progBlur);
+            gl.enableVertexAttribArray(glState.aPosBlur);
+            gl.vertexAttribPointer(glState.aPosBlur, 2, gl.FLOAT, false, 0, 0);
+            gl.uniform1i(glState.uBlur.uSrcTex, 0);
+            gl.uniform1f(glState.uBlur.uSigmaK, 0.042);
+
+            gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboB2.fbo);
+            gl.bindTexture(gl.TEXTURE_2D, glState.fboB1.tex);
+            gl.uniform2f(glState.uBlur.uStep, 1.0 / glState.fboB1.w, 0.0);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+            gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboB1.fbo);
+            gl.bindTexture(gl.TEXTURE_2D, glState.fboB2.tex);
+            gl.uniform2f(glState.uBlur.uStep, 0.0, 1.0 / glState.fboB1.h);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+          }
+        } else {
+          emaSameFrameCount++;
         }
 
-        // --- FINAL PASS: Porter-Duff Layer B over Layer A + IGN dither + EMA blend onto HD screen canvas! ---
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, cw, ch);
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        gl.useProgram(glState.progFinal);
-        gl.enableVertexAttribArray(glState.aPosFinal);
-        gl.vertexAttribPointer(glState.aPosFinal, 2, gl.FLOAT, false, 0, 0);
+        // --- EMA PASS: Porter-Duff Layer B over Layer A blended into persistent 160x90 fboEma (0.01ms!) ---
+        const effAlpha = hasPaintedFrame ? blendAlpha : 1.0;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, glState.fboEma.fbo);
+        gl.viewport(0, 0, glState.fboEma.w, glState.fboEma.h);
+        if (effAlpha < 0.999) {
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        } else {
+          gl.disable(gl.BLEND);
+        }
+        gl.useProgram(glState.progEma);
+        gl.enableVertexAttribArray(glState.aPosEma);
+        gl.vertexAttribPointer(glState.aPosEma, 2, gl.FLOAT, false, 0, 0);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, glState.fboA1.tex);
-        gl.uniform1i(glState.uFinal.uLayerA, 0);
+        gl.uniform1i(glState.uEma.uLayerA, 0);
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, glState.fboB1.tex);
-        gl.uniform1i(glState.uFinal.uLayerB, 1);
-        gl.uniform1f(glState.uFinal.uEdgeBlend, edgeBlendEnabled ? 1.0 : 0.0);
-        gl.uniform1f(glState.uFinal.uBlendAlpha, hasPaintedFrame ? blendAlpha : 1.0);
-        gl.uniform1f(glState.uFinal.uSeed, glState.frameCounter * 1.6180339);
+        gl.uniform1i(glState.uEma.uLayerB, 1);
+        gl.uniform1f(glState.uEma.uEdgeBlend, edgeBlendEnabled ? 1.0 : 0.0);
+        gl.uniform1f(glState.uEma.uBlendAlpha, effAlpha);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        // --- PRESENT PASS: Zero-copy swapchain blit + full-res IGN anti-banding dither (preserveDrawingBuffer: false!) ---
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, cw, ch);
+        gl.disable(gl.BLEND);
+        gl.useProgram(glState.progPresent);
+        gl.enableVertexAttribArray(glState.aPosPresent);
+        gl.vertexAttribPointer(glState.aPosPresent, 2, gl.FLOAT, false, 0, 0);
         gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, glState.fboEma.tex);
+        gl.uniform1i(glState.uPresent.uEmaTex, 0);
+        gl.uniform1f(glState.uPresent.uSeed, glState.frameCounter * 1.6180339);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
 
         hasPaintedFrame = true;
         canvas.classList.add('active');
@@ -16544,8 +16636,37 @@
 
     let ambientRaf = 0;
     let lastAmbientFrameAt = 0;
+    let videoFrameDirty = true;
+    let lastUploadedVideoTime = -1;
+    let lastUploadedGeomKey = '';
+    let emaSameFrameCount = 0;
+    let rvfcId = 0;
+    const hasRvfc = typeof HTMLVideoElement !== 'undefined' && typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function';
+
+    function armVideoFrameWatch() {
+      if (!hasRvfc || !mainVideo || rvfcId) return;
+      try {
+        rvfcId = mainVideo.requestVideoFrameCallback(() => {
+          rvfcId = 0;
+          videoFrameDirty = true;
+          if (ambientRaf && !mainVideo.paused && !mainVideo.ended) {
+            armVideoFrameWatch();
+          }
+        });
+      } catch {
+        rvfcId = 0;
+      }
+    }
+
+    function disarmVideoFrameWatch() {
+      if (rvfcId && mainVideo && typeof mainVideo.cancelVideoFrameCallback === 'function') {
+        try { mainVideo.cancelVideoFrameCallback(rvfcId); } catch {}
+      }
+      rvfcId = 0;
+    }
 
     function stopAmbientLoop() {
+      disarmVideoFrameWatch();
       if (ambientTimer) {
         clearInterval(ambientTimer);
         ambientTimer = null;
@@ -16561,11 +16682,12 @@
     function runAmbientRafTick(now) {
       ambientRaf = 0;
       if (!isAmbientAllowed() || mainVideo.paused || mainVideo.ended) {
+        disarmVideoFrameWatch();
         if (!isAmbientAllowed()) canvas.classList.remove('active');
         return;
       }
       ambientRaf = requestAnimationFrame(runAmbientRafTick);
-      // Device-adaptive EMA-synced refresh (tv: 90ms, low: 72ms, mid: 50ms, high: 40ms)
+      // Device-adaptive EMA-synced refresh (tv: 90ms, low: 42ms, mid: 33ms, high: 24ms, max: 16ms)
       const qp = window.__ouloQualityProfile;
       const intervalMs = state.tvMode ? 90 : (shouldUseCssBlurAmbient() ? 66 : (qp ? qp.ambientMs : 55));
       if (now - lastAmbientFrameAt < intervalMs) return;
@@ -16584,10 +16706,12 @@
         syncAmbientUiState();
         return;
       }
+      videoFrameDirty = true;
       paintAmbientFrame(true, hasPaintedFrame ? 0.45 : 1);
       if (!mainVideo.paused && !mainVideo.ended) {
         lastAmbientFrameAt = performance.now();
         ambientRaf = requestAnimationFrame(runAmbientRafTick);
+        armVideoFrameWatch();
       }
     }
 
@@ -16612,6 +16736,10 @@
     mainVideo.addEventListener('loadeddata', () => {
       syncVideoAspectRatio();
       hasPaintedFrame = false;
+      videoFrameDirty = true;
+      lastUploadedVideoTime = -1;
+      lastUploadedGeomKey = '';
+      emaSameFrameCount = 0;
       startAmbientLoop();
     });
     mainVideo.addEventListener('play', () => startAmbientLoop());
@@ -16624,6 +16752,8 @@
       }
     });
     mainVideo.addEventListener('seeked', () => {
+      videoFrameDirty = true;
+      letterboxStableScans = 0;
       paintAmbientFrame(true, 0.5);
       setTimeout(detectAndCropLetterboxBars, 350);
     });
@@ -16633,6 +16763,10 @@
       stopAmbientLoop();
       resetLetterboxCrop();
       hasPaintedFrame = false;
+      videoFrameDirty = true;
+      lastUploadedVideoTime = -1;
+      lastUploadedGeomKey = '';
+      emaSameFrameCount = 0;
       canvas.classList.remove('active');
     });
 
@@ -18702,7 +18836,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_236')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_241')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
@@ -19023,11 +19157,13 @@
     let snapEl = null;
     let snapRect = null;
     let snapRadius = '12px';
+    let isSnapped = false;
 
     function clearMagneticSnap() {
-      if (!snapEl && cursorEl.dataset.snapped !== '1') return;
+      if (!snapEl && !isSnapped) return;
       snapEl = null;
       snapRect = null;
+      isSnapped = false;
       cursorEl.dataset.snapped = '0';
       ringEl.style.width = '';
       ringEl.style.height = '';
@@ -19096,6 +19232,7 @@
           isSliderRail: true,
           isLockedCard: true
         };
+        isSnapped = true;
         cursorEl.dataset.snapped = '1';
         ringEl.style.width = `${w}px`;
         ringEl.style.height = `${h}px`;
@@ -19146,6 +19283,7 @@
         h,
         isLockedCard
       };
+      isSnapped = true;
       cursorEl.dataset.snapped = '1';
       ringEl.style.width = `${w}px`;
       ringEl.style.height = `${h}px`;
@@ -19157,13 +19295,35 @@
     let pendingY = -100;
     let pendingTarget = null;
 
+    function applyCursorTransformImmediate(x, y) {
+      if (isSnapped && snapRect) {
+        if (snapRect.isSliderRail) {
+          const railDotX = Math.max(snapRect.left, Math.min(snapRect.right, x));
+          const railDotY = snapRect.cy + Math.max(-2.5, Math.min(2.5, (y - snapRect.cy) * 0.14));
+          dotMoverEl.style.transform = `translate3d(${railDotX.toFixed(1)}px,${railDotY.toFixed(1)}px,0)`;
+          moverEl.style.transform = `translate3d(${snapRect.cx.toFixed(1)}px,${snapRect.cy.toFixed(1)}px,0)`;
+          return;
+        }
+        dotMoverEl.style.transform = `translate3d(${x}px,${y}px,0)`;
+        const pull = snapRect.isLockedCard ? 0 : 0.12;
+        const dx = pull ? Math.max(-5, Math.min(5, (x - snapRect.cx) * pull)) : 0;
+        const dy = pull ? Math.max(-5, Math.min(5, (y - snapRect.cy) * pull)) : 0;
+        moverEl.style.transform = `translate3d(${(snapRect.cx + dx).toFixed(1)}px,${(snapRect.cy + dy).toFixed(1)}px,0)`;
+      } else {
+        const tf = `translate3d(${x}px,${y}px,0)`;
+        dotMoverEl.style.transform = tf;
+        moverEl.style.transform = tf;
+      }
+    }
+
     function flushCursorFrame() {
       cursorRaf = 0;
 
-      // 1. Update mode & magnetic snap ONLY when target changes or slider drag is active (zero per-pixel reflows!)
+      // Update mode & magnetic snap ONLY when target changes or slider drag is active (zero per-pixel reflows!)
       if (activeCursorDragSliderEl) {
         applyCursorMode('timeline');
         applyMagneticSnap(activeCursorDragSliderEl);
+        applyCursorTransformImmediate(pendingX, pendingY);
       } else if (pendingTarget && pendingTarget !== lastHoverTarget) {
         lastHoverTarget = pendingTarget;
         const nextMode = resolveCursorMode(pendingTarget);
@@ -19173,26 +19333,7 @@
         } else {
           clearMagneticSnap();
         }
-      }
-
-      // 2. Position aiming dot & morphing ring
-      if (snapRect && snapRect.isSliderRail && cursorEl.dataset.snapped === '1') {
-        // Magnetic 1D slider rail: ring frames the whole track pill, aiming dot snaps vertically onto the rail & tracks X smoothly!
-        const railDotX = Math.max(snapRect.left, Math.min(snapRect.right, pendingX));
-        const railDotY = snapRect.cy + Math.max(-2.5, Math.min(2.5, (pendingY - snapRect.cy) * 0.14));
-        dotMoverEl.style.transform = `translate3d(${railDotX.toFixed(1)}px,${railDotY.toFixed(1)}px,0)`;
-        moverEl.style.transform = `translate3d(${snapRect.cx.toFixed(1)}px,${snapRect.cy.toFixed(1)}px,0)`;
-      } else {
-        // Exact 0ms aiming dot everywhere else
-        dotMoverEl.style.transform = `translate3d(${pendingX}px,${pendingY}px,0)`;
-        if (snapRect && cursorEl.dataset.snapped === '1') {
-          const pull = snapRect.isLockedCard ? 0 : 0.12;
-          const dx = pull ? Math.max(-5, Math.min(5, (pendingX - snapRect.cx) * pull)) : 0;
-          const dy = pull ? Math.max(-5, Math.min(5, (pendingY - snapRect.cy) * pull)) : 0;
-          moverEl.style.transform = `translate3d(${(snapRect.cx + dx).toFixed(1)}px,${(snapRect.cy + dy).toFixed(1)}px,0)`;
-        } else {
-          moverEl.style.transform = `translate3d(${pendingX}px,${pendingY}px,0)`;
-        }
+        applyCursorTransformImmediate(pendingX, pendingY);
       }
     }
 
@@ -19235,8 +19376,10 @@
         visible = true;
         cursorEl.classList.add('is-visible');
       }
-      // Coalesce to 1 transform + 1 mode check per display VSync frame (eliminates 1000Hz gaming mouse main-thread flood!)
-      if (!cursorRaf) {
+      // ZERO-rAF immediate GPU transform (eliminates 1-2 frame lag behind WebGL/IMAX/particles!)
+      applyCursorTransformImmediate(pendingX, pendingY);
+      // Coalesce hover mode & magnetic snap DOM reads ONLY when target changes or slider drag is active
+      if (!cursorRaf && (activeCursorDragSliderEl || pendingTarget !== lastHoverTarget)) {
         cursorRaf = requestAnimationFrame(flushCursorFrame);
       }
     }
