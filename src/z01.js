@@ -17,6 +17,9 @@ const TMDB_MIRRORS = [
 const IMG_BASE = 'https://imagetmdb.com/t/p';
 
 const Z01_MAIN = 'https://z01.online';
+const STABLE_Z01_UID = process.env.Z01_UID || 'oulo_main_v1';
+// Balancers confirmed dead/503 or rch-only (client IP required) during live audit
+const SKIPPED_Z01_KEYS = new Set(['rezka', 'hdrezka', 'rezkaprem', 'cdnvideohub', 'lordfilm', 'lift', 'ashdi']);
 const Z01_SERVERS = [
   'https://z01.online',
   'http://s2.z01.online',
@@ -1526,7 +1529,7 @@ async function resolveExternalIds(movie) {
 
   // 2. Query Z01 externalids servers (s2.z01.online and z01.online)
   if (isNumericTmdb || imdb_id) {
-    const uid = 'rave' + crypto.randomBytes(3).toString('hex');
+    const uid = STABLE_Z01_UID;
     for (const srv of ['http://s2.z01.online', 'https://z01.online', 'http://s3.z01.online']) {
       if (imdb_id && kinopoisk_id && kinopoisk_id !== '0') break;
       try {
@@ -1776,7 +1779,7 @@ async function getZ01Sources(movie, lang = 'ru') {
   const cached = getCached(z01Cache, cacheKey, 4 * 60 * 1000);
   if (cached) return cached;
 
-  const uid = 'rave' + crypto.randomBytes(4).toString('hex');
+  const uid = STABLE_Z01_UID;
 
   // Strict language-matched source lists (hide any parser whose language doesn't match the page language!)
   if (prefLang === 'tr') {
@@ -1869,41 +1872,48 @@ async function getZ01Sources(movie, lang = 'ru') {
   const params = buildZ01Params(enrichedMovie, uid);
 
   let onlineList = [];
-  try {
-    const eventsUrl = `${Z01_MAIN}/lite/events?life=true&${params.toString()}`;
-    const evRes = await fetch(eventsUrl, {
-      headers: { 'User-Agent': UA },
-      signal: AbortSignal.timeout(12000)
-    });
-    const evJson = await evRes.json();
-
-    if (evJson && evJson.life && evJson.memkey) {
-      const memkey = evJson.memkey;
-      for (let attempt = 0; attempt < 6; attempt++) {
-        await new Promise(r => setTimeout(r, attempt === 0 ? 900 : 1000));
-        try {
-          const lifeUrl = `${Z01_MAIN}/lifeevents?memkey=${encodeURIComponent(memkey)}&${params.toString()}`;
-          const lifeRes = await fetch(lifeUrl, {
-            headers: { 'User-Agent': UA },
-            signal: AbortSignal.timeout(5000)
-          });
-          const lifeJson = await lifeRes.json();
-          if (Array.isArray(lifeJson.online)) {
-            onlineList = lifeJson.online;
-          }
-          const shownCount = onlineList.filter(x => x.show).length;
-          if (lifeJson.ready || (shownCount >= 4 && attempt >= 1) || (shownCount >= 1 && attempt >= 3)) {
-            break;
-          }
-        } catch {}
+  for (const zBase of [Z01_MAIN, 'http://s2.z01.online', 'http://s3.z01.online']) {
+    try {
+      const eventsUrl = `${zBase}/lite/events?life=true&${params.toString()}`;
+      const evRes = await fetch(eventsUrl, {
+        headers: { 'User-Agent': UA },
+        signal: AbortSignal.timeout(10000)
+      });
+      const evText = await evRes.text();
+      if (!evText || (!evText.trim().startsWith('{') && !evText.trim().startsWith('['))) {
+        throw new Error(evText.slice(0, 60).trim() || `HTTP ${evRes.status}`);
       }
-    } else if (Array.isArray(evJson)) {
-      onlineList = evJson;
-    } else if (evJson && Array.isArray(evJson.online)) {
-      onlineList = evJson.online;
+      const evJson = JSON.parse(evText);
+
+      if (evJson && evJson.life && evJson.memkey) {
+        const memkey = evJson.memkey;
+        for (let attempt = 0; attempt < 6; attempt++) {
+          await new Promise(r => setTimeout(r, attempt === 0 ? 900 : 1000));
+          try {
+            const lifeUrl = `${zBase}/lifeevents?memkey=${encodeURIComponent(memkey)}&${params.toString()}`;
+            const lifeRes = await fetch(lifeUrl, {
+              headers: { 'User-Agent': UA },
+              signal: AbortSignal.timeout(5000)
+            });
+            const lifeJson = await lifeRes.json();
+            if (Array.isArray(lifeJson.online)) {
+              onlineList = lifeJson.online;
+            }
+            const shownCount = onlineList.filter(x => x.show).length;
+            if (lifeJson.ready || (shownCount >= 4 && attempt >= 1) || (shownCount >= 1 && attempt >= 3)) {
+              break;
+            }
+          } catch {}
+        }
+      } else if (Array.isArray(evJson)) {
+        onlineList = evJson;
+      } else if (evJson && Array.isArray(evJson.online)) {
+        onlineList = evJson.online;
+      }
+      if (onlineList.length > 0) break;
+    } catch (err) {
+      console.warn(`[Z01] Upstream events query error (${zBase}):`, err.message);
     }
-  } catch (err) {
-    console.warn('[Z01] Upstream events query error:', err.message);
   }
 
   const isSerial = enrichedMovie.serial === 1 || enrichedMovie.type === 'tv' || !!enrichedMovie.name;
@@ -1913,8 +1923,8 @@ async function getZ01Sources(movie, lang = 'ru') {
   for (const item of onlineList) {
     const key = String(item.balanser || (item.name || '').split(' ')[0] || '').toLowerCase();
     if (!key || seenKeys.has(key)) continue;
-    // Skip Z01's unfiltered rezka/hdrezka mirror since we provide native premium-filtered HDRezka
-    if (key === 'rezka' || key === 'hdrezka' || key === 'rezkaprem') continue;
+    // Skip dead/503/rch-only sources and Z01's disabled rezka mirror
+    if (SKIPPED_Z01_KEYS.has(key)) continue;
     // Skip movie-only ultra sources on series (same as Z01UI.isMovieOnlySource)
     if (isSerial && (key === 'xvideocdnultra' || key === 'xvideocdn60fps')) continue;
     seenKeys.add(key);
@@ -1930,22 +1940,14 @@ async function getZ01Sources(movie, lang = 'ru') {
     });
   }
 
-  // Sort: shown first, then higher quality badge
+  // Sort: shown first, then higher quality badge (prefer fast reliable VeoVeo/HDVB/KiNOGRAM/Filmix)
   const qRank = { '4K': 4, 'FHD': 3, 'HD': 2, 'SD': 1, '': 0 };
   sources.sort((a, b) => {
     if (a.show !== b.show) return a.show ? -1 : 1;
     return (qRank[b.badge] || 0) - (qRank[a.badge] || 0);
   });
 
-  // Russian (/) version: ONLY Russian balancers + Russian Original + Subtitles (hides TR/DE/EN parsers!)
-  const rezkaSource = {
-    key: 'hdrezka',
-    name: 'HDRezka',
-    fullName: 'HDRezka',
-    badge: 'FHD',
-    url: 'rezka://details',
-    show: true
-  };
+  // Russian (/) version: reliable working Russian balancers first (HDRezka omitted while upstream blocks Oracle datacenter IPs with url:false / 403)
   const kinogoSource = {
     key: 'kinogo',
     name: 'KinoGo',
@@ -1962,7 +1964,7 @@ async function getZ01Sources(movie, lang = 'ru') {
     url: 'origsubs://details?lang=ru',
     show: true
   };
-  sources.unshift(rezkaSource, kinogoSource, origSubsSource);
+  sources.unshift(kinogoSource, origSubsSource);
 
   const result = {
     movie: enrichedMovie,
@@ -3372,7 +3374,7 @@ async function queryZ01Balancer({ url, movie, uid, depth = 0, prevSeasons = [], 
     return { videos: [], seasons: prevSeasons, voices: prevVoices, similars: [] };
   }
 
-  const reqUid = uid || ('rave' + crypto.randomBytes(4).toString('hex'));
+  const reqUid = uid || STABLE_Z01_UID;
   let fullUrl = url;
 
   // If this is a base balancer URL (e.g. https://z01.online/lite/veoveo), attach movie search params
@@ -3587,7 +3589,7 @@ async function resolveZ01Stream({ url, method, headers, qualities, subtitles, ui
   if (typeof url === 'string' && url.startsWith('origsubs://play')) {
     return handleOrigSubsStreamResolve({ url });
   }
-  const reqUid = uid || ('rave' + crypto.randomBytes(4).toString('hex'));
+  const reqUid = uid || STABLE_Z01_UID;
   let finalUrl = typeof url === 'string' ? url.split(' or ')[0].trim() : '';
   let finalHeaders = headers || null;
   let finalQualities = qualities || {};
