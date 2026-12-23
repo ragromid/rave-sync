@@ -4649,12 +4649,24 @@
     }
   }
 
+  const LOCK_BADGE_SVG = '<svg class="lock-badge-ico" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
+
   function markMovieUnavailableInUi(movie) {
     if (!movie) return;
     const key = movieKey(movie);
     movie.available = false;
+    movie.is_upcoming = true;
     movieAvailabilityCache.set(key, false);
+    // Invalidate local tab caches so "Скоро" immediately shows this title and normal tabs hide it
+    try { catalogTabCache.clear(); } catch {}
     document.querySelectorAll(`.poster-card[data-movie-key="${CSS.escape(key)}"]`).forEach(card => {
+      // Remove locked card immediately from active non-upcoming catalog tabs (keep in search & upcoming tab!)
+      const inCatalogGrid = card.parentElement && card.parentElement.id === 'catalogGrid';
+      if (inCatalogGrid && !state.searchQuery && state.category !== 'upcoming') {
+        card.remove();
+        return;
+      }
+      card.classList.add('upcoming-locked');
       const art = card.querySelector('.poster-art');
       if (!art) return;
       let badge = art.querySelector('.poster-rating');
@@ -4665,12 +4677,23 @@
       } else {
         badge.classList.add('upcoming');
       }
-      badge.textContent = '★ Скоро';
+      badge.innerHTML = `${LOCK_BADGE_SVG}<span>Скоро</span>`;
     });
     if (state.selectedMovie && movieKey(state.selectedMovie) === key) {
       state.selectedMovie.available = false;
+      state.selectedMovie.is_upcoming = true;
       applyMovieAvailabilityUi(state.selectedMovie);
     }
+  }
+
+  function reportMovieUnavailableOnAllBalancers(movie) {
+    if (!movie || !movie.id) return;
+    markMovieUnavailableInUi(movie);
+    fetch('/api/availability/report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ movie, lang: OULO_LANG, available: false })
+    }).catch(() => {});
   }
 
   async function checkMovieSourcesAvailable(movie) {
@@ -5122,7 +5145,8 @@
       // Use <div role="button"> instead of <button>: old Chromium/Tizen LayoutButton shrinks block children to text width!
       const card = document.createElement('div');
       card.setAttribute('role', 'button');
-      card.className = 'poster-card tv-focusable';
+      const unavailable = isMovieUnavailable(item);
+      card.className = 'poster-card tv-focusable' + (unavailable ? ' upcoming-locked' : '');
       card.tabIndex = 0;
       card.setAttribute('aria-label', item.title || 'Фильм');
       card.dataset.movieId = String(item.id);
@@ -5133,9 +5157,8 @@
       const artHtml = posterUrl
         ? `<img src="${esc(posterUrl)}" width="200" height="300" loading="${loadAttr}"${prioAttr} decoding="async" alt="${esc(item.title)}" />`
         : `<span class="poster-fallback-txt">${esc(item.title || 'Без постера')}</span>`;
-      const unavailable = isMovieUnavailable(item);
       const ratingBadgeHtml = unavailable
-        ? '<span class="poster-rating upcoming">★ Скоро</span>'
+        ? `<span class="poster-rating upcoming">${LOCK_BADGE_SVG}<span>Скоро</span></span>`
         : (item.vote_average ? `<span class="poster-rating">★ ${esc(item.vote_average)}</span>` : '');
       card.innerHTML = `
         <div class="poster-art ${posterUrl ? '' : 'poster-fallback'}">
@@ -7580,16 +7603,11 @@
         if (nextCandidate) {
           return selectZ01Balancer(nextCandidate.key, autoPlay);
         }
-        // All balancers for current page language returned empty -> mark unavailable on this language
+        // All balancers for current page language returned empty -> move to "Скоро" and lock!
         if (state.z01.movie && state.z01.movie.id) {
-          markMovieUnavailableInUi(state.z01.movie);
-          fetch('/api/availability/report', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ movie: state.z01.movie, lang: OULO_LANG, available: false })
-          }).catch(() => {});
+          reportMovieUnavailableOnAllBalancers(state.z01.movie);
         }
-        setPlayerOverlay(true, false, bData.error || `Источник ${src.name} не вернул видео. Выберите другой источник.`);
+        setPlayerOverlay(true, false, 'Фильм пока недоступен ни на одном балансере — перенесён во вкладку «Скоро» и заблокирован.');
         renderZ01Panel();
         return;
       }
@@ -9195,6 +9213,10 @@
     if (nextCandidate) {
       selectZ01Balancer(nextCandidate.key, true);
       return true;
+    }
+    // Every available balancer for this language failed -> move movie to "Скоро" and lock
+    if (state.z01.movie && state.z01.movie.id) {
+      reportMovieUnavailableOnAllBalancers(state.z01.movie);
     }
     return false;
   }

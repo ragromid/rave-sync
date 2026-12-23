@@ -16651,6 +16651,21 @@ body.tv-mode .player-wrapper.osd-idle video {
   cursor: auto !important;
 }
 
+/* Locked "Скоро" (unavailable on all balancers) poster cards */
+.poster-card.upcoming-locked .poster-art img {
+  filter: saturate(0.45) brightness(0.72);
+}
+.poster-rating.upcoming {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.35);
+}
+.poster-rating.upcoming .lock-badge-ico {
+  flex-shrink: 0;
+}
+
 /* Hide visible scrollbar tracks cleanly across scrolling views (native smooth scroll preserved!) */
 .view-page,
 .view-container,

@@ -3,6 +3,7 @@ const rezka = require('./rezka');
 const kinogo = require('./kinogo');
 const filmcehennemi = require('./filmcehennemi');
 const turkdizi = require('./turkdizi');
+const diziyou = require('./diziyou');
 const filmpalast = require('./filmpalast');
 const vidsrc = require('./vidsrc');
 const origsubs = require('./origsubs');
@@ -580,8 +581,8 @@ async function getCatalogFeed(category = 'trending', page = 1, lang = 'ru', opts
     }
   }
 
-  // Exclude unreleased or language-unavailable "Скоро" titles from Trending & Smart collections
-  if (!category || category === 'trending' || String(category).startsWith('smart_')) {
+  // Exclude unreleased or language-unavailable "Скоро" titles from all normal catalog tabs (keep them ONLY in "upcoming")
+  if (category !== 'upcoming') {
     results = results.filter(card => !card.is_upcoming);
   }
 
@@ -615,6 +616,15 @@ async function getCatalogFeed(category = 'trending', page = 1, lang = 'ru', opts
     results
   };
   return setCached(feedResultCache, feedKey, feedPayload);
+}
+
+function invalidateCatalogCache(lang = '') {
+  const pref = lang ? normalizeLang(lang) : '';
+  for (const k of Array.from(feedResultCache.keys())) {
+    if (!pref || k.endsWith(`:${pref}`)) {
+      feedResultCache.delete(k);
+    }
+  }
 }
 
 // Common Russian ё-stems for fast 1-shot е -> ё query enrichment (uses Cyrillic-safe boundaries, NOT ASCII \b)
@@ -1783,6 +1793,7 @@ async function getZ01Sources(movie, lang = 'ru') {
 
   // Strict language-matched source lists (hide any parser whose language doesn't match the page language!)
   if (prefLang === 'tr') {
+    const isTv = Boolean(enrichedMovie.serial === 1 || enrichedMovie.type === 'tv' || (enrichedMovie.name && !enrichedMovie.title));
     const isTrOrigin = String(enrichedMovie.original_language || '').toLowerCase() === 'tr' ||
       /[çğıöşüÇĞİÖŞÜ]/.test(String(enrichedMovie.original_title || enrichedMovie.title || ''));
     const yerliSource = {
@@ -1801,6 +1812,22 @@ async function getZ01Sources(movie, lang = 'ru') {
       url: 'filmcehennemi://details',
       show: true
     };
+    const dySource = {
+      key: 'diziyou',
+      name: 'DiziYou',
+      fullName: 'DiziYou (TR Dublaj & Altyazı)',
+      badge: 'TR FHD',
+      url: 'diziyou://details',
+      show: true
+    };
+    const vsTrSource = {
+      key: 'vidsrc_tr',
+      name: 'VidSrc TR',
+      fullName: 'VidSrc (1080p + TR Altyazı)',
+      badge: 'TR SUB',
+      url: 'vidsrc://details?lang=tr',
+      show: true
+    };
     const origSource = {
       key: 'original_subs',
       name: 'Orijinal + Altyazı',
@@ -1809,9 +1836,12 @@ async function getZ01Sources(movie, lang = 'ru') {
       url: 'origsubs://details?lang=tr',
       show: true
     };
-    const trSources = isTrOrigin
-      ? [yerliSource, fcSource, origSource]
-      : [fcSource, origSource];
+    const trSources = [];
+    if (isTrOrigin) trSources.push(yerliSource);
+    trSources.push(fcSource);
+    if (isTv) trSources.push(dySource);
+    trSources.push(vsTrSource);
+    trSources.push(origSource);
     return setCached(z01Cache, cacheKey, {
       movie: enrichedMovie,
       uid,
@@ -2814,6 +2844,8 @@ async function handleVidsrcBalancerQuery({ url, movie }) {
     const parsed = new URL(url.replace('vidsrc://', 'http://vidsrc.local/'));
     const reqSeason = parseInt(parsed.searchParams.get('season') || '0', 10) || 0;
     const reqSubParam = parsed.searchParams.get('sub');
+    const reqLang = normalizeLang(parsed.searchParams.get('lang') || 'en');
+    const isTrLang = reqLang === 'tr';
 
     const ext = movie ? await resolveExternalIds(movie) : {};
     const enriched = {
@@ -2830,14 +2862,19 @@ async function handleVidsrcBalancerQuery({ url, movie }) {
       if (!probe || !probe.masterUrl) data = null;
     }
 
-    // Seamless fallback to verified 1080p English original-audio stream if VidSrc is rate-limited
+    // Seamless fallback to verified 1080p original-audio stream if VidSrc is rate-limited
     if (!data) {
-      const fb = await origsubs.discoverOriginalSource(enriched, 'en');
+      const fb = await origsubs.discoverOriginalSource(enriched, reqLang);
       if (fb) {
-        const enVoices = [
-          { id: 'en', title: 'English (HD)', sub: '' },
-          { id: 'en_cc', title: 'English + CC Subtitles', sub: 'en' }
-        ];
+        const enVoices = isTrLang
+          ? [
+              { id: 'tr_sub', title: 'Türkçe Altyazı (1080p)', sub: 'tr' },
+              { id: 'en', title: 'Orijinal (HD)', sub: '' }
+            ]
+          : [
+              { id: 'en', title: 'English (HD)', sub: '' },
+              { id: 'en_cc', title: 'English + CC Subtitles', sub: 'en' }
+            ];
         const activeVoice = (reqSubParam !== null ? enVoices.find(v => v.sub === reqSubParam) : null) || enVoices[0];
 
         if (fb.isSeries && Array.isArray(fb.seasons) && fb.seasons.length > 0) {
@@ -2849,8 +2886,8 @@ async function handleVidsrcBalancerQuery({ url, movie }) {
             title: v.title,
             rawTitle: v.title,
             kind: v.sub ? 'sub' : 'orig',
-            groupTitle: 'English',
-            url: `vidsrc://episodes?season=${activeSeasonNum}&sub=${encodeURIComponent(v.sub)}`,
+            groupTitle: isTrLang ? 'Altyazı' : 'English',
+            url: `vidsrc://episodes?lang=${reqLang}&season=${activeSeasonNum}&sub=${encodeURIComponent(v.sub)}`,
             active: v.id === activeVoice.id
           }));
           const seasons = sortedSeasons.map((s, idx) => {
@@ -2859,7 +2896,7 @@ async function handleVidsrcBalancerQuery({ url, movie }) {
               index: idx,
               title: `Сезон ${sNum}`,
               season: sNum,
-              url: `vidsrc://episodes?season=${sNum}&sub=${encodeURIComponent(activeVoice.sub)}`,
+              url: `vidsrc://episodes?lang=${reqLang}&season=${sNum}&sub=${encodeURIComponent(activeVoice.sub)}`,
               active: sNum === activeSeasonNum
             };
           });
@@ -2867,7 +2904,7 @@ async function handleVidsrcBalancerQuery({ url, movie }) {
             const epNum = parseInt(ep.episode, 10) || (idx + 1);
             const q = new URLSearchParams();
             q.set('provider', fb.provider);
-            q.set('lang', 'en');
+            q.set('lang', reqLang);
             q.set('sub', activeVoice.sub);
             q.set('season', String(activeSeasonNum));
             q.set('episode', String(epNum));
@@ -2933,10 +2970,15 @@ async function handleVidsrcBalancerQuery({ url, movie }) {
       };
     }
 
-    const enVoices = [
-      { id: 'en', title: 'English (HD)', sub: '' },
-      { id: 'en_cc', title: 'English + CC Subtitles', sub: 'en' }
-    ];
+    const enVoices = isTrLang
+      ? [
+          { id: 'tr_sub', title: 'Türkçe Altyazı (1080p)', sub: 'tr' },
+          { id: 'en', title: 'Orijinal (HD)', sub: '' }
+        ]
+      : [
+          { id: 'en', title: 'English (HD)', sub: '' },
+          { id: 'en_cc', title: 'English + CC Subtitles', sub: 'en' }
+        ];
     const activeVoice = (reqSubParam !== null ? enVoices.find(v => v.sub === reqSubParam) : null) || enVoices[0];
 
     if (data.isSeries && Array.isArray(data.seasons) && data.seasons.length > 0) {
@@ -2949,8 +2991,8 @@ async function handleVidsrcBalancerQuery({ url, movie }) {
         title: v.title,
         rawTitle: v.title,
         kind: v.sub ? 'sub' : 'orig',
-        groupTitle: 'English',
-        url: `vidsrc://episodes?season=${activeSeasonNum}&sub=${encodeURIComponent(v.sub)}`,
+        groupTitle: isTrLang ? 'Altyazı' : 'English',
+        url: `vidsrc://episodes?lang=${reqLang}&season=${activeSeasonNum}&sub=${encodeURIComponent(v.sub)}`,
         active: v.id === activeVoice.id
       }));
 
@@ -2960,7 +3002,7 @@ async function handleVidsrcBalancerQuery({ url, movie }) {
           index: idx,
           title: `Сезон ${sNum}`,
           season: sNum,
-          url: `vidsrc://episodes?season=${sNum}&sub=${encodeURIComponent(activeVoice.sub)}`,
+          url: `vidsrc://episodes?lang=${reqLang}&season=${sNum}&sub=${encodeURIComponent(activeVoice.sub)}`,
           active: sNum === activeSeasonNum
         };
       });
@@ -2969,6 +3011,7 @@ async function handleVidsrcBalancerQuery({ url, movie }) {
         const epNum = parseInt(ep.episode, 10) || (idx + 1);
         const q = new URLSearchParams();
         q.set('tmdb', String(data.tmdbId));
+        q.set('lang', reqLang);
         q.set('season', String(activeSeasonNum));
         q.set('episode', String(epNum));
         if (enriched.imdb_id) q.set('imdb', enriched.imdb_id);
@@ -2994,8 +3037,8 @@ async function handleVidsrcBalancerQuery({ url, movie }) {
 
     // Movie on VidSrc
     const st = data.stream;
-    const extSubs = enriched.imdb_id ? await origsubs.fetchExternalSubtitles(enriched.imdb_id, 0, 0, 'en').catch(() => []) : [];
-    const mergedSubs = origsubs.mergeSubtitles(st.subtitles || [], extSubs, 'en');
+    const extSubs = enriched.imdb_id ? await origsubs.fetchExternalSubtitles(enriched.imdb_id, 0, 0, reqLang).catch(() => []) : [];
+    const mergedSubs = origsubs.mergeSubtitles(st.subtitles || [], extSubs, reqLang);
     const topQ = (st.qualities && st.qualities[0]) || '1080p';
     const videos = enVoices.map((v, idx) => ({
       index: idx,
@@ -3028,6 +3071,7 @@ async function handleVidsrcBalancerQuery({ url, movie }) {
 async function handleVidsrcStreamResolve({ url }) {
   const parsed = new URL(url.replace('vidsrc://', 'http://vidsrc.local/'));
   const tmdbId = parsed.searchParams.get('tmdb') || '';
+  const reqLang = normalizeLang(parsed.searchParams.get('lang') || 'en');
   const season = parseInt(parsed.searchParams.get('season') || '1', 10) || 1;
   const episode = parseInt(parsed.searchParams.get('episode') || '1', 10) || 1;
   const imdbId = parsed.searchParams.get('imdb') || '';
@@ -3035,10 +3079,10 @@ async function handleVidsrcStreamResolve({ url }) {
 
   const [st, extSubs] = await Promise.all([
     vidsrc.resolveTvEpisodeStream(tmdbId, season, episode),
-    imdbId ? origsubs.fetchExternalSubtitles(imdbId, season, episode, 'en').catch(() => []) : Promise.resolve([])
+    imdbId ? origsubs.fetchExternalSubtitles(imdbId, season, episode, reqLang).catch(() => []) : Promise.resolve([])
   ]);
   if (!st || !st.masterUrl) {
-    throw new Error('Could not resolve English episode stream from VidSrc');
+    throw new Error('Could not resolve episode stream from VidSrc');
   }
   const topQ = (st.qualities && st.qualities[0]) || '1080p';
   return {
@@ -3047,8 +3091,116 @@ async function handleVidsrcStreamResolve({ url }) {
     defaultSubtitle: subPref,
     headers: st.headers || null,
     qualities: { [topQ]: st.masterUrl },
-    subtitles: origsubs.mergeSubtitles(st.subtitles || [], extSubs, 'en')
+    subtitles: origsubs.mergeSubtitles(st.subtitles || [], extSubs, reqLang)
   };
+}
+
+async function handleDiziyouBalancerQuery({ url, movie }) {
+  try {
+    const parsed = new URL(url.replace('diziyou://', 'http://diziyou.local/'));
+    const reqSeason = parseInt(parsed.searchParams.get('season') || '0', 10) || 0;
+    const reqMode = parsed.searchParams.get('mode') || '';
+
+    const ext = movie ? await resolveExternalIds(movie) : {};
+    const enriched = {
+      ...(movie || {}),
+      imdb_id: movie?.imdb_id || ext.imdb_id || ''
+    };
+
+    const data = await diziyou.getDiziyouDetails(enriched);
+    if (!data || !Array.isArray(data.seasons) || !data.seasons.length) {
+      return {
+        error: `«${movie?.title || movie?.name || 'Dizi'}» DiziYou kaynağında bulunamadı.`,
+        videos: [],
+        seasons: [],
+        voices: [],
+        similars: []
+      };
+    }
+
+    const modeList = data.hasDublaj
+      ? [
+          { id: 'dub', title: 'Türkçe Dublaj (DiziYou)', kind: 'dub', sub: '' },
+          { id: 'sub', title: 'Türkçe Altyazı (DiziYou)', kind: 'sub', sub: 'tr' }
+        ]
+      : [
+          { id: 'sub', title: 'Türkçe Altyazı (DiziYou)', kind: 'sub', sub: 'tr' }
+        ];
+    const activeMode = (reqMode && modeList.find(m => m.id === reqMode)) || modeList[0];
+
+    const sortedSeasons = [...data.seasons].sort((a, b) => Number(a.season) - Number(b.season));
+    const activeSeasonObj = sortedSeasons.find(s => Number(s.season) === reqSeason) || sortedSeasons[0];
+    const activeSeasonNum = Number(activeSeasonObj.season) || 1;
+
+    const voices = modeList.map((m, idx) => ({
+      index: idx,
+      title: m.title,
+      rawTitle: m.title,
+      kind: m.kind,
+      groupTitle: m.kind === 'dub' ? 'Dublaj' : 'Altyazı',
+      url: `diziyou://episodes?season=${activeSeasonNum}&mode=${m.id}`,
+      active: m.id === activeMode.id
+    }));
+
+    const seasons = sortedSeasons.map((s, idx) => {
+      const sNum = Number(s.season) || (idx + 1);
+      return {
+        index: idx,
+        title: `Сезон ${sNum}`,
+        season: sNum,
+        url: `diziyou://episodes?season=${sNum}&mode=${activeMode.id}`,
+        active: sNum === activeSeasonNum
+      };
+    });
+
+    const videos = (activeSeasonObj.episodes || []).map((ep, idx) => {
+      const epNum = parseInt(ep.episode, 10) || (idx + 1);
+      const q = new URLSearchParams();
+      q.set('page', ep.url);
+      q.set('mode', activeMode.id);
+      q.set('season', String(activeSeasonNum));
+      q.set('episode', String(epNum));
+      if (data.imdbId) q.set('imdb', data.imdbId);
+      return {
+        index: idx,
+        title: `Серия ${epNum}`,
+        voice_name: activeMode.title,
+        season: activeSeasonNum,
+        episode: epNum,
+        quality: '1080p',
+        method: 'call',
+        url: `diziyou://play?${q.toString()}`,
+        defaultSubtitle: activeMode.sub,
+        qualities: {},
+        subtitles: [],
+        streamType: 'hls'
+      };
+    });
+
+    return { videos, seasons, voices, similars: [] };
+  } catch (err) {
+    return {
+      error: `DiziYou hatası: ${err.message}`,
+      videos: [],
+      seasons: [],
+      voices: [],
+      similars: []
+    };
+  }
+}
+
+async function handleDiziyouStreamResolve({ url }) {
+  const parsed = new URL(url.replace('diziyou://', 'http://diziyou.local/'));
+  const epUrl = parsed.searchParams.get('page') || '';
+  const mode = parsed.searchParams.get('mode') || 'sub';
+  const season = parseInt(parsed.searchParams.get('season') || '1', 10) || 1;
+  const episode = parseInt(parsed.searchParams.get('episode') || '1', 10) || 1;
+  const imdbId = parsed.searchParams.get('imdb') || '';
+  const st = await diziyou.resolveDiziyouEpisode(epUrl, mode, imdbId, season, episode);
+  if (!st || !st.url) {
+    throw new Error('DiziYou bölümü çözümlenemedi');
+  }
+  return st;
 }
 
 function buildOrigSubsChoices(prefLang) {
@@ -3377,6 +3529,9 @@ async function queryZ01Balancer({ url, movie, uid, depth = 0, prevSeasons = [], 
   if (typeof url === 'string' && url.startsWith('turkdizi://')) {
     return handleTurkDiziBalancerQuery({ url, movie });
   }
+  if (typeof url === 'string' && url.startsWith('diziyou://')) {
+    return handleDiziyouBalancerQuery({ url, movie });
+  }
   if (typeof url === 'string' && url.startsWith('filmpalast://')) {
     return handleFilmpalastBalancerQuery({ url, movie });
   }
@@ -3596,6 +3751,9 @@ async function resolveZ01Stream({ url, method, headers, qualities, subtitles, ui
   if (typeof url === 'string' && url.startsWith('turkdizi://play')) {
     return handleTurkDiziStreamResolve({ url });
   }
+  if (typeof url === 'string' && url.startsWith('diziyou://play')) {
+    return handleDiziyouStreamResolve({ url });
+  }
   if (typeof url === 'string' && url.startsWith('filmpalast://play')) {
     return handleFilmpalastStreamResolve({ url });
   }
@@ -3683,6 +3841,7 @@ async function resolveZ01Stream({ url, method, headers, qualities, subtitles, ui
 module.exports = {
   getCatalogFeed,
   getCachedCatalogFeed,
+  invalidateCatalogCache,
   searchCatalog,
   getCatalogDetails,
   getTvLastAiredEpisode,

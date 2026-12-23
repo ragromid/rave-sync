@@ -31,6 +31,7 @@ const z01 = require('./src/z01');
 const rezka = require('./src/rezka');
 const kinogo = require('./src/kinogo');
 const filmcehennemi = require('./src/filmcehennemi');
+const diziyou = require('./src/diziyou');
 const filmpalast = require('./src/filmpalast');
 const vidsrc = require('./src/vidsrc');
 const origsubs = require('./src/origsubs');
@@ -1707,6 +1708,11 @@ app.post('/api/availability/report', (req, res) => {
     return res.status(400).json({ error: 'Invalid payload' });
   }
   const rec = availability.recordAvailability(movie, lang, available, source);
+  if (!available || rec?.becameAvailable) {
+    if (typeof z01.invalidateCatalogCache === 'function') {
+      z01.invalidateCatalogCache(lang);
+    }
+  }
   res.json({ ok: true, record: rec });
 });
 
@@ -1714,7 +1720,7 @@ app.post('/api/admin/availability-scan', adminMiddleware, (req, res) => {
   const force = req.body?.force !== false;
   const maxPerLang = Math.min(60, Math.max(8, parseInt(req.body?.maxPerLang || '36', 10) || 36));
   availability.runWeeklyAvailabilityScan({
-    deps: { z01, filmcehennemi, filmpalast, vidsrc, origsubs },
+    deps: { z01, filmcehennemi, diziyou, filmpalast, vidsrc, origsubs },
     onBecameAvailable: notifyTitleBecameAvailable,
     force,
     maxPerLang
@@ -5117,7 +5123,7 @@ db.initCloudDb().finally(() => {
     // (enable explicitly via ENABLE_AVAILABILITY_CRON=1 or trigger manually via /api/admin/availability-scan)
     if (process.env.ENABLE_AVAILABILITY_CRON === '1') {
       availability.startWeeklyScheduler(
-        { z01, filmcehennemi, filmpalast, vidsrc, origsubs },
+        { z01, filmcehennemi, diziyou, filmpalast, vidsrc, origsubs },
         notifyTitleBecameAvailable
       );
     }

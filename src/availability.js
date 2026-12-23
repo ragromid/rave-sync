@@ -171,9 +171,9 @@ function getStatus() {
  */
 async function probeTitleOnLang(movie, lang, deps) {
   const l = normLang(lang);
-  const { z01, filmcehennemi, filmpalast, vidsrc, origsubs } = deps;
+  const { z01, filmcehennemi, diziyou, filmpalast, vidsrc, origsubs } = deps;
   try {
-    // 1. Turkish: FilmCehennemi -> OrigSubs
+    // 1. Turkish: FilmCehennemi -> DiziYou (TV) -> VidSrc -> OrigSubs
     if (l === 'tr') {
       const fc = await Promise.race([
         filmcehennemi.getFilmcehennemiDetails(movie).catch(() => null),
@@ -181,6 +181,24 @@ async function probeTitleOnLang(movie, lang, deps) {
       ]);
       if (fc && ((fc.isSeries && fc.seasons?.length > 0) || fc.stream?.masterUrl)) {
         return { available: true, source: 'FilmCehennemi' };
+      }
+      if (diziyou && (movie.type === 'tv' || movie.serial === 1)) {
+        const dy = await Promise.race([
+          diziyou.getDiziyouDetails(movie).catch(() => null),
+          new Promise(r => setTimeout(() => r(null), 9000))
+        ]);
+        if (dy && dy.seasons?.length > 0) {
+          return { available: true, source: 'DiziYou' };
+        }
+      }
+      if (vidsrc) {
+        const vs = await Promise.race([
+          vidsrc.getVidsrcDetails(movie).catch(() => null),
+          new Promise(r => setTimeout(() => r(null), 9000))
+        ]);
+        if (vs && ((vs.isSeries && vs.seasons?.length > 0) || vs.stream?.masterUrl)) {
+          return { available: true, source: 'VidSrc TR' };
+        }
       }
       const orig = await Promise.race([
         origsubs.discoverOriginalSource(movie, 'tr').catch(() => null),
