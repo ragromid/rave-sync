@@ -201,12 +201,13 @@ const tvMin = esbuild.transformSync(rawTvBundle, {
 fs.writeFileSync(outTvPath, tvMin.code, 'utf8');
 console.log('Built', outTvPath, '(' + Math.round(tvMin.code.length / 1024) + ' KB)');
 
-// 3. Minified styles.min.css (preserves all CSS rules, animations, and legacy vendor properties)
+// 3. Minified styles.min.css (target chrome49/safari11 so esbuild NEVER emits `inset:` or 8-digit `#rrggbbaa` that break LG WebOS / TCL / Tizen!)
 const cssSrc = fs.readFileSync(cssSrcPath, 'utf8');
 const cssMin = esbuild.transformSync(cssSrc, {
   loader: 'css',
   minify: true,
-  legalComments: 'none'
+  legalComments: 'none',
+  target: ['chrome49', 'safari11']
 });
 fs.writeFileSync(cssMinPath, cssMin.code, 'utf8');
 console.log('Built', cssMinPath, '(' + Math.round(cssMin.code.length / 1024) + ' KB)');

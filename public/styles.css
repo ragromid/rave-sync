@@ -10544,10 +10544,19 @@ body.tv-mode .brand-name {
   font-size: 21px !important;
 }
 body.tv-mode .nav-rail {
+  position: fixed !important;
+  top: 14px !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  -webkit-transform: translateX(-50%) !important;
+  transform: translateX(-50%) !important;
   width: auto !important;
   height: 46px !important;
   padding: 4px 5px !important;
-  top: 14px !important;
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
 }
 body.tv-mode .nav-glass-slider {
   height: 38px !important;
@@ -10602,10 +10611,10 @@ body.tv-mode .hero-arrows {
   display: none !important;
 }
 body.tv-mode .hero-banner {
-  --hero-h: 416px !important;
-  height: 416px !important;
-  min-height: 416px !important;
-  max-height: 416px !important;
+  --hero-h: 440px !important;
+  height: 440px !important;
+  min-height: 440px !important;
+  max-height: 440px !important;
   padding: 0 !important;
   margin-bottom: 16px !important;
   box-sizing: border-box !important;
@@ -10614,15 +10623,15 @@ body.tv-mode .hero-carousel-stage,
 body.tv-mode .hero-stage {
   display: block !important;
   width: 100% !important;
-  height: 416px !important;
+  height: 440px !important;
 }
 body.tv-mode .hero-card {
   display: flex !important;
-  align-items: flex-end !important;
+  align-items: center !important;
   width: 100% !important;
   min-width: 100% !important;
   max-width: 100% !important;
-  height: 416px !important;
+  height: 440px !important;
   border-radius: 0 !important;
 }
 body.tv-mode .hero-backdrop,
@@ -10645,7 +10654,7 @@ body.tv-mode .hero-backdrop-prev {
 body.tv-mode .hero-stage-inner {
   width: 100% !important;
   max-width: 1760px !important;
-  padding: 92px 44px 32px !important;
+  padding: 86px 44px 24px !important;
 }
 body.tv-mode .explore-body,
 body.tv-mode .view-page {
