@@ -64,7 +64,7 @@
     tvMode: /[?&](msx|tv)=1/i.test(window.location.search || '') ||
       (() => { try { return sessionStorage.getItem('oulo_msx_session') === '1'; } catch { return false; } })() ||
       localStorage.getItem('oulo_tv_mode') === 'true' ||
-      /SmartTV|Tizen|Web0S|WebOS|NetCast|BRAVIA|AFT|Android TV|GoogleTV|Viera|Hisense|VIDAA|PhilipsTV|Opera TV|HbbTV|MSX|Xbox|PlayStation/i.test(navigator.userAgent || ''),
+      /SMART-TV|SmartTV|Tizen|Web0S|WebOS|NetCast|BRAVIA|TCL|AFT|Android TV|GoogleTV|Viera|Hisense|VIDAA|PhilipsTV|Opera TV|HbbTV|MSX|CrKey|MiTV|Skyworth|Haier|Xbox|PlayStation/i.test(navigator.userAgent || ''),
     tvCinemaMode: false,
     hls: null,
     ytPlayer: null,
@@ -2592,18 +2592,27 @@
   }
 
   function applyCustomCursorPreference(enabled) {
-    const on = enabled !== false;
+    const on = enabled === true;
     try { localStorage.setItem(CUSTOM_CURSOR_KEY, on ? 'true' : 'false'); } catch {}
     document.body.classList.toggle('custom-cursor-disabled', !on);
+    if (!on) {
+      document.body.classList.remove('custom-cursor-active');
+    }
     const toggle = $('profileCustomCursorToggle');
     if (toggle) toggle.checked = on;
   }
 
+  // Default to native OS hardware cursor (0ms latency, zero snap-box artifacts over text/modals); opt-in via Settings
   try {
-    if (localStorage.getItem(CUSTOM_CURSOR_KEY) === 'false') {
+    const savedCursorPref = localStorage.getItem(CUSTOM_CURSOR_KEY);
+    if (savedCursorPref !== 'true') {
       document.body.classList.add('custom-cursor-disabled');
     }
-  } catch {}
+    const toggle = $('profileCustomCursorToggle');
+    if (toggle) toggle.checked = savedCursorPref === 'true';
+  } catch {
+    document.body.classList.add('custom-cursor-disabled');
+  }
 
   let profilePatchTimer = null;
   function persistProfilePatch(patch, toastMsg) {
@@ -5715,18 +5724,16 @@
     if (roomsList.length === 0) {
       grid.innerHTML = `
         <div class="rooms-empty-card">
-          <div class="rooms-empty-ico">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+          <div class="rooms-empty-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
           </div>
           <div class="rooms-empty-title">Сейчас нет открытых комнат</div>
-          <div class="rooms-empty-sub">Запустите любой фильм из каталога или создайте свою комнату для совместного просмотра с друзьями</div>
+          <div class="rooms-empty-sub">Выберите фильм в каталоге или создайте комнату в шапке выше, чтобы смотреть синхронно с друзьями</div>
           <div class="rooms-empty-actions">
-            <button type="button" class="btn primary" id="emptyRoomsCreateBtn">+ Создать комнату</button>
-            <button type="button" class="btn glass" id="emptyRoomsCatalogBtn">Выбрать фильм</button>
+            <button type="button" class="btn glass" id="emptyRoomsCatalogBtn">Перейти в каталог</button>
           </div>
         </div>
       `;
-      $('emptyRoomsCreateBtn')?.addEventListener('click', () => $('createCustomRoomBtn')?.click());
       $('emptyRoomsCatalogBtn')?.addEventListener('click', () => switchView('explore', { showHud: true }));
       return;
     }
@@ -8758,12 +8765,14 @@
     const isHls = media.streamType === 'hls' || /\.m3u8?(\?|$)/i.test(streamUrl);
     const isSameOriginStream = streamUrl.startsWith('/') || streamUrl.startsWith(window.location.origin) || streamUrl.startsWith(getLocalTorrentBaseUrl());
 
-    // Only set crossorigin="anonymous" on same-origin/proxied streams when Web Audio / FX features are active so direct non-CORS streams never lose audio!
-    const fxNeedsCors = currentVolumeMultiplier > 1.01
+    // Only set crossorigin="anonymous" on same-origin/proxied streams when Web Audio / FX features are active so direct non-CORS streams & Smart TV hardware decoders never lose picture/audio!
+    const fxNeedsCors = !state.tvMode && (
+      currentVolumeMultiplier > 1.01
       || currentAudioMode !== 'standard'
       || bassAmbientEnabled
       || localStorage.getItem('oulo_fx_haptic') !== '0'
-      || localStorage.getItem('oulo_smarthome_enabled') === '1';
+      || localStorage.getItem('oulo_smarthome_enabled') === '1'
+    );
     if (isSameOriginStream && fxNeedsCors) {
       video.setAttribute('crossorigin', 'anonymous');
     } else if (!audioBoostGain) {
@@ -8916,11 +8925,12 @@
     // Only use native HLS on Apple Safari / iOS where MSE isn't preferred; always use Hls.js on Chrome/Edge/WebView2/Firefox!
     const hasMse = typeof window !== 'undefined' && Boolean(window.MediaSource || window.ManagedMediaSource);
     const isAppleSafari = /Safari/i.test(navigator.userAgent || '') && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(navigator.userAgent || '');
-    const canNativeHls = Boolean(video.canPlayType && video.canPlayType('application/vnd.apple.mpegurl')) && (!hasMse || isAppleSafari);
+    const supportsNativeHls = Boolean(video.canPlayType && (video.canPlayType('application/vnd.apple.mpegurl') || video.canPlayType('application/x-mpegURL')));
+    const canNativeHls = supportsNativeHls && (!hasMse || isAppleSafari);
 
     if (isHls && !canNativeHls) {
       const loadKeyAtStart = state.loadedStreamKey;
-      Promise.all([ensureHlsLoaded(), ensureP2pMeshLoaded()]).then(([Hls, mesh]) => {
+      Promise.all([ensureHlsLoaded(), state.tvMode ? Promise.resolve(null) : ensureP2pMeshLoaded()]).then(([Hls, mesh]) => {
         if (state.loadedStreamKey !== loadKeyAtStart) return;
         if (!Hls || !Hls.isSupported()) {
           attachNativeStream();
@@ -8930,14 +8940,15 @@
           mesh.setMediaIdentity(media);
           if (state.room && state.room.code) mesh.joinRoom(state.room.code);
         }
+        // Smart TVs (LG WebOS / TCL / Tizen / MSX) have strict 16-24MB MSE limits and flaky Blob Workers -> disable worker & cap buffer!
         const hlsCfg = {
-          enableWorker: true,
+          enableWorker: !state.tvMode,
           enableWebVTT: false,
           lowLatencyMode: false,
-          maxBufferLength: isTorrentMedia ? 20 : 35,
-          maxMaxBufferLength: isTorrentMedia ? 60 : 90,
-          maxBufferSize: 45 * 1000 * 1000,
-          backBufferLength: 15,
+          maxBufferLength: state.tvMode ? 12 : (isTorrentMedia ? 20 : 35),
+          maxMaxBufferLength: state.tvMode ? 20 : (isTorrentMedia ? 60 : 90),
+          maxBufferSize: (state.tvMode ? 16 : 45) * 1000 * 1000,
+          backBufferLength: state.tvMode ? 6 : 15,
           maxBufferHole: 0.6,
           highBufferWatchdogPeriod: 2,
           nudgeOffset: 0.1,
@@ -8963,6 +8974,17 @@
         };
         hls.loadSource(streamUrl);
         hls.attachMedia(video);
+        // Smart TV black-screen guard: if TV MSE decodes audio-only (videoWidth === 0 after 4s) and TV supports native HLS, hand off to TV hardware decoder!
+        if (state.tvMode && supportsNativeHls) {
+          setTimeout(() => {
+            if (state.loadedStreamKey !== loadKeyAtStart || state.hls !== hls) return;
+            if (video.readyState >= 2 && video.videoWidth === 0 && !video.paused) {
+              try { hls.destroy(); } catch {}
+              state.hls = null;
+              attachNativeStream();
+            }
+          }, 4000);
+        }
         state.streamStartWatchdog = setTimeout(() => {
           if (streamReady || state.loadedStreamKey !== loadKeyAtStart || state.hls !== hls) return;
           if (!triedProxyFallback && media.proxyUrl && streamUrl !== media.proxyUrl) {
@@ -9079,6 +9101,11 @@
           clearTimeout(state.streamStartWatchdog);
           hls.destroy();
           state.hls = null;
+          // On Smart TVs (LG WebOS / TCL / Tizen), if MSE fails with MEDIA_ERROR, try TV's native hardware HLS decoder before giving up!
+          if (state.tvMode && supportsNativeHls && data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            attachNativeStream();
+            return;
+          }
           if (!tryFallbackToNextBalancer()) {
             setPlayerOverlay(true, false, 'Не удалось воспроизвести поток. Попробуйте другой источник или включите прокси.');
           }
@@ -11464,6 +11491,10 @@
       } else {
         syncTvFocusBox(cur);
       }
+      // Second settle pass after async hero logo/backdrop images finish sizing so #tvFocusBox never drifts
+      setTimeout(() => {
+        if (state.tvMode) syncTvFocusBox(tvFocusState.el || document.activeElement);
+      }, 360);
     }, 90);
   }
 
@@ -18836,7 +18867,7 @@
       if (imaxLoadingPromise) return imaxLoadingPromise;
       try {
         const dynamicImport = new Function('u', 'return import(u)');
-        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_241')
+        imaxLoadingPromise = dynamicImport('/fx-imax.js?v=20261217_oulo_242')
           .then((mod) => {
             imaxEngine = mod.default || window.__ouloImaxEngine || null;
             if (imaxEngine && typeof imaxEngine.attach === 'function') {
@@ -19085,7 +19116,7 @@
     }
 
     // Activate custom cursor class once at boot on fine-pointer desktop so first mouse move never triggers a full-DOM style recalc
-    if (!state.tvMode) {
+    if (!state.tvMode && !document.body.classList.contains('custom-cursor-disabled')) {
       active = true;
       document.body.classList.add('custom-cursor-active');
     }

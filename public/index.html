@@ -10,6 +10,23 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   <title>oulo — совместный просмотр</title>
+  <meta name="description" content="oulo — совместный кинотеатр онлайн. Смотрите фильмы и сериалы синхронно с друзьями, общайтесь в чате и голосе, включайте эмбиент и 4D FX." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="oulo" />
+  <meta property="og:locale" content="ru_RU" />
+  <meta property="og:title" content="oulo — Совместный кинотеатр онлайн" />
+  <meta property="og:description" content="Смотрите фильмы и сериалы синхронно с друзьями: общий плеер, чат, голосовой эфир, 4K и 4D FX на ПК, телефоне и Smart TV." />
+  <meta property="og:url" content="https://oulo.duckdns.org/" />
+  <meta property="og:image" content="https://oulo.duckdns.org/og-preview.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="oulo — Совместный кинотеатр онлайн" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="oulo — Совместный кинотеатр онлайн" />
+  <meta name="twitter:description" content="Смотрите фильмы и сериалы синхронно с друзьями: общий плеер, чат, голосовой эфир, 4K и 4D FX." />
+  <meta name="twitter:image" content="https://oulo.duckdns.org/og-preview.png" />
+  <meta name="twitter:image:alt" content="oulo — Совместный кинотеатр онлайн" />
   <link rel="icon" type="image/png" href="/icon-192.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json" />
@@ -17,11 +34,11 @@
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_241" />
+  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_243" />
   <link rel="preload" as="script" href="/socket.io/socket.io.js" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_241" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet" /></noscript>
+  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_243" />
 </head>
 <body>
   <!-- Full-Viewport Seamless Ambient Lighting Canvas (EMA low-pass blurred 160x90 — zero clipping edges) -->
@@ -338,8 +355,8 @@
             <div class="friends-chat-pane" id="friendChatPane">
               <div id="dmEmptyPrompt" class="dm-empty-prompt">
                 <div class="dm-empty-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
-                <h3>Личный чат с друзьями</h3>
-                <p>Выберите друга слева, чтобы написать сообщение или позвать в комнату</p>
+                <h3>Диалог не выбран</h3>
+                <p>Выберите друга в списке слева, чтобы написать сообщение или пригласить его в комнату</p>
               </div>
 
               <div id="dmActiveBox" class="dm-active-box hidden">
@@ -409,16 +426,16 @@
             <div class="notif-page-header">
               <div class="notif-page-title-block">
                 <h2>Уведомления</h2>
-                <div id="notifUnreadSummary" class="notif-page-summary">Нет новых</div>
+                <div id="notifUnreadSummary" class="notif-page-summary">Новых уведомлений нет</div>
               </div>
               <div class="notif-page-actions">
                 <button type="button" id="notifMarkAllReadBtn" class="notif-action-btn hidden">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
                   <span>Прочитать все</span>
                 </button>
-                <button type="button" id="notifClearAllBtn" class="notif-action-btn danger hidden">
+                <button type="button" id="notifClearAllBtn" class="notif-action-btn danger hidden" title="Удалить все уведомления из списка">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-                  <span>Очистить</span>
+                  <span>Очистить всё</span>
                 </button>
               </div>
             </div>
@@ -465,7 +482,7 @@
                     <span id="roomTitleText" class="room-title-text">Комната</span>
                     <span id="roomPrivacyBadge" class="badge tiny">Публичная</span>
                   </div>
-                  <div id="roomSubText" class="room-sub-text">Выберите видео</div>
+                  <div id="roomSubText" class="room-sub-text">Видео не выбрано</div>
                 </div>
                 <div class="room-top-actions">
                   <button id="roomQuickInviteBtn" class="icon-btn" title="Пригласить друзей" aria-label="Пригласить друзей">
@@ -498,7 +515,7 @@
                 <div id="playerEmptyOverlay" class="player-overlay">
                   <div class="player-empty-box">
                     <div class="spinner hidden" id="playerLoadingSpinner"></div>
-                    <p id="playerStatusText">Выберите фильм из каталога или источник ниже</p>
+                    <p id="playerStatusText">Видео ещё не выбрано — откройте каталог фильмов или добавьте свой источник ниже</p>
                     <div class="player-empty-actions">
                       <button id="openCatalogFromRoomBtn" class="btn glass">Каталог фильмов</button>
                       <button id="openLinkFromRoomBtn" class="btn glass">Своё видео / Ссылка</button>
@@ -507,7 +524,7 @@
                 </div>
 
                 <!-- Sync status badge -->
-                <div id="syncIndicator" class="sync-indicator hidden">Синхронизация...</div>
+                <div id="syncIndicator" class="sync-indicator hidden" role="status" aria-live="polite">Синхронизация таймкода...</div>
 
                 <!-- Live 4D FX Analysis Progress Pill -->
                 <div id="fxLiveProgressPill" class="fx-live-pill hidden" aria-live="polite">
@@ -521,9 +538,9 @@
                 </div>
 
                 <!-- Smart Buffering Wait Banner -->
-                <div id="bufferingWaitBanner" class="buffering-wait-banner hidden">
+                <div id="bufferingWaitBanner" class="buffering-wait-banner hidden" role="status" aria-live="polite">
                   <span class="buffering-dot"></span>
-                  <span id="bufferingWaitText">Ждём подгрузку у участника...</span>
+                  <span id="bufferingWaitText">Пауза: ждём подгрузку видео у участника...</span>
                 </div>
 
                 <!-- Fullscreen Voice Speakers Overlay -->
@@ -538,7 +555,7 @@
 
                 <!-- Unmute & Sync button when browser blocks unmuted autoplay -->
                 <button id="unmuteSyncBtn" class="unmute-sync-btn hidden" type="button">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg> Нажмите, чтобы включить звук
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg> Звук выключен браузером — нажмите, чтобы включить
                 </button>
 
                 <!-- On-video floating chat messages overlay -->
@@ -964,7 +981,7 @@
               </div>
             </div>
           </div>
-          <div id="authError" class="form-error hidden"></div>
+          <div id="authError" class="form-error hidden" role="alert" aria-live="assertive"></div>
           <button type="submit" class="btn primary full auth-submit-btn" id="authSubmitBtn">Войти</button>
         </form>
 
@@ -1057,7 +1074,7 @@
                           <button type="button" id="uploadPhotoBtn" class="pill-btn tiny profile-photo-btn">
                             <span>Сменить фото</span>
                           </button>
-                          <button type="button" id="removePhotoBtn" class="pill-btn tiny profile-photo-remove hidden">Удалить</button>
+                          <button type="button" id="removePhotoBtn" class="pill-btn tiny profile-photo-remove hidden" title="Удалить фото профиля">Удалить фото</button>
                         </div>
                       </div>
                     </div>
@@ -1241,7 +1258,7 @@
                   <span class="cas-label">Обложка</span>
                   <div class="cas-inline-actions">
                     <button type="button" id="uploadBannerBtn" class="cas-action-btn" title="Загрузить фото обложки">Загрузить</button>
-                    <button type="button" id="removeBannerBtn" class="cas-action-btn danger hidden" title="Убрать фото обложки">Убрать</button>
+                    <button type="button" id="removeBannerBtn" class="cas-action-btn danger hidden" title="Удалить фото обложки">Удалить</button>
                   </div>
                 </div>
 
@@ -1291,7 +1308,7 @@
 
               <div class="profile-actions">
                 <button type="submit" class="btn primary profile-save-btn">Сохранить изменения</button>
-                <button type="button" id="logoutBtn" class="btn glass danger profile-logout-btn">
+                <button type="button" id="logoutBtn" class="btn glass danger profile-logout-btn" title="Выйти из аккаунта" aria-label="Выйти из аккаунта">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
                   <span>Выйти</span>
                 </button>
@@ -1374,7 +1391,7 @@
               <div class="settings-group-label">Статистика</div>
               <div class="cinema-genres-surface">
                 <div id="cpGenresList" class="cp-genres-list">
-                  <div class="cp-empty-hint">Смотрите фильмы, чтобы собрать статистику жанров</div>
+                  <div class="cp-empty-hint">Данных пока нет — посмотрите первый фильм, чтобы открыть статистику жанров</div>
                 </div>
               </div>
             </div>
@@ -1612,10 +1629,10 @@
                     <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></span>
                     <div class="settings-item-info">
                       <span class="settings-item-title">Кэш просмотра</span>
-                      <span class="settings-item-sub">Сбросить сохранённые таймкоды</span>
+                      <span class="settings-item-sub">Удалит сохранённые таймкоды на этом устройстве</span>
                     </div>
                   </div>
-                  <button type="button" id="profileClearCacheBtn" class="pill-btn tiny">Очистить</button>
+                  <button type="button" id="profileClearCacheBtn" class="pill-btn tiny" title="Удалить сохранённые таймкоды на этом устройстве">Сбросить</button>
                 </div>
               </div>
             </div>
@@ -1669,9 +1686,9 @@
                 <button type="button" id="refreshDevicesBtn" class="pill-btn tiny" title="Обновить список устройств">Обновить</button>
               </div>
               <div id="activeDevicesList" class="devices-list">
-                <div class="devices-empty-hint">Загрузка устройств...</div>
+                <div class="devices-empty-hint">Проверяем активные сеансы...</div>
               </div>
-              <button type="button" id="revokeOtherDevicesBtn" class="btn glass danger full-w hidden profile-revoke-all-btn">
+              <button type="button" id="revokeOtherDevicesBtn" class="btn glass danger full-w hidden profile-revoke-all-btn" title="Завершит все активные сеансы, кроме текущего устройства">
                 Выйти со всех остальных устройств
               </button>
             </div>
@@ -1846,9 +1863,9 @@
 
       <!-- TAB 3: LOCAL RUST P2P TORRENT ENGINE (JacRed + Magnet -> 127.0.0.1:47321) -->
       <div id="customTorrentPane" class="custom-modal-pane hidden">
-        <div class="torrent-status-bar" id="torrentDaemonStatus">
+        <div class="torrent-status-bar" id="torrentDaemonStatus" role="status" aria-live="polite">
           <span class="torrent-status-dot"></span>
-          <span id="torrentDaemonStatusText">Проверяем локальный Rust-движок...</span>
+          <span id="torrentDaemonStatusText">Проверка подключения: ищем локальный Rust-движок...</span>
         </div>
 
         <form id="torrentSearchForm" class="torrent-search-row">
@@ -1880,7 +1897,7 @@
       <form id="joinCodeForm" class="auth-form">
         <div class="form-group">
           <label for="joinCodeInput" class="sr-only">Код комнаты</label>
-          <input type="text" id="joinCodeInput" required placeholder="6-значный код (напр. AB12CD)" style="text-transform:uppercase;text-align:center;font-size:1.2rem;letter-spacing:0.15em;" maxlength="10" />
+          <input type="text" id="joinCodeInput" required placeholder="Введите 6-значный код (например, AB12CD)" maxlength="10" autocomplete="off" spellcheck="false" />
         </div>
         <button type="submit" class="btn primary full">Войти в комнату</button>
       </form>
@@ -1971,7 +1988,7 @@
               <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></span>
               <div class="settings-item-info">
                 <span class="settings-item-title">Голосовой чат</span>
-                <span class="settings-item-sub" id="settingsVoiceSub">Микрофон отключен</span>
+                <span class="settings-item-sub" id="settingsVoiceSub">Микрофон выключен — нажмите «Включить», чтобы говорить</span>
               </div>
             </div>
             <button type="button" id="settingsVoiceToggleBtn" class="pill-btn tiny voice-pill">
@@ -2243,7 +2260,7 @@
                 <span class="settings-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span>
                 <div class="settings-item-info">
                   <span class="settings-item-title">4D AI-разметка сцен <span class="pro-badge tiny">PRO</span></span>
-                  <span class="settings-item-sub" id="fxTrackStatusSub">Живой анализ · нажмите «Авто-разметка» для точных таймингов</span>
+                  <span class="settings-item-sub" id="fxTrackStatusSub">Живой анализ · нажмите «AI-анализ» для точных таймингов</span>
                   <span class="fx-ai-models-sub" id="fxAiModelsSub">AI: YAMNet + CLIP Vision</span>
                 </div>
               </div>
@@ -2521,7 +2538,7 @@
         </button>
         <button type="button" class="tg-menu-item danger hidden" id="tgMenuDeleteBtn">
           <span class="tg-menu-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></span>
-          <span>Удалить</span>
+          <span>Удалить сообщение</span>
         </button>
       </div>
     </div>
@@ -2617,7 +2634,7 @@
         <div id="photoViewerTimerBar" class="photo-viewer-timer-bar"></div>
       </div>
       <button class="modal-close" data-close="photoViewerModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-      <div id="photoViewerBadge" class="photo-viewer-badge hidden">Одноразовое фото — исчезнет после закрытия</div>
+      <div id="photoViewerBadge" class="photo-viewer-badge hidden" role="alert">Внимание: одноразовое фото исчезнет сразу после закрытия</div>
       <img id="photoViewerImg" class="photo-viewer-img" src="" alt="Фото" />
       <div id="photoViewerCaption" class="photo-viewer-caption"></div>
     </div>
@@ -2697,7 +2714,7 @@
       }
       var isTv = isTvParam ||
         (function () { try { return sessionStorage.getItem('oulo_msx_session') === '1'; } catch (e) { return false; } })() ||
-        /SmartTV|Tizen|Web0S|WebOS|NetCast|BRAVIA|AFT|Android TV|GoogleTV|Viera|Hisense|VIDAA|PhilipsTV|Opera TV|HbbTV|MSX/i.test(ua);
+        /SMART-TV|SmartTV|Tizen|Web0S|WebOS|NetCast|BRAVIA|TCL|AFT|Android TV|GoogleTV|Viera|Hisense|VIDAA|PhilipsTV|Opera TV|HbbTV|MSX|CrKey|MiTV|Skyworth|Haier/i.test(ua);
       if (isTv && document.body) {
         document.body.className = (document.body.className ? document.body.className + ' ' : '') + 'tv-mode';
       }
@@ -2707,10 +2724,11 @@
           if (!box) {
             box = document.createElement('div');
             box.id = 'tvBootErr';
+            box.setAttribute('role', 'alert');
             box.style.cssText = 'position:fixed;bottom:16px;left:16px;right:16px;z-index:99999;background:rgba(20,0,0,0.92);color:#ff8a80;border:1px solid #ff5252;border-radius:10px;padding:10px 14px;font:13px/1.4 monospace;';
             document.body.appendChild(box);
           }
-          box.textContent = 'TV Error: ' + (ev && ev.message ? ev.message : 'Unknown error');
+          box.textContent = 'Ошибка запуска на ТВ: ' + (ev && ev.message ? ev.message : 'неизвестная ошибка') + '. Перезагрузите страницу или проверьте соединение.';
         });
       }
       var modern = false;
@@ -2722,7 +2740,7 @@
           typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.closest === 'function' &&
           typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
-      var v = '20261217_oulo_241';
+      var v = '20261217_oulo_243';
       function loadSeq(src) {
         var el = document.createElement('script');
         el.src = src;

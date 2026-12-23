@@ -755,8 +755,8 @@ class OuloImaxOpticsEngine {
         r: fr,
         g: fg,
         b: fb,
-        intensity: clamp(intensity * rand(0.76, 1.02), 0.52, 0.96),
-        width: rand(0.68, 0.98),
+        intensity: clamp(intensity * rand(0.54, 0.74), 0.36, 0.68),
+        width: rand(0.60, 0.88),
         age: 0,
         lifeMs,
         dna: this.createFlareDna(this.pickNextStyle(pool))
@@ -1034,8 +1034,8 @@ class OuloImaxOpticsEngine {
       fl.tr = tr;
       fl.tg = tg;
       fl.tb = tb;
-      fl.targetAlpha = clamp(0.38 + contrastBoost * 0.42, 0.34, 0.80);
-      fl.width = (0.64 + contrastBoost * 0.34) * fl.dna.scale;
+      fl.targetAlpha = clamp(0.26 + contrastBoost * 0.30, 0.24, 0.58);
+      fl.width = (0.58 + contrastBoost * 0.30) * fl.dna.scale;
     } catch {
       this.corsBlocked = true;
       this.liveFlares[0].targetAlpha = 0;
@@ -1069,7 +1069,7 @@ class OuloImaxOpticsEngine {
     if (!gl || !loc || this.glContextLost) return;
 
     const shimmer = 1 + Math.sin(nowSec * dna.shimmerFreq + dna.shimmerPhase) * 0.07;
-    const alpha = clamp(baseAlpha * shimmer, 0, 0.95);
+    const alpha = clamp(baseAlpha * shimmer, 0, 0.72);
     if (alpha < 0.012) return;
 
     const styleIdx = STYLE_INDEX[dna.style] ?? 0;
@@ -1180,7 +1180,7 @@ class OuloImaxOpticsEngine {
 
   drawOpticalFlare2D(ctx, cw, ch, nx, ny, r, g, b, baseAlpha, widthRatio, dna, nowSec) {
     const shimmer = 1 + Math.sin(nowSec * dna.shimmerFreq + dna.shimmerPhase) * 0.07;
-    const alpha = clamp(baseAlpha * shimmer, 0, 0.95);
+    const alpha = clamp(baseAlpha * shimmer, 0, 0.72);
     if (alpha < 0.012) return;
 
     const cx = nx * cw;
