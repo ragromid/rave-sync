@@ -333,7 +333,7 @@ function renderBootstrappedIndexHtml(lang = 'ru', extraHeadTags = '') {
         preloadTags.push(`<link rel="preload" as="image" href="${escapeHtmlAttr(heroImg)}" fetchpriority="high" />`);
       }
       if (heroCandidate.logo) {
-        preloadTags.push(`<link rel="preload" as="image" href="${escapeHtmlAttr(heroCandidate.logo)}" />`);
+        preloadTags.push(`<link rel="preload" as="image" href="${escapeHtmlAttr(heroCandidate.logo)}" crossorigin="anonymous" />`);
       }
     }
     const payload = {
@@ -359,7 +359,39 @@ function renderBootstrappedIndexHtml(lang = 'ru', extraHeadTags = '') {
   return html;
 }
 
+function maybeRedirectToAccountLang(req, res, currentLang) {
+  const ua = String(req.headers['user-agent'] || '');
+  if (/facebookexternalhit|TelegramBot|Twitterbot|WhatsApp|Discordbot|Slackbot|vkShare|Googlebot|bingbot|YandexBot/i.test(ua)) {
+    return false;
+  }
+  if (req.query && req.query.noredir === '1') return false;
+  try {
+    const cookies = parseCookies(req.headers.cookie);
+    const rawToken = cookies.ravelampa_token || '';
+    if (!rawToken) return false;
+    const payload = db.verifyToken(rawToken);
+    if (!payload || !payload.id) return false;
+    const user = db.getUserById(payload.id);
+    const userLang = (user && (user.lang === 'ru' || user.lang === 'tr' || user.lang === 'de' || user.lang === 'en')) ? user.lang : '';
+    if (!userLang || userLang === currentLang) return false;
+    const langMatch = req.path.match(/^\/(tr|de|en)(\/|$)/i);
+    let basePath = langMatch ? (req.path.slice(3) || '/') : (req.path || '/');
+    if (basePath === '/index.html') basePath = '/';
+    const nextPath = userLang === 'ru'
+      ? basePath
+      : (basePath === '/' ? `/${userLang}/` : `/${userLang}${basePath}`);
+    const qIdx = (req.originalUrl || '').indexOf('?');
+    const qs = qIdx >= 0 ? req.originalUrl.slice(qIdx) : '';
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.redirect(302, nextPath + qs);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 app.get(['/', '/index.html'], (req, res) => {
+  if (maybeRedirectToAccountLang(req, res, 'ru')) return;
   const roomCode = String(req.query.room || '').replace(/^#/, '').trim().toUpperCase();
   let ogTags = '';
   if (roomCode) {
@@ -4961,10 +4993,11 @@ app.all('/api/*', (req, res) => {
   res.status(404).json({ error: 'API маршрут не найден' });
 });
 
-// SPA fallback (serves bootstrapped localized HTML on /, /tr, /de, /en and nested routes with zero redirects)
+// SPA fallback (serves bootstrapped localized HTML on /, /tr, /de, /en and nested routes; respects account-bound language)
 app.get('*', (req, res) => {
   const langMatch = req.path.match(/^\/(tr|de|en)(\/|$)/i);
   const lang = langMatch ? langMatch[1].toLowerCase() : 'ru';
+  if (maybeRedirectToAccountLang(req, res, lang)) return;
   const html = renderBootstrappedIndexHtml(lang);
   if (html) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');

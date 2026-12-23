@@ -611,6 +611,10 @@ class OuloImaxOpticsEngine {
   }
 
   setEnabled(opticsOn, windOn = this.windEnabled) {
+    if (document.body && document.body.classList.contains('tv-mode')) {
+      opticsOn = false;
+      windOn = false;
+    }
     this.opticsEnabled = !!opticsOn;
     this.windEnabled = !!windOn;
     const next = this.opticsEnabled || this.windEnabled;

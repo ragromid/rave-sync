@@ -23,6 +23,11 @@ const PROFILE_AVATAR_FRAMES = ['none', 'emerald', 'gold', 'neon', 'holo', 'cinem
 const PROFILE_MOOD_STATUSES = ['', 'watching', 'open', 'chill', 'dnd', 'popcorn'];
 const PROFILE_ACCENT_THEMES = ['emerald', 'crimson', 'amber', 'cyan', 'violet', 'rose'];
 const PROFILE_SHOWCASE_PRIVACY = ['everyone', 'friends', 'private'];
+const PROFILE_LANGS = ['ru', 'tr', 'de', 'en'];
+function normalizeUserLang(raw, fallback = '') {
+  const s = String(raw || '').trim().toLowerCase();
+  return PROFILE_LANGS.includes(s) ? s : fallback;
+}
 const PROFILE_NAME_STYLES = ['default', 'gradient', 'glow', 'gold', 'mono'];
 const PROFILE_CARD_STYLES = ['obsidian', 'holo', 'foil', 'liquid', 'pearl', 'cosmos', 'gold', 'aurora', 'minimal', 'prism', 'neon', 'cinema', 'glass'];
 const PROFILE_BANNER_POSITIONS = ['top', 'center', 'bottom'];
@@ -245,6 +250,7 @@ function mergeUserRecord(a, b) {
       ? newer.favoriteGenres
       : (Array.isArray(older.favoriteGenres) ? older.favoriteGenres : []),
     showcasePrivacy: newer.showcasePrivacy !== undefined ? newer.showcasePrivacy : (older.showcasePrivacy || 'everyone'),
+    lang: normalizeUserLang(newer.lang, '') || normalizeUserLang(older.lang, ''),
     isAdmin: newer.isAdmin !== undefined ? newer.isAdmin : !!older.isAdmin,
     plan: newer.plan !== undefined ? newer.plan : (older.plan || 'free'),
     premiumUntil: newer.premiumUntil !== undefined ? newer.premiumUntil : (older.premiumUntil || null),
@@ -977,6 +983,7 @@ function publicUser(u) {
     accentTheme: sanitizeProfileEnum(u.accentTheme, PROFILE_ACCENT_THEMES, 'emerald'),
     favoriteGenres: sanitizeFavoriteGenres(u.favoriteGenres),
     showcasePrivacy: sanitizeProfileEnum(u.showcasePrivacy, PROFILE_SHOWCASE_PRIVACY, 'everyone'),
+    lang: normalizeUserLang(u.lang, ''),
     isAdmin: !!u.isAdmin,
     plan: isPrem ? 'premium' : 'free',
     isPremium: isPrem,
@@ -997,7 +1004,7 @@ const sanitizeUser = publicUser;
 const AVATARS = ['◆', '▲', '●', '✦', '◈', '◉', '◎', '◇'];
 const COLORS = ['#7c5cff', '#ff4d79', '#00d2ff', '#00e676', '#ffab00', '#ff6d00', '#e040fb', '#1de9b6'];
 
-function registerUser({ username, password, displayName, avatar, avatarUrl, color }, deviceMeta = null) {
+function registerUser({ username, password, displayName, avatar, avatarUrl, color, lang }, deviceMeta = null) {
   const cleanUser = String(username || '').trim().toLowerCase();
   if (!/^[a-z0-9_.-]{3,24}$/.test(cleanUser)) {
     throw new Error('Логин должен быть от 3 до 24 символов (латиница, цифры, _ . -)');
@@ -1033,9 +1040,12 @@ function registerUser({ username, password, displayName, avatar, avatarUrl, colo
     existing.avatar = avatar ? String(avatar).slice(0, 8) : defaultInitial;
     if (safeAvatarUrl) existing.avatarUrl = safeAvatarUrl;
     if (color) existing.color = safeColor;
+    const regLang = normalizeUserLang(lang, '');
+    if (regLang) existing.lang = regLang;
     existing.updatedAt = Date.now();
     user = existing;
   } else {
+    const regLang = normalizeUserLang(lang, '');
     user = {
       id: 'u_' + crypto.randomBytes(6).toString('hex'),
       username: cleanUser,
@@ -1063,6 +1073,7 @@ function registerUser({ username, password, displayName, avatar, avatarUrl, colo
       accentTheme: 'emerald',
       favoriteGenres: [],
       showcasePrivacy: 'everyone',
+      lang: regLang,
       settings: { proxyMode: 'auto' },
       stats: { ...DEFAULT_STATS },
       createdAt: Date.now(),
@@ -1144,7 +1155,8 @@ function updateUserProfile(userId, payload = {}, currentSid = null) {
     cinemaTag,
     accentTheme,
     favoriteGenres,
-    showcasePrivacy
+    showcasePrivacy,
+    lang
   } = payload || {};
   const u = db.users.find(x => x.id === userId);
   if (!u) throw new Error('Пользователь не найден');
@@ -1274,6 +1286,10 @@ function updateUserProfile(userId, payload = {}, currentSid = null) {
   if (showcasePrivacy !== undefined) {
     const prevPrivacy = sanitizeProfileEnum(u.showcasePrivacy, PROFILE_SHOWCASE_PRIVACY, 'everyone');
     u.showcasePrivacy = sanitizeProfileEnum(showcasePrivacy, PROFILE_SHOWCASE_PRIVACY, prevPrivacy);
+  }
+  if (lang !== undefined) {
+    const nextLang = normalizeUserLang(lang, '');
+    if (nextLang) u.lang = nextLang;
   }
   if (settings && typeof settings === 'object') {
     u.settings = sanitizeUserSettings(settings, u.settings || {});

@@ -1009,7 +1009,7 @@
     }
 
     if (banner) {
-      if (perm === 'default' && !inAppSoundUnlocked && state.user && !notifBannerDismissed) {
+      if (!state.tvMode && perm === 'default' && !inAppSoundUnlocked && state.user && !notifBannerDismissed) {
         banner.classList.remove('hidden');
       } else {
         banner.classList.add('hidden');
@@ -1204,25 +1204,55 @@
     return p;
   }
 
+  function buildLangUrl(targetLang, rawPath = window.location.pathname || '/') {
+    const norm = (targetLang === 'tr' || targetLang === 'de' || targetLang === 'en') ? targetLang : 'ru';
+    const basePath = stripLangPrefix(rawPath);
+    const nextPath = norm === 'ru'
+      ? (basePath || '/')
+      : (basePath === '/' ? `/${norm}/` : `/${norm}${basePath}`);
+    return nextPath + (window.location.search || '') + (window.location.hash || '');
+  }
+
   // Bind ALL RU / TR / DE / EN language switchers (Settings cards, Guest modal bar, etc.)
   (function initLangSwitcher() {
     if ($('navLangBtn')) {
       $('navLangBtn').textContent = OULO_LANG.toUpperCase();
     }
     const allBtns = document.querySelectorAll('.lang-btn[data-lang]');
+    let switchingLang = false;
     allBtns.forEach(btn => {
       const isAct = String(btn.dataset.lang || '').toLowerCase() === OULO_LANG;
       btn.classList.toggle('active', isAct);
       btn.setAttribute('aria-pressed', isAct ? 'true' : 'false');
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
+        if (switchingLang) return;
         const rawTarget = String(btn.dataset.lang || 'ru').toLowerCase();
         const targetLang = (rawTarget === 'tr' || rawTarget === 'de' || rawTarget === 'en') ? rawTarget : 'ru';
-        if (targetLang === OULO_LANG) return;
-        const basePath = stripLangPrefix(window.location.pathname || '/');
-        const nextPath = targetLang === 'ru'
-          ? (basePath || '/')
-          : (basePath === '/' ? `/${targetLang}/` : `/${targetLang}${basePath}`);
-        window.location.href = nextPath + (window.location.search || '') + (window.location.hash || '');
+        try { localStorage.setItem('oulo_lang', targetLang); } catch {}
+        if (targetLang === OULO_LANG) {
+          if (state.user && state.user.lang !== targetLang) {
+            state.user.lang = targetLang;
+            api('/api/auth/profile', {
+              method: 'PUT',
+              body: JSON.stringify({ lang: targetLang })
+            }).catch(() => {});
+          }
+          return;
+        }
+        switchingLang = true;
+        if (state.user) {
+          state.user.lang = targetLang;
+          try {
+            await Promise.race([
+              api('/api/auth/profile', {
+                method: 'PUT',
+                body: JSON.stringify({ lang: targetLang })
+              }),
+              new Promise(r => setTimeout(r, 1500))
+            ]);
+          } catch {}
+        }
+        window.location.href = buildLangUrl(targetLang);
       });
     });
     $('navQuickSettingsBtn')?.addEventListener('click', () => {
@@ -2850,6 +2880,30 @@
     state.progress = data.progress || {};
     state.ratings = data.ratings || {};
     if (state.user) {
+      const accountLang = (state.user.lang === 'ru' || state.user.lang === 'tr' || state.user.lang === 'de' || state.user.lang === 'en') ? state.user.lang : '';
+      if (accountLang && accountLang !== OULO_LANG) {
+        let shouldRedirect = true;
+        try {
+          const lastGuard = JSON.parse(sessionStorage.getItem('oulo_lang_sync_guard') || 'null');
+          if (lastGuard && lastGuard.lang === accountLang && (Date.now() - Number(lastGuard.ts || 0)) < 4000) {
+            shouldRedirect = false;
+          } else {
+            sessionStorage.setItem('oulo_lang_sync_guard', JSON.stringify({ lang: accountLang, ts: Date.now() }));
+          }
+        } catch {}
+        if (shouldRedirect) {
+          let targetPath = window.location.pathname || '/';
+          try {
+            const pendingRoom = sessionStorage.getItem('active_room_code');
+            if (pendingRoom) {
+              sessionStorage.removeItem('active_room_code');
+              targetPath = `/room/${encodeURIComponent(pendingRoom)}`;
+            }
+          } catch {}
+          window.location.replace(buildLangUrl(accountLang, targetPath));
+          return;
+        }
+      }
       const prefs = getMergedUserPrefs(state.user);
       applyAccentTheme(prefs.accentTheme, { saveLocal: true });
       saveLocalProfilePrefs({
@@ -2932,6 +2986,8 @@
     document.querySelectorAll('.pfolder-content').forEach(c => {
       c.classList.toggle('active', c.id === `ptab-${mapped}`);
     });
+    const authModalEl = $('authModal');
+    if (authModalEl) authModalEl.classList.toggle('auth-profile-tab-profile', mapped === 'profile');
     const scrollEl = document.querySelector('#authProfileView .profile-modal-scroll');
     if (scrollEl) scrollEl.scrollTop = 0;
     if (mapped === 'settings') {
@@ -3083,6 +3139,11 @@
     if (typeof setCardStudioMode === 'function') setCardStudioMode(false);
     const modal = $('authModal');
     modal.classList.remove('hidden');
+    modal.classList.toggle('auth-profile-mode', !!state.user);
+    if (state.tvMode && typeof ensureTvFocus === 'function') {
+      setTimeout(() => ensureTvFocus(), 60);
+      setTimeout(() => { if (typeof syncTvFocusBox === 'function') syncTvFocusBox(); }, 380);
+    }
     if (state.user) {
       $('authGuestView').classList.add('hidden');
       $('authProfileView').classList.remove('hidden');
@@ -3957,7 +4018,7 @@
     try {
       const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
       const bodyPayload = authMode === 'register'
-        ? { username, password, displayName, avatar: initialAv, avatarUrl: pendingRegisterAvatarUrl || '' }
+        ? { username, password, displayName, avatar: initialAv, avatarUrl: pendingRegisterAvatarUrl || '', lang: OULO_LANG }
         : { username, password };
       const data = await api(endpoint, {
         method: 'POST',
@@ -7092,6 +7153,10 @@
   }
 
   async function probeLocalTorrentDaemon() {
+    if (state.tvMode) {
+      localTorrentOnline = false;
+      return null;
+    }
     const base = getLocalTorrentBaseUrl();
     const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
     const t = setTimeout(() => ctrl?.abort(), 1400);
@@ -8940,15 +9005,16 @@
           mesh.setMediaIdentity(media);
           if (state.room && state.room.code) mesh.joinRoom(state.room.code);
         }
-        // Smart TVs (LG WebOS / TCL / Tizen / MSX) have strict 16-24MB MSE limits and flaky Blob Workers -> disable worker & cap buffer!
+        // Smart TVs (LG WebOS / TCL / Tizen / MSX) have strict 4MB audio MSE / 60MB GPU / 64MB external heap limits -> disable worker, cap resolution & buffers!
         const hlsCfg = {
           enableWorker: !state.tvMode,
           enableWebVTT: false,
           lowLatencyMode: false,
-          maxBufferLength: state.tvMode ? 12 : (isTorrentMedia ? 20 : 35),
-          maxMaxBufferLength: state.tvMode ? 20 : (isTorrentMedia ? 60 : 90),
-          maxBufferSize: (state.tvMode ? 16 : 45) * 1000 * 1000,
-          backBufferLength: state.tvMode ? 6 : 15,
+          capLevelToPlayerSize: !!state.tvMode,
+          maxBufferLength: state.tvMode ? 8 : (isTorrentMedia ? 20 : 35),
+          maxMaxBufferLength: state.tvMode ? 14 : (isTorrentMedia ? 60 : 90),
+          maxBufferSize: (state.tvMode ? 12 : 45) * 1000 * 1000,
+          backBufferLength: state.tvMode ? 4 : 15,
           maxBufferHole: 0.6,
           highBufferWatchdogPeriod: 2,
           nudgeOffset: 0.1,
@@ -8974,16 +9040,19 @@
         };
         hls.loadSource(streamUrl);
         hls.attachMedia(video);
-        // Smart TV black-screen guard: if TV MSE decodes audio-only (videoWidth === 0 after 4s) and TV supports native HLS, hand off to TV hardware decoder!
-        if (state.tvMode && supportsNativeHls) {
-          setTimeout(() => {
+        // Smart TV black-screen guard: 2-pass check (5.5s & 10.5s) — if TV MSE decodes audio-only (videoWidth === 0), hand off to native TV hardware HLS or next balancer!
+        if (state.tvMode) {
+          const checkTvVideoPicture = () => {
             if (state.loadedStreamKey !== loadKeyAtStart || state.hls !== hls) return;
-            if (video.readyState >= 2 && video.videoWidth === 0 && !video.paused) {
+            if (!video.paused && video.videoWidth === 0 && (video.readyState >= 2 || video.currentTime > 1.2)) {
               try { hls.destroy(); } catch {}
               state.hls = null;
-              attachNativeStream();
+              if (supportsNativeHls) attachNativeStream();
+              else tryFallbackToNextBalancer();
             }
-          }, 4000);
+          };
+          setTimeout(checkTvVideoPicture, 5500);
+          setTimeout(checkTvVideoPicture, 10500);
         }
         state.streamStartWatchdog = setTimeout(() => {
           if (streamReady || state.loadedStreamKey !== loadKeyAtStart || state.hls !== hls) return;
@@ -11433,7 +11502,9 @@
     if (state.tvMode) {
       syncTvFocusBox(el);
       clearTimeout(tvFocusState.settleTimer);
+      clearTimeout(tvFocusState.settleTimer2);
       tvFocusState.settleTimer = setTimeout(() => syncTvFocusBox(el), 130);
+      tvFocusState.settleTimer2 = setTimeout(() => syncTvFocusBox(el), 390);
     }
     return true;
   }
@@ -11516,6 +11587,11 @@
 
   window.addEventListener('scroll', scheduleTvFocusBoxSync, { capture: true, passive: true });
   window.addEventListener('resize', scheduleTvFocusBoxSync, { passive: true });
+  document.addEventListener('animationend', (e) => {
+    if (state.tvMode && e.target && e.target.closest && e.target.closest('.modal-backdrop')) {
+      scheduleTvFocusBoxSync();
+    }
+  }, true);
 
   function getFocusableElements() {
     const openModals = document.querySelectorAll('.modal-backdrop:not(.hidden)');
@@ -16194,6 +16270,7 @@
     }
 
     function isAmbientAllowed() {
+      if (state.tvMode) return false;
       if (!ambientEnabled) return false;
       if (prefersReducedMotion()) return false;
       if (document.hidden || state.currentView !== 'room') return false;
@@ -16357,6 +16434,7 @@
 
     function startLetterboxScanner() {
       stopLetterboxScanner();
+      if (state.tvMode) return;
       if (document.hidden || state.currentView !== 'room' || mainVideo.paused || mainVideo.ended) return;
       const scheduleNext = (delayMs) => {
         letterboxScanTimer = setTimeout(() => {
@@ -16376,7 +16454,7 @@
 
     function syncAmbientUiState() {
       const allowed = isAmbientAllowed();
-      const onFlag = ambientEnabled && !prefersReducedMotion();
+      const onFlag = !state.tvMode && ambientEnabled && !prefersReducedMotion();
       stageEl.classList.toggle('ambient-on', onFlag);
       document.body.classList.toggle('ambient-on', onFlag);
       document.body.classList.toggle('edge-blend-on', onFlag && edgeBlendEnabled);
