@@ -16637,6 +16637,19 @@ body.touch-device * {
 body.tv-mode .cat-pill.active.tv-focused .cat-ico {
   stroke: #052E16 !important;
 }
+/* LG Magic Remote click stability: never shrink buttons under gyro pointer on :active or hide Magic Remote cursor in player */
+body.tv-mode .cat-pill:active,
+body.tv-mode .pro-nav-pill:active,
+body.tv-mode .user-chip:active,
+body.tv-mode .brand:active,
+body.tv-mode .btn:active,
+body.tv-mode .poster-card:active {
+  transform: none !important;
+}
+body.tv-mode .player-wrapper.osd-idle,
+body.tv-mode .player-wrapper.osd-idle video {
+  cursor: auto !important;
+}
 
 /* Hide visible scrollbar tracks cleanly across scrolling views (native smooth scroll preserved!) */
 .view-page,

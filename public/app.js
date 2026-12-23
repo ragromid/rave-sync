@@ -10969,6 +10969,7 @@
     wakeTvOsd(false);
   };
   $('playerWrapper')?.addEventListener('pointermove', onPlayerPointerMove, { passive: true });
+  $('playerWrapper')?.addEventListener('mousemove', onPlayerPointerMove, { passive: true });
   $('playerWrapper')?.addEventListener('mouseenter', () => wakeTvOsd(false), { passive: true });
   $('playerWrapper')?.addEventListener('mouseleave', () => {
     osdPointerHovering = false;
@@ -11592,6 +11593,134 @@
       scheduleTvFocusBoxSync();
     }
   }, true);
+
+  // ================= LG MAGIC REMOTE / SMART TV AIR-MOUSE POINTER SUPPORT =================
+  // Fixes 4 real LG webOS Magic Remote issues:
+  // 1) Hover follows Magic Remote pointer so OK/Enter/Wheel-Click ALWAYS hits the hovered card/button
+  // 2) Prevents native mousedown focus-scroll from jumping clipped bottom cards out from under the cursor
+  // 3) Jitter-tolerant click fallback (<=56px hand shake while pressing the Magic Remote scroll wheel)
+  // 4) Listens to official webOS `cursorStateChange` event (Pointer mode <-> 5-Way D-Pad mode)
+  (function initMagicRemoteSupport() {
+    const MAGIC_INTERACTIVE_SEL = [
+      '.poster-card', '.cw-card', '.modal-sim-card', '.room-card',
+      '.cat-pill', '.nav-item', '.bnav-item', '.side-tab', '.m-rtab',
+      '.tv-ctrl-btn', '.z01-seg', '.z01-seg-btn', '.z01-opt', '.ep-btn',
+      '.cinema-preset-pill', '.user-row', '.pro-nav-pill', '.user-chip',
+      '.lang-btn', '.lang-card', '.accent-theme-btn', '.proxy-opt-btn',
+      '.pfolder-tab', '.saved-tab-btn', '.notif-filter-tab', '.notif-cta-btn',
+      '.brand', 'label.switch-ui', 'button:not(:disabled)', 'a[href]', '[role="button"]'
+    ].join(', ');
+
+    function findMagicTarget(node) {
+      if (!node || node.nodeType !== 1) return null;
+      const el = node.closest ? node.closest(MAGIC_INTERACTIVE_SEL) : null;
+      if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return null;
+      if (!isElemVisible(el)) return null;
+      const osd = el.closest('#tvPlayerOsd');
+      if (osd && osd.classList.contains('osd-faded')) return null;
+      return el;
+    }
+
+    let lastHoverSyncAt = 0;
+    let lastHoveredEl = null;
+
+    document.addEventListener('mousemove', (e) => {
+      if (!state.tvMode) return;
+      const now = Date.now();
+      if (now - lastHoverSyncAt < 45) return;
+      lastHoverSyncAt = now;
+      const target = findMagicTarget(e.target);
+      if (!target || target === lastHoveredEl) return;
+      lastHoveredEl = target;
+      if (tvFocusState.el !== target) {
+        if (tvFocusState.el) {
+          try { tvFocusState.el.classList.remove('tv-focused'); } catch {}
+        }
+        tvFocusState.el = target;
+        target.classList.add('tv-focused');
+        try {
+          if (document.activeElement && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+            target.focus({ preventScroll: true });
+          }
+        } catch {}
+        syncTvFocusBox(target);
+      }
+    }, { passive: true });
+
+    let pressState = null;
+
+    document.addEventListener('mousedown', (e) => {
+      if (!state.tvMode || e.button !== 0) return;
+      const rawTag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+      if (rawTag === 'INPUT' || rawTag === 'TEXTAREA' || rawTag === 'SELECT' || rawTag === 'OPTION') {
+        pressState = null;
+        return;
+      }
+      if (e.target && e.target.closest && e.target.closest('#tvTimelineBar, #tvVolumeSlider, .tv-vol-slider-wrap')) {
+        pressState = null;
+        return;
+      }
+      const target = findMagicTarget(e.target);
+      if (!target) {
+        pressState = null;
+        return;
+      }
+      // Prevent native focus-scroll on mousedown so partially-clipped cards NEVER jump away before mouseup!
+      e.preventDefault();
+      if (tvFocusState.el && tvFocusState.el !== target) {
+        try { tvFocusState.el.classList.remove('tv-focused'); } catch {}
+      }
+      tvFocusState.el = target;
+      target.classList.add('tv-focused');
+      try { target.focus({ preventScroll: true }); } catch {}
+      syncTvFocusBox(target);
+
+      pressState = {
+        el: target,
+        x: e.clientX,
+        y: e.clientY,
+        ts: Date.now(),
+        clicked: false
+      };
+    }, true);
+
+    document.addEventListener('click', (e) => {
+      if (!state.tvMode || !pressState) return;
+      if (pressState.el === e.target || (pressState.el.contains && pressState.el.contains(e.target)) || (e.target && e.target.closest && findMagicTarget(e.target) === pressState.el)) {
+        pressState.clicked = true;
+      }
+    }, true);
+
+    document.addEventListener('mouseup', (e) => {
+      if (!state.tvMode || e.button !== 0 || !pressState) return;
+      const st = pressState;
+      pressState = null;
+      const dt = Date.now() - st.ts;
+      const dist = Math.hypot((e.clientX || 0) - st.x, (e.clientY || 0) - st.y);
+      if (dt > 850 || dist > 56) return;
+      // Wait 35ms for native click; if LG Magic Remote mid-air gyro jitter canceled native click, fire it cleanly!
+      setTimeout(() => {
+        if (st.clicked) return;
+        if (!st.el || !document.body.contains(st.el) || !isElemVisible(st.el)) return;
+        st.clicked = true;
+        if (st.el.matches && st.el.matches('label.switch-ui')) {
+          const cb = st.el.querySelector('input[type="checkbox"]');
+          if (cb) { cb.click(); return; }
+        }
+        st.el.click();
+      }, 35);
+    }, true);
+
+    // Official LG webOS Magic Remote event when switching between Pointer and 5-Way D-Pad modes
+    document.addEventListener('cursorStateChange', (e) => {
+      if (!state.tvMode) return;
+      const vis = !!(e && e.detail && e.detail.visibility);
+      document.body.classList.toggle('webos-cursor-visible', vis);
+      if (!vis && typeof ensureTvFocus === 'function') {
+        setTimeout(() => ensureTvFocus(), 40);
+      }
+    });
+  })();
 
   function getFocusableElements() {
     const openModals = document.querySelectorAll('.modal-backdrop:not(.hidden)');
@@ -19915,7 +20044,7 @@
     };
 
     el.addEventListener('pointerdown', (e) => {
-      if (e.pointerType !== 'mouse' || e.button !== 0 || el.scrollWidth <= el.clientWidth) return;
+      if (state.tvMode || e.pointerType !== 'mouse' || e.button !== 0 || el.scrollWidth <= el.clientWidth) return;
       pointerDown = true;
       dragged = false;
       startX = e.clientX;
