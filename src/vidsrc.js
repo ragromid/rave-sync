@@ -111,6 +111,39 @@ async function callServerAction(path, actionId, args) {
   return null;
 }
 
+function pickVidsrcAudioSpec(audioTracks) {
+  if (!Array.isArray(audioTracks) || audioTracks.length === 0) {
+    return { rejected: false, audioPidHeader: '' };
+  }
+  const isEng = (t) => /\b(eng|en|english)\b/i.test(`${t?.lang || ''} ${t?.label || ''}`);
+  const isTr = (t) => /\b(tur|tr|turkish)\b|t[uü]rk[cç]e/i.test(`${t?.lang || ''} ${t?.label || ''}`);
+  const isOrigUnd = (t) => /^und$/i.test(String(t?.lang || '').trim()) || /\boriginal\b/i.test(String(t?.label || ''));
+  const isRegionalNonEng = (t) => /\b(hin|hindi|tam|tamil|tel|telugu|mal|malayalam|kan|kannada|ben|bengali|urd|urdu|mar|marathi|pun|punjabi|guj|gujarati|ind|indonesian|tha|thai|vie|vietnamese)\b/i.test(`${t?.lang || ''} ${t?.label || ''}`);
+
+  const chosen = audioTracks.find(isTr) || audioTracks.find(isEng) || audioTracks.find(t => isOrigUnd(t) && !isRegionalNonEng(t));
+  if (!chosen) {
+    // Reject streams that ONLY contain Hindi/Tamil/Telugu/regional dubs with no English/Turkish/Original track
+    if (audioTracks.every(isRegionalNonEng)) {
+      return { rejected: true, audioPidHeader: '' };
+    }
+    return { rejected: false, audioPidHeader: '' };
+  }
+
+  const first = audioTracks[0];
+  const primaryPid = parseInt(first?.pid, 10) || 0;
+  const targetPid = parseInt(chosen?.pid, 10) || 0;
+  if (!primaryPid || !targetPid || primaryPid === targetPid) {
+    return { rejected: false, audioPidHeader: '' };
+  }
+  const dropPids = audioTracks
+    .map(t => parseInt(t?.pid, 10) || 0)
+    .filter(p => p > 0 && p !== targetPid);
+  return {
+    rejected: false,
+    audioPidHeader: `${primaryPid}:${targetPid}:${dropPids.join(',')}`
+  };
+}
+
 function normalizeVidsrcPayload(payload) {
   if (!payload || !payload.success || !payload.data) return null;
   const d = payload.data;
@@ -118,6 +151,10 @@ function normalizeVidsrcPayload(payload) {
     ? d.link
     : (Array.isArray(d.links) ? d.links.find(u => typeof u === 'string' && u.startsWith('http')) : '');
   if (!link) return null;
+
+  const audioTracks = Array.isArray(d.audioTracks) ? d.audioTracks : [];
+  const audioSel = pickVidsrcAudioSpec(audioTracks);
+  if (audioSel.rejected) return null;
 
   const subtitles = [];
   if (Array.isArray(d.subtitles)) {
@@ -134,13 +171,18 @@ function normalizeVidsrcPayload(payload) {
     }
   }
 
+  const headers = { Referer: `${VIDSRC_ORIGIN}/`, Origin: VIDSRC_ORIGIN };
+  if (audioSel.audioPidHeader) {
+    headers['X-Oulo-Audio-Pid'] = audioSel.audioPidHeader;
+  }
+
   return {
     masterUrl: link,
     streamType: 'hls',
-    headers: { Referer: `${VIDSRC_ORIGIN}/`, Origin: VIDSRC_ORIGIN },
+    headers,
     qualities: ['1080p'],
     subtitles,
-    audioTracks: Array.isArray(d.audioTracks) ? d.audioTracks : []
+    audioTracks
   };
 }
 

@@ -2635,10 +2635,12 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
         }
 
         const keepSignedQuery = !!(customHeaders && customHeaders['X-Oulo-Keep-Query'] === '1');
+        const hasAudioPidRemap = !!(customHeaders && customHeaders['X-Oulo-Audio-Pid']);
+        const effectiveForceProxy = forceProxySegments || hasAudioPidRemap;
 
         // Path 1: Probe CDN CORS once per origin (cached 15m) to let browsers fetch heavy .ts/.m4s directly
         let directAllowed = false;
-        if (STREAM_PROXY_DIRECT_SEGMENTS && !forceProxySegments) {
+        if (STREAM_PROXY_DIRECT_SEGMENTS && !effectiveForceProxy) {
           const sampleSegUrl = streamProxyHelper.extractFirstEligibleSegmentUrl(
             text,
             finalTargetUrl,
@@ -2660,8 +2662,8 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
           customHeaders,
           signLocalFn: signStreamProxy,
           directAllowed,
-          forceProxySegments,
-          workers: STREAM_PROXY_WORKERS,
+          forceProxySegments: effectiveForceProxy,
+          workers: hasAudioPidRemap ? [] : STREAM_PROXY_WORKERS,
           workerSecret: STREAM_PROXY_WORKER_SECRET
         });
 
@@ -2679,6 +2681,37 @@ app.get('/api/stream-proxy', proxyLimiter, async (req, res) => {
         res.setHeader('Cache-Control', 'public, max-age=180');
       }
       return res.end(buf);
+    }
+
+    // Zero-reencode MPEG-TS audio PID swap (selects English/Turkish track over Hindi/Tamil/Telugu on multi-audio TS streams)
+    const audioPidSpec = String(customHeaders?.['X-Oulo-Audio-Pid'] || '').trim();
+    if (audioPidSpec && upstream.stream && upstream.status === 200) {
+      const parts = audioPidSpec.split(':');
+      const primaryPid = parseInt(parts[0], 10) || 0;
+      const targetPid = parseInt(parts[1], 10) || 0;
+      const dropSet = new Set(String(parts[2] || '').split(',').map(x => parseInt(x, 10)).filter(n => n > 0 && n !== targetPid));
+      if (primaryPid > 0 && targetPid > 0 && primaryPid !== targetPid) {
+        const tsBuf = await collectNodeStream(upstream.stream, 25 * 1024 * 1024);
+        cleanupAbort();
+        if (tsBuf.length >= 188 && tsBuf[0] === 0x47) {
+          for (let i = 0; i + 188 <= tsBuf.length; i += 188) {
+            if (tsBuf[i] !== 0x47) continue;
+            const pid = ((tsBuf[i + 1] & 0x1F) << 8) | tsBuf[i + 2];
+            if (pid === targetPid) {
+              tsBuf[i + 1] = (tsBuf[i + 1] & 0xE0) | ((primaryPid >> 8) & 0x1F);
+              tsBuf[i + 2] = primaryPid & 0xFF;
+            } else if (dropSet.has(pid)) {
+              tsBuf[i + 1] = (tsBuf[i + 1] & 0xE0) | 0x1F;
+              tsBuf[i + 2] = 0xFF;
+            }
+          }
+        }
+        res.status(200);
+        res.setHeader('Content-Type', 'video/mp2t');
+        res.setHeader('Content-Length', String(tsBuf.length));
+        res.setHeader('Cache-Control', 'public, max-age=180');
+        return res.end(tsBuf);
+      }
     }
 
     // Binary stream (MP4, TS segment, AAC, etc.) with Keep-Alive connection reuse & zero-delay streaming
