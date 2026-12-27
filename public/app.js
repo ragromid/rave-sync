@@ -7238,12 +7238,34 @@
     return score;
   }
 
+  const ouloSearchResultCache = new Map(); // cacheKey -> { ts, releases }
+
+  function pickPreferredOuloReleaseIdx(releases, activeMagnet = '') {
+    if (!Array.isArray(releases) || !releases.length) return 0;
+    if (activeMagnet) {
+      const mIdx = releases.findIndex(r => r.magnet === activeMagnet);
+      if (mIdx >= 0) return mIdx;
+    }
+    const prefVoice = (localStorage.getItem('oulo_preferred_voice') || '').toLowerCase();
+    if (prefVoice) {
+      const vIdx = releases.findIndex(r => r.title.toLowerCase().includes(prefVoice));
+      if (vIdx >= 0) return vIdx;
+    }
+    return 0;
+  }
+
   async function searchOuloBalancerReleases(movie, signal) {
     const base = getLocalTorrentBaseUrl();
     const title = String(movie?.title || movie?.name || '').trim();
     const orig = String(movie?.original_title || movie?.original_name || '').trim();
     const year = String(movie?.year || movie?.release_date || movie?.first_air_date || '').slice(0, 4);
     const imdb = String(movie?.imdb_id || '').trim();
+
+    const cacheKey = `${imdb || title.toLowerCase()}|${year}`;
+    const cached = ouloSearchResultCache.get(cacheKey);
+    if (cached && (Date.now() - cached.ts) < 180000 && cached.releases.length) {
+      return cached.releases.map((r, idx) => ({ ...r, active: idx === 0 }));
+    }
 
     const fetchQuery = async (q, y, im) => {
       if (!q && !im) return [];
@@ -7297,7 +7319,7 @@
     const playable = deduped.filter(r => r._score > -5000);
     const finalItems = (playable.length ? playable : deduped).slice(0, 30);
 
-    return finalItems.map((r, idx) => {
+    const mapped = finalItems.map((r, idx) => {
       const metaParts = [r.size, `${r.seeders || 0} сидов`].filter(Boolean);
       return {
         title: `${r._voiceLabel} · ${r._ripTag}`,
@@ -7313,6 +7335,14 @@
         active: idx === 0
       };
     });
+    if (mapped.length) {
+      ouloSearchResultCache.set(cacheKey, { ts: Date.now(), releases: mapped });
+      if (ouloSearchResultCache.size > 30) {
+        const oldest = ouloSearchResultCache.keys().next().value;
+        if (oldest) ouloSearchResultCache.delete(oldest);
+      }
+    }
+    return mapped;
   }
 
   function extractTorrentEpisodeLabel(fileName, fallbackNum) {
@@ -7333,27 +7363,35 @@
 
   let moviePrewarmTimer = null;
   let lastPrewarmMovieKey = '';
+  let prewarmedMagnetUrl = '';
   function scheduleMovieTorrentPrewarm(movie) {
     clearTimeout(moviePrewarmTimer);
     if (!movie || state.tvMode || !localTorrentOnline) return;
     const key = `${movie.type || 'movie'}:${movie.id || ''}:${movie.imdb_id || ''}`;
     if (key === lastPrewarmMovieKey) return;
-    moviePrewarmTimer = setTimeout(() => {
+    moviePrewarmTimer = setTimeout(async () => {
       if (!localTorrentOnline || $('movieModal')?.classList.contains('hidden')) return;
       if (!state.selectedMovie || String(state.selectedMovie.id) !== String(movie.id)) return;
       lastPrewarmMovieKey = key;
-      const base = getLocalTorrentBaseUrl();
-      fetch(`${base}/api/prewarm`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imdb: movie.imdb_id || '',
-          q: movie.original_title || movie.title || '',
-          year: String(movie.year || '').slice(0, 4),
-          title: movie.title || '',
-          hintServer: window.location.origin
-        })
-      }).catch(() => {});
+      try {
+        // Use the EXACT same search + scorer + preferred-voice picker that "Watch" uses
+        const releases = await searchOuloBalancerReleases(movie);
+        if (!releases.length || $('movieModal')?.classList.contains('hidden')) return;
+        if (!state.selectedMovie || String(state.selectedMovie.id) !== String(movie.id)) return;
+        const chosen = releases[pickPreferredOuloReleaseIdx(releases)] || releases[0];
+        if (!chosen || !chosen.magnet) return;
+        prewarmedMagnetUrl = chosen.magnet;
+        const base = getLocalTorrentBaseUrl();
+        fetch(`${base}/api/prewarm`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            magnet: chosen.magnet,
+            title: movie.title || chosen.title || '',
+            hintServer: window.location.origin
+          })
+        }).catch(() => {});
+      } catch {}
     }, 450);
   }
 
@@ -7821,18 +7859,8 @@
         state.z01.qualities = {};
         state.z01.activeQuality = '';
 
-        let chosenIdx = 0;
         const activeMagnet = state.room?.media?.magnet || '';
-        if (activeMagnet) {
-          const mIdx = releases.findIndex(r => r.magnet === activeMagnet);
-          if (mIdx >= 0) chosenIdx = mIdx;
-        } else {
-          const prefVoice = (localStorage.getItem('oulo_preferred_voice') || '').toLowerCase();
-          if (prefVoice) {
-            const vIdx = releases.findIndex(r => r.title.toLowerCase().includes(prefVoice));
-            if (vIdx >= 0) chosenIdx = vIdx;
-          }
-        }
+        const chosenIdx = pickPreferredOuloReleaseIdx(releases, activeMagnet);
         state.z01.activeVoiceIdx = chosenIdx;
         renderZ01Panel();
 
