@@ -8278,42 +8278,264 @@
     return ytApiPromise;
   }
 
-  // ================= PLAYER SUBTITLES (WebVTT TRACKS + CC MENU + TR AUTO-SUBTITLES) =================
+  // ================= PLAYER SUBTITLES (WebVTT TRACKS + CUSTOM OVERLAY + POSITION + CC MENU) =================
   let currentSubList = [];
   let activeSubIndex = -1;
+  let boundSubTrack = null;
+  let subPreviewTimer = null;
+  let subNativeFsActive = false;
 
-  function clearPlayerSubtitles() {
-    currentSubList = [];
-    activeSubIndex = -1;
-    const video = $('mainVideo');
-    if (video) {
-      Array.from(video.querySelectorAll('track[data-oulo-sub]')).forEach(t => t.remove());
-      try {
-        for (let i = 0; i < video.textTracks.length; i++) {
-          video.textTracks[i].mode = 'disabled';
-        }
-      } catch {}
-    }
-    const menu = $('tvSubtitleMenu');
-    const btn = $('tvSubtitlesBtn');
-    if (menu) { menu.innerHTML = ''; menu.classList.add('hidden'); }
-    if (btn) { btn.classList.remove('active'); btn.classList.add('hidden'); }
-  }
+  const SUB_POS_DEFAULT = 10;
+  const SUB_POS_MIN = 2;
+  const SUB_POS_MAX = 45;
 
   let subOffsetSec = 0;
   let subSizePref = 'm';
   let subBgPref = 'box';
+  let subPosPct = SUB_POS_DEFAULT;
   try {
     subSizePref = localStorage.getItem('oulo_sub_size') || 'm';
     subBgPref = localStorage.getItem('oulo_sub_bg') || 'box';
+    const savedPos = Number(localStorage.getItem('oulo_sub_pos'));
+    if (Number.isFinite(savedPos)) {
+      subPosPct = Math.max(SUB_POS_MIN, Math.min(SUB_POS_MAX, Math.round(savedPos)));
+    }
   } catch {}
 
   function applySubtitleStylePrefs() {
     const sizeMap = { s: 'clamp(0.85rem, 1.7vw, 1.15rem)', m: 'clamp(1rem, 2.2vw, 1.45rem)', l: 'clamp(1.2rem, 2.8vw, 1.85rem)' };
     document.documentElement.style.setProperty('--oulo-sub-size', sizeMap[subSizePref] || sizeMap.m);
     document.documentElement.style.setProperty('--oulo-sub-bg', subBgPref === 'shadow' ? 'transparent' : 'rgba(6, 7, 10, 0.78)');
+    document.documentElement.style.setProperty('--oulo-sub-bottom', `${subPosPct}%`);
+    const overlay = $('ouloSubOverlay');
+    if (overlay) {
+      overlay.classList.toggle('sub-style-shadow', subBgPref === 'shadow');
+      overlay.classList.toggle('sub-style-box', subBgPref !== 'shadow');
+    }
   }
   applySubtitleStylePrefs();
+
+  function sanitizeSubCueNode(node, outFrag) {
+    if (!node) return;
+    if (node.nodeType === 3) {
+      const parts = String(node.nodeValue || '').split(/\r?\n/);
+      parts.forEach((p, idx) => {
+        if (idx > 0) outFrag.appendChild(document.createElement('br'));
+        if (p) outFrag.appendChild(document.createTextNode(p));
+      });
+      return;
+    }
+    if (node.nodeType === 1) {
+      const tag = node.nodeName.toUpperCase();
+      if (tag === 'BR') {
+        outFrag.appendChild(document.createElement('br'));
+        return;
+      }
+      if (tag === 'I' || tag === 'B' || tag === 'U' || tag === 'EM' || tag === 'STRONG') {
+        const el = document.createElement(tag.toLowerCase());
+        Array.from(node.childNodes).forEach(ch => sanitizeSubCueNode(ch, el));
+        outFrag.appendChild(el);
+        return;
+      }
+      Array.from(node.childNodes).forEach(ch => sanitizeSubCueNode(ch, outFrag));
+    }
+  }
+
+  function appendSanitizedCueContent(cue, targetEl) {
+    const frag = document.createDocumentFragment();
+    let usedHtml = false;
+    if (cue && typeof cue.getCueAsHTML === 'function') {
+      try {
+        const rawFrag = cue.getCueAsHTML();
+        if (rawFrag && rawFrag.childNodes && rawFrag.childNodes.length) {
+          Array.from(rawFrag.childNodes).forEach(ch => sanitizeSubCueNode(ch, frag));
+          usedHtml = true;
+        }
+      } catch {}
+    }
+    if (!usedHtml && cue && typeof cue.text === 'string') {
+      const cleaned = cue.text.replace(/<[^>]+>/g, '');
+      const parts = cleaned.split(/\r?\n/);
+      parts.forEach((p, idx) => {
+        if (idx > 0) frag.appendChild(document.createElement('br'));
+        if (p) frag.appendChild(document.createTextNode(p));
+      });
+    }
+    targetEl.appendChild(frag);
+  }
+
+  function clearSubtitleOverlay() {
+    if (subPreviewTimer) {
+      clearTimeout(subPreviewTimer);
+      subPreviewTimer = null;
+    }
+    const overlay = $('ouloSubOverlay');
+    if (overlay) {
+      overlay.innerHTML = '';
+      overlay.classList.remove('has-cues', 'is-preview');
+    }
+  }
+
+  function renderActiveSubtitleCues(forceTimeScan = false) {
+    const overlay = $('ouloSubOverlay');
+    const video = $('mainVideo');
+    if (!overlay) return;
+    if (subNativeFsActive || !video || activeSubIndex < 0 || !boundSubTrack) {
+      if (!overlay.classList.contains('is-preview')) {
+        overlay.innerHTML = '';
+        overlay.classList.remove('has-cues');
+      }
+      return;
+    }
+
+    let cuesToShow = [];
+    try {
+      if (!forceTimeScan && boundSubTrack.activeCues && boundSubTrack.activeCues.length) {
+        cuesToShow = Array.from(boundSubTrack.activeCues);
+      } else if (boundSubTrack.cues && boundSubTrack.cues.length) {
+        const now = Number(video.currentTime) || 0;
+        for (let i = 0; i < boundSubTrack.cues.length; i++) {
+          const c = boundSubTrack.cues[i];
+          if (now >= c.startTime && now <= c.endTime) {
+            cuesToShow.push(c);
+          }
+        }
+      }
+    } catch {}
+
+    if (!cuesToShow.length) {
+      if (!overlay.classList.contains('is-preview')) {
+        overlay.innerHTML = '';
+        overlay.classList.remove('has-cues');
+      }
+      return;
+    }
+
+    if (subPreviewTimer) {
+      clearTimeout(subPreviewTimer);
+      subPreviewTimer = null;
+    }
+    overlay.classList.remove('is-preview');
+    overlay.innerHTML = '';
+
+    const seen = new Set();
+    let rendered = 0;
+    cuesToShow.forEach((cue) => {
+      const key = String(cue.text || '').trim();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      const lineEl = document.createElement('div');
+      lineEl.className = 'oulo-sub-line';
+      const spanEl = document.createElement('span');
+      spanEl.className = 'oulo-sub-cue';
+      appendSanitizedCueContent(cue, spanEl);
+      if (spanEl.textContent && spanEl.textContent.trim()) {
+        lineEl.appendChild(spanEl);
+        overlay.appendChild(lineEl);
+        rendered++;
+      }
+    });
+    overlay.classList.toggle('has-cues', rendered > 0);
+  }
+
+  function showSubtitlePositionPreview() {
+    const overlay = $('ouloSubOverlay');
+    if (!overlay) return;
+    // If real cues are already visible on screen, moving --oulo-sub-bottom shifts them live!
+    if (overlay.classList.contains('has-cues') && !overlay.classList.contains('is-preview')) {
+      return;
+    }
+    const sampleText = OULO_LANG === 'tr'
+      ? `Altyazı konumu · ${subPosPct}%`
+      : (OULO_LANG === 'de'
+        ? `Untertitel-Position · ${subPosPct}%`
+        : (OULO_LANG === 'en'
+          ? `Subtitle position · ${subPosPct}%`
+          : `Позиция субтитров · ${subPosPct}%`));
+    overlay.innerHTML = '';
+    const lineEl = document.createElement('div');
+    lineEl.className = 'oulo-sub-line';
+    const spanEl = document.createElement('span');
+    spanEl.className = 'oulo-sub-cue';
+    spanEl.textContent = sampleText;
+    lineEl.appendChild(spanEl);
+    overlay.appendChild(lineEl);
+    overlay.classList.add('has-cues', 'is-preview');
+    if (subPreviewTimer) clearTimeout(subPreviewTimer);
+    subPreviewTimer = setTimeout(() => {
+      subPreviewTimer = null;
+      overlay.classList.remove('is-preview');
+      renderActiveSubtitleCues(false);
+    }, 2200);
+  }
+
+  function setSubtitlePositionPct(nextPct, showPreview = true) {
+    const clamped = Math.max(SUB_POS_MIN, Math.min(SUB_POS_MAX, Math.round(Number(nextPct) || SUB_POS_DEFAULT)));
+    subPosPct = clamped;
+    try { localStorage.setItem('oulo_sub_pos', String(subPosPct)); } catch {}
+    applySubtitleStylePrefs();
+    const valEl = $('tvSubPosVal');
+    if (valEl) valEl.textContent = `${subPosPct}%`;
+    const sliderEl = $('tvSubPosSlider');
+    if (sliderEl && Number(sliderEl.value) !== subPosPct) {
+      sliderEl.value = String(subPosPct);
+    }
+    if (showPreview) showSubtitlePositionPreview();
+  }
+
+  function detachBoundSubTrack() {
+    if (boundSubTrack) {
+      try { boundSubTrack.oncuechange = null; } catch {}
+      boundSubTrack = null;
+    }
+  }
+
+  // Keep custom subtitle overlay in sync on seek / native iOS video fullscreen transitions
+  (() => {
+    const video = $('mainVideo');
+    if (!video || video._ouloSubEventsBound) return;
+    video._ouloSubEventsBound = true;
+    video.addEventListener('seeked', () => renderActiveSubtitleCues(true));
+    video.addEventListener('emptied', () => clearSubtitleOverlay());
+    video.addEventListener('webkitbeginfullscreen', () => {
+      subNativeFsActive = true;
+      clearSubtitleOverlay();
+      if (boundSubTrack) {
+        try { boundSubTrack.mode = 'showing'; } catch {}
+      }
+    });
+    video.addEventListener('webkitendfullscreen', () => {
+      subNativeFsActive = false;
+      if (boundSubTrack) {
+        try { boundSubTrack.mode = 'hidden'; } catch {}
+        renderActiveSubtitleCues(true);
+      }
+    });
+  })();
+
+  function clearPlayerSubtitles() {
+    currentSubList = [];
+    activeSubIndex = -1;
+    detachBoundSubTrack();
+    clearSubtitleOverlay();
+    const video = $('mainVideo');
+    if (video) {
+      Array.from(video.querySelectorAll('track[data-oulo-sub]')).forEach(t => t.remove());
+      try {
+        for (let i = 0; i < video.textTracks.length; i++) {
+          if (video.textTracks[i].kind !== 'metadata') {
+            video.textTracks[i].mode = 'disabled';
+          }
+        }
+      } catch {}
+    }
+    const menu = $('tvSubtitleMenu');
+    const btn = $('tvSubtitlesBtn');
+    const wrap = $('playerWrapper');
+    if (menu) { menu.innerHTML = ''; menu.classList.add('hidden'); }
+    if (btn) { btn.classList.remove('active'); btn.classList.add('hidden'); }
+    if (wrap) wrap.classList.remove('sub-menu-open');
+  }
 
   function applySubtitleTimingOffset(track, offsetSec) {
     if (!track || !track.cues) return;
@@ -8340,6 +8562,7 @@
     const activeEl = trackEls[activeSubIndex];
     if (activeEl && activeEl.track) {
       applySubtitleTimingOffset(activeEl.track, subOffsetSec);
+      renderActiveSubtitleCues(true);
     }
   }
 
@@ -8352,25 +8575,39 @@
 
     const safeIdx = (idx >= 0 && idx < currentSubList.length) ? idx : -1;
     activeSubIndex = safeIdx;
+    detachBoundSubTrack();
 
     const trackEls = Array.from(video.querySelectorAll('track[data-oulo-sub]'));
     trackEls.forEach((trEl, i) => {
       if (trEl.track) {
-        trEl.track.mode = (i === safeIdx) ? 'showing' : 'disabled';
-        if (i === safeIdx && subOffsetSec !== 0) {
-          applySubtitleTimingOffset(trEl.track, subOffsetSec);
+        if (i === safeIdx) {
+          trEl.track.mode = subNativeFsActive ? 'showing' : 'hidden';
+          boundSubTrack = trEl.track;
+          boundSubTrack.oncuechange = () => renderActiveSubtitleCues(false);
+          if (subOffsetSec !== 0) {
+            applySubtitleTimingOffset(trEl.track, subOffsetSec);
+          }
+        } else {
+          trEl.track.mode = 'disabled';
         }
       }
     });
-    // Also ensure any other browser/HLS native textTracks stay disabled to prevent double captions
+    // Also ensure any other browser/HLS native caption/subtitle textTracks stay disabled to prevent double captions (preserve metadata tracks!)
     try {
       const ownedTracks = new Set(trackEls.map(t => t.track));
       for (let i = 0; i < video.textTracks.length; i++) {
-        if (!ownedTracks.has(video.textTracks[i])) {
-          video.textTracks[i].mode = 'disabled';
+        const tt = video.textTracks[i];
+        if (!ownedTracks.has(tt) && tt.kind !== 'metadata') {
+          tt.mode = 'disabled';
         }
       }
     } catch {}
+
+    if (safeIdx < 0) {
+      clearSubtitleOverlay();
+    } else {
+      renderActiveSubtitleCues(true);
+    }
 
     if (btn) btn.classList.toggle('active', safeIdx >= 0);
     if (lbl) {
@@ -8388,13 +8625,18 @@
     }
   }
 
+  function closeSubtitleMenu() {
+    $('tvSubtitleMenu')?.classList.add('hidden');
+    $('playerWrapper')?.classList.remove('sub-menu-open');
+  }
+
   function renderSubtitleMenu() {
     const menu = $('tvSubtitleMenu');
     const btn = $('tvSubtitlesBtn');
     if (!menu || !btn) return;
     if (!currentSubList.length) {
       btn.classList.add('hidden');
-      menu.classList.add('hidden');
+      closeSubtitleMenu();
       return;
     }
     btn.classList.remove('hidden');
@@ -8409,7 +8651,7 @@
     offBtn.onclick = (e) => {
       e.stopPropagation();
       selectPlayerSubtitle(-1, true);
-      menu.classList.add('hidden');
+      closeSubtitleMenu();
     };
     menu.appendChild(offBtn);
 
@@ -8422,12 +8664,12 @@
       b.onclick = (e) => {
         e.stopPropagation();
         selectPlayerSubtitle(idx, true);
-        menu.classList.add('hidden');
+        closeSubtitleMenu();
       };
       menu.appendChild(b);
     });
 
-    // Timing Offset (±0.5s), Size (S/M/L), and Background controls (no dual subtitles)
+    // Timing Offset (±0.5s), Size (S/M/L), Background, and Vertical Position (Up / Down + slider)
     const ctrlWrap = document.createElement('div');
     ctrlWrap.className = 'tv-sub-controls';
     ctrlWrap.onclick = (e) => e.stopPropagation();
@@ -8449,6 +8691,17 @@
           <button type="button" class="tv-sub-mini-btn ${subSizePref === 'l' ? 'active' : ''}" data-sub-size="l">L</button>
           <button type="button" class="tv-sub-mini-btn ${subBgPref === 'box' ? 'active' : ''}" data-sub-bg="toggle">Фон</button>
         </div>
+      </div>
+      <div class="tv-sub-ctrl-row">
+        <span>Позиция</span>
+        <div class="tv-sub-ctrl-btns">
+          <button type="button" class="tv-sub-mini-btn" data-sub-pos-delta="-2" title="Опустить субтитры" aria-label="Опустить субтитры">↓</button>
+          <button type="button" class="tv-sub-mini-btn" data-sub-pos-reset="1" id="tvSubPosVal" title="Сбросить позицию">${subPosPct}%</button>
+          <button type="button" class="tv-sub-mini-btn" data-sub-pos-delta="2" title="Поднять субтитры" aria-label="Поднять субтитры">↑</button>
+        </div>
+      </div>
+      <div class="tv-sub-ctrl-row tv-sub-pos-slider-row">
+        <input type="range" class="tv-sub-pos-slider" id="tvSubPosSlider" min="${SUB_POS_MIN}" max="${SUB_POS_MAX}" step="1" value="${subPosPct}" aria-label="Позиция субтитров" />
       </div>
     `;
     ctrlWrap.querySelectorAll('[data-sub-delta]').forEach(el => {
@@ -8479,6 +8732,22 @@
       applySubtitleStylePrefs();
       renderSubtitleMenu();
     });
+    ctrlWrap.querySelectorAll('[data-sub-pos-delta]').forEach(el => {
+      el.addEventListener('click', () => {
+        setSubtitlePositionPct(subPosPct + Number(el.dataset.subPosDelta), true);
+      });
+    });
+    ctrlWrap.querySelector('[data-sub-pos-reset]')?.addEventListener('click', () => {
+      setSubtitlePositionPct(SUB_POS_DEFAULT, true);
+    });
+    const posSlider = ctrlWrap.querySelector('#tvSubPosSlider');
+    if (posSlider) {
+      posSlider.addEventListener('input', (e) => {
+        e.stopPropagation();
+        setSubtitlePositionPct(Number(posSlider.value), true);
+      });
+      posSlider.addEventListener('pointerdown', (e) => e.stopPropagation());
+    }
     menu.appendChild(ctrlWrap);
   }
 
@@ -8500,8 +8769,11 @@
       tr.srclang = (s.lang || 'en').split('-')[0];
       tr.src = s.url;
       tr.addEventListener('load', () => {
-        if (idx === activeSubIndex && subOffsetSec !== 0) {
-          applySubtitleTimingOffset(tr.track, subOffsetSec);
+        if (idx === activeSubIndex) {
+          if (subOffsetSec !== 0) {
+            applySubtitleTimingOffset(tr.track, subOffsetSec);
+          }
+          renderActiveSubtitleCues(true);
         }
       });
       video.appendChild(tr);
@@ -8580,7 +8852,9 @@
     $('tvSpeedMenu')?.classList.add('hidden');
     const menu = $('tvSubtitleMenu');
     if (!menu || !currentSubList.length) return;
-    menu.classList.toggle('hidden');
+    const willOpen = menu.classList.contains('hidden');
+    menu.classList.toggle('hidden', !willOpen);
+    $('playerWrapper')?.classList.toggle('sub-menu-open', willOpen);
     wakeTvOsd(false);
   });
 
@@ -8676,7 +8950,7 @@
   renderTvSpeedMenu();
   $('tvSpeedBtn')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    $('tvSubtitleMenu')?.classList.add('hidden');
+    closeSubtitleMenu();
     const menu = $('tvSpeedMenu');
     if (!menu) return;
     if (menu.classList.contains('hidden')) renderTvSpeedMenu();
@@ -8687,7 +8961,7 @@
   document.addEventListener('click', (e) => {
     const menu = $('tvSubtitleMenu');
     if (menu && !menu.classList.contains('hidden') && !e.target.closest('.tv-sub-wrap')) {
-      menu.classList.add('hidden');
+      closeSubtitleMenu();
     }
     const speedMenu = $('tvSpeedMenu');
     if (speedMenu && !speedMenu.classList.contains('hidden') && !e.target.closest('.tv-speed-wrap')) {
@@ -9728,7 +10002,10 @@
     const wrap = $('playerWrapper');
     if (osd) osd.classList.add('osd-faded');
     if (fsTop) fsTop.classList.add('osd-faded');
-    if (wrap && !mainVideo.paused) wrap.classList.add('osd-idle');
+    if (wrap) {
+      wrap.classList.remove('osd-visible');
+      if (!mainVideo.paused) wrap.classList.add('osd-idle');
+    }
     if (state.tvMode && typeof hideTvFocusVisuals === 'function') {
       hideTvFocusVisuals();
     }
@@ -9743,11 +10020,17 @@
     if (wasHiddenOrFaded) {
       osd.classList.remove('hidden', 'osd-faded');
       if (fsTop) fsTop.classList.remove('osd-faded');
-      if (wrap) wrap.classList.remove('osd-idle');
+      if (wrap) {
+        wrap.classList.remove('osd-idle');
+        wrap.classList.add('osd-visible');
+      }
       updateTvOsdUi(true);
     } else {
       if (fsTop) fsTop.classList.remove('osd-faded');
-      if (wrap && wrap.classList.contains('osd-idle')) wrap.classList.remove('osd-idle');
+      if (wrap) {
+        if (wrap.classList.contains('osd-idle')) wrap.classList.remove('osd-idle');
+        wrap.classList.add('osd-visible');
+      }
       updateTvOsdUi(false);
     }
     clearTimeout(tvOsdHideTimer);
@@ -9767,6 +10050,8 @@
     const isIosFs = document.body.classList.contains('ios-video-fullscreen');
     tvOsdHideTimer = setTimeout(() => {
       if (mainVideo.paused) return;
+      if ($('tvSubtitleMenu') && !$('tvSubtitleMenu').classList.contains('hidden')) return;
+      if ($('tvSpeedMenu') && !$('tvSpeedMenu').classList.contains('hidden')) return;
       if (state.tvMode && osd.contains(document.activeElement)) {
         try { document.activeElement.blur(); } catch {}
       }
@@ -10387,6 +10672,7 @@
         try {
           $('tvPlayerOsd')?.classList.add('osd-faded');
           $('tvFsTopBar')?.classList.add('osd-faded');
+          $('playerWrapper')?.classList.remove('osd-visible');
         } catch {}
       }
       requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));

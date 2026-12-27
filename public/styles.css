@@ -8965,9 +8965,9 @@ video::cue {
   position: absolute;
   right: 0;
   bottom: calc(100% + 10px);
-  min-width: 196px;
-  max-width: 260px;
-  max-height: 240px;
+  min-width: 218px;
+  max-width: 274px;
+  max-height: 340px;
   overflow-y: auto;
   padding: 6px;
   border-radius: 12px;
@@ -9652,6 +9652,94 @@ video::cue {
   border-color: rgba(var(--accent-rgb), 0.5);
   color: #8bffc2;
 }
+.tv-sub-pos-slider-row {
+  padding-top: 2px;
+}
+.tv-sub-pos-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  outline: none;
+  cursor: pointer;
+}
+.tv-sub-pos-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid var(--scene-accent, #22c55e);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  cursor: pointer;
+}
+.tv-sub-pos-slider::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid var(--scene-accent, #22c55e);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  cursor: pointer;
+}
+
+/* Custom Crisp Subtitle Overlay (sits above #mainVideo Edge-Blend mask, below #tvPlayerOsd) */
+.oulo-sub-overlay {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  bottom: var(--oulo-sub-bottom, 10%);
+  z-index: 16;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  text-align: center;
+  opacity: 0;
+  transition: bottom 0.22s ease, opacity 0.12s ease;
+}
+.oulo-sub-overlay.has-cues {
+  opacity: 1;
+}
+/* Gently lift subtitles above the player bar when OSD is visible and CC menu is closed */
+.player-wrapper.osd-visible:not(.sub-menu-open) .oulo-sub-overlay {
+  bottom: max(var(--oulo-sub-bottom, 10%), min(88px, 19%));
+}
+.oulo-sub-line {
+  max-width: min(92%, 860px);
+  line-height: 1.38;
+}
+.oulo-sub-cue {
+  display: inline;
+  padding: 0.14em 0.48em;
+  border-radius: 6px;
+  background: var(--oulo-sub-bg, rgba(6, 7, 10, 0.78));
+  color: #f7f8fa;
+  font-family: 'Onest', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans', Arial, sans-serif;
+  font-size: var(--oulo-sub-size, clamp(1rem, 2.2vw, 1.45rem));
+  font-weight: 600;
+  letter-spacing: 0.005em;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.oulo-sub-overlay.sub-style-shadow .oulo-sub-cue {
+  background: transparent;
+  padding: 0.04em 0.2em;
+  text-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.98),
+    0 0 10px rgba(0, 0, 0, 0.92),
+    0 1px 2px rgba(0, 0, 0, 1);
+}
+.oulo-sub-overlay.is-preview .oulo-sub-cue {
+  border: 1px dashed rgba(255, 255, 255, 0.28);
+}
+
 video::cue {
   font-size: var(--oulo-sub-size, clamp(1rem, 2.2vw, 1.45rem));
   background-color: var(--oulo-sub-bg, rgba(6, 7, 10, 0.78));

@@ -34,11 +34,11 @@
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_247" />
+  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_248" />
   <link rel="preload" as="script" href="/socket.io/socket.io.js" />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_247" />
+  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_248" />
 </head>
 <body>
   <!-- Full-Viewport Seamless Ambient Lighting Canvas (EMA low-pass blurred 160x90 — zero clipping edges) -->
@@ -557,6 +557,9 @@
                 <button id="unmuteSyncBtn" class="unmute-sync-btn hidden" type="button">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg> Звук выключен браузером — нажмите, чтобы включить
                 </button>
+
+                <!-- Custom Crisp Subtitle Overlay (above Edge-Blend mask, user-adjustable vertical position) -->
+                <div id="ouloSubOverlay" class="oulo-sub-overlay" aria-live="polite" aria-atomic="true"></div>
 
                 <!-- On-video floating chat messages overlay -->
                 <div id="videoChatOverlay" class="video-chat-overlay"></div>
@@ -2740,7 +2743,7 @@
           typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.closest === 'function' &&
           typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
-      var v = '20261217_oulo_247';
+      var v = '20261217_oulo_248';
       function loadSeq(src) {
         var el = document.createElement('script');
         el.src = src;
