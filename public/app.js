@@ -5558,6 +5558,9 @@
             backdropEl.style.backgroundImage = dCss;
             backdropEl.style.setProperty('--modal-bg-desktop', dCss);
           }
+          if (!$('movieModal')?.classList.contains('hidden') && !isMovieUnavailable(det.movie)) {
+            scheduleMovieTorrentPrewarm(det.movie);
+          }
           if (!isMovieUnavailable(det.movie)) {
             checkMovieSourcesAvailable(det.movie).then(ok => {
               if (!ok && state.selectedMovie && String(state.selectedMovie.id) === String(det.movie.id)) {
@@ -7328,6 +7331,32 @@
     return { season: 0, episode: fallbackNum, label: `${fallbackNum < 10 ? '0' + fallbackNum : fallbackNum} серия` };
   }
 
+  let moviePrewarmTimer = null;
+  let lastPrewarmMovieKey = '';
+  function scheduleMovieTorrentPrewarm(movie) {
+    clearTimeout(moviePrewarmTimer);
+    if (!movie || state.tvMode || !localTorrentOnline) return;
+    const key = `${movie.type || 'movie'}:${movie.id || ''}:${movie.imdb_id || ''}`;
+    if (key === lastPrewarmMovieKey) return;
+    moviePrewarmTimer = setTimeout(() => {
+      if (!localTorrentOnline || $('movieModal')?.classList.contains('hidden')) return;
+      if (!state.selectedMovie || String(state.selectedMovie.id) !== String(movie.id)) return;
+      lastPrewarmMovieKey = key;
+      const base = getLocalTorrentBaseUrl();
+      fetch(`${base}/api/prewarm`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imdb: movie.imdb_id || '',
+          q: movie.original_title || movie.title || '',
+          year: String(movie.year || '').slice(0, 4),
+          title: movie.title || '',
+          hintServer: window.location.origin
+        })
+      }).catch(() => {});
+    }, 450);
+  }
+
   async function openOuloBalancerRelease(releaseIdx, broadcastToRoom = true) {
     const rel = state.z01.voices[releaseIdx];
     if (!rel || !rel.magnet) return;
@@ -7345,7 +7374,8 @@
         signal,
         body: JSON.stringify({
           magnet: rel.magnet,
-          title: state.z01.movie?.title || rel.fullTitle || rel.title
+          title: state.z01.movie?.title || rel.fullTitle || rel.title,
+          hintServer: window.location.origin
         })
       });
       if (isZ01Stale(seq)) return;
@@ -7523,7 +7553,7 @@
     const res = await fetch(`${base}/api/open`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ magnet: cleanMagnet, title })
+      body: JSON.stringify({ magnet: cleanMagnet, title, hintServer: window.location.origin })
     });
     const data = await res.json();
     if (!res.ok || !data.ok) {

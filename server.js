@@ -2071,6 +2071,158 @@ app.get('/api/catalog/logo', async (req, res) => {
   }
 });
 
+// ================= P2P TORRENT METADATA & FAST-PEER HINT CACHE (ZERO VIDEO BYTES ON VPS) =================
+const TORRENT_HINTS_FILE = path.join(process.env.OULO_DATA_DIR ? path.resolve(process.env.OULO_DATA_DIR) : path.join(__dirname, 'data'), 'torrent-hints.json');
+const MAX_TORRENT_HINTS = 1500;
+const MAX_TORRENT_META_BYTES = 384 * 1024; // 384 KB max .torrent info/metainfo blob
+const TORRENT_PEER_TTL_MS = 24 * 60 * 60 * 1000; // 24h
+const TORRENT_META_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30d
+const torrentHintCache = new Map(); // infoHash (40 hex) -> { torrentBase64, peers: [{ addr, seenAt }], updatedAt }
+let torrentHintsSaveTimer = null;
+
+function isValidPublicPeerAddr(raw) {
+  const s = String(raw || '').trim();
+  const m = s.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{2,5})$/);
+  if (!m) return '';
+  const a = Number(m[1]), b = Number(m[2]), c = Number(m[3]), d = Number(m[4]), port = Number(m[5]);
+  if (a > 255 || b > 255 || c > 255 || d > 255 || port < 1024 || port > 65535) return '';
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return '';
+  if (a === 169 && b === 254) return '';
+  if (a === 172 && b >= 16 && b <= 31) return '';
+  if (a === 192 && b === 168) return '';
+  if (a === 100 && b >= 64 && b <= 127) return '';
+  return `${a}.${b}.${c}.${d}:${port}`;
+}
+
+function loadTorrentHintsFromDisk() {
+  try {
+    if (!fs.existsSync(TORRENT_HINTS_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(TORRENT_HINTS_FILE, 'utf8'));
+    if (!raw || typeof raw !== 'object') return;
+    const now = Date.now();
+    for (const [hash, entry] of Object.entries(raw)) {
+      if (!/^[a-f0-9]{40}$/.test(hash) || !entry || typeof entry !== 'object') continue;
+      if (now - (Number(entry.updatedAt) || 0) > TORRENT_META_TTL_MS) continue;
+      const peers = Array.isArray(entry.peers)
+        ? entry.peers
+            .filter(p => p && isValidPublicPeerAddr(p.addr) && (now - (Number(p.seenAt) || 0) <= TORRENT_PEER_TTL_MS))
+            .slice(0, 40)
+        : [];
+      const tb64 = typeof entry.torrentBase64 === 'string' && entry.torrentBase64.length <= 540000 ? entry.torrentBase64 : '';
+      if (!tb64 && !peers.length) continue;
+      torrentHintCache.set(hash, {
+        torrentBase64: tb64,
+        peers,
+        updatedAt: Number(entry.updatedAt) || now
+      });
+    }
+  } catch {}
+}
+loadTorrentHintsFromDisk();
+
+function scheduleSaveTorrentHints() {
+  if (torrentHintsSaveTimer) return;
+  torrentHintsSaveTimer = setTimeout(() => {
+    torrentHintsSaveTimer = null;
+    try {
+      const obj = {};
+      for (const [k, v] of torrentHintCache.entries()) obj[k] = v;
+      const tmp = TORRENT_HINTS_FILE + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(obj), 'utf8');
+      fs.renameSync(tmp, TORRENT_HINTS_FILE);
+    } catch {}
+  }, 5000);
+}
+
+const torrentHintWriteLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 45 });
+
+app.get('/api/torrents/hint/:infoHash', (req, res) => {
+  const hash = String(req.params.infoHash || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{40}$/.test(hash)) {
+    return res.status(400).json({ error: 'Invalid infoHash' });
+  }
+  const entry = torrentHintCache.get(hash);
+  if (!entry) {
+    return res.status(404).json({ ok: false });
+  }
+  const now = Date.now();
+  const freshPeers = (entry.peers || [])
+    .filter(p => now - (p.seenAt || 0) <= TORRENT_PEER_TTL_MS)
+    .sort((a, b) => (b.seenAt || 0) - (a.seenAt || 0))
+    .slice(0, 35)
+    .map(p => p.addr);
+  if (!entry.torrentBase64 && !freshPeers.length) {
+    torrentHintCache.delete(hash);
+    return res.status(404).json({ ok: false });
+  }
+  // LRU refresh
+  torrentHintCache.delete(hash);
+  torrentHintCache.set(hash, { ...entry, peers: entry.peers.filter(p => now - (p.seenAt || 0) <= TORRENT_PEER_TTL_MS) });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    ok: true,
+    infoHash: hash,
+    torrentBase64: entry.torrentBase64 || '',
+    peers: freshPeers,
+    updatedAt: entry.updatedAt
+  });
+});
+
+app.post('/api/torrents/hint/:infoHash', torrentHintWriteLimiter, (req, res) => {
+  const hash = String(req.params.infoHash || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{40}$/.test(hash)) {
+    return res.status(400).json({ error: 'Invalid infoHash' });
+  }
+  const body = req.body || {};
+  const now = Date.now();
+  const prev = torrentHintCache.get(hash) || { torrentBase64: '', peers: [], updatedAt: now };
+
+  let nextTorrentB64 = prev.torrentBase64 || '';
+  if (typeof body.torrentBase64 === 'string' && body.torrentBase64.length > 0 && body.torrentBase64.length <= 540000) {
+    try {
+      const buf = Buffer.from(body.torrentBase64, 'base64');
+      if (buf.length >= 24 && buf.length <= MAX_TORRENT_META_BYTES && buf[0] === 0x64 && buf[buf.length - 1] === 0x65) {
+        nextTorrentB64 = body.torrentBase64;
+      }
+    } catch {}
+  }
+
+  const peerMap = new Map();
+  for (const p of (prev.peers || [])) {
+    if (p && p.addr && now - (p.seenAt || 0) <= TORRENT_PEER_TTL_MS) {
+      peerMap.set(p.addr, p.seenAt);
+    }
+  }
+  if (Array.isArray(body.peers)) {
+    for (const rawAddr of body.peers.slice(0, 50)) {
+      const cleanAddr = isValidPublicPeerAddr(rawAddr);
+      if (cleanAddr) peerMap.set(cleanAddr, now);
+    }
+  }
+  const mergedPeers = Array.from(peerMap.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 40)
+    .map(([addr, seenAt]) => ({ addr, seenAt }));
+
+  if (!nextTorrentB64 && !mergedPeers.length) {
+    return res.status(400).json({ error: 'Nothing valid to cache' });
+  }
+
+  torrentHintCache.delete(hash);
+  torrentHintCache.set(hash, {
+    torrentBase64: nextTorrentB64,
+    peers: mergedPeers,
+    updatedAt: now
+  });
+  while (torrentHintCache.size > MAX_TORRENT_HINTS) {
+    const oldestKey = torrentHintCache.keys().next().value;
+    if (!oldestKey) break;
+    torrentHintCache.delete(oldestKey);
+  }
+  scheduleSaveTorrentHints();
+  res.json({ ok: true, infoHash: hash, hasMeta: !!nextTorrentB64, peerCount: mergedPeers.length });
+});
+
 app.post('/api/z01/sources', async (req, res) => {
   try {
     const { movie, lang = 'ru' } = req.body || {};
