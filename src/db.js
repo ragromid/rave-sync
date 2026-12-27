@@ -28,6 +28,33 @@ function normalizeUserLang(raw, fallback = '') {
   const s = String(raw || '').trim().toLowerCase();
   return PROFILE_LANGS.includes(s) ? s : fallback;
 }
+const PERSONAL_ROOM_RESERVED_SLUGS = new Set([
+  'admin', 'api', 'auth', 'login', 'logout', 'register', 'rooms', 'room',
+  'explore', 'friends', 'saved', 'notifications', 'download', 'downloads',
+  'tv', 'pro', 'premium', 'settings', 'profile', 'oulo', 'support', 'help',
+  'status', 'public', 'static', 'assets', 'socket', 'tr', 'de', 'en', 'ru',
+  'personal', 'create', 'join', 'leave', 'new', 'live', 'watch', 'movie', 'series'
+]);
+function normalizePersonalRoomSlug(raw) {
+  const clean = String(raw || '').trim().toLowerCase().replace(/^\/+/, '').replace(/^room\//, '');
+  if (!/^[a-z0-9][a-z0-9_-]{1,22}[a-z0-9]$/.test(clean)) return '';
+  if (PERSONAL_ROOM_RESERVED_SLUGS.has(clean)) return '';
+  return clean;
+}
+function sanitizePersonalRoom(raw, fallbackDisplayName = '') {
+  if (!raw || typeof raw !== 'object') return null;
+  const slug = normalizePersonalRoomSlug(raw.slug);
+  if (!slug) return null;
+  const fallbackName = fallbackDisplayName ? `Кинозал ${fallbackDisplayName}` : `Кинозал ${slug}`;
+  const name = sanitizeStatusText(raw.name, 60) || fallbackName;
+  return {
+    slug,
+    name,
+    isPublic: !!raw.isPublic,
+    hostOnlyControl: !!raw.hostOnlyControl,
+    updatedAt: Number(raw.updatedAt) || Date.now()
+  };
+}
 const PROFILE_NAME_STYLES = ['default', 'gradient', 'glow', 'gold', 'mono'];
 const PROFILE_CARD_STYLES = ['obsidian', 'holo', 'foil', 'liquid', 'pearl', 'cosmos', 'gold', 'aurora', 'minimal', 'prism', 'neon', 'cinema', 'glass'];
 const PROFILE_BANNER_POSITIONS = ['top', 'center', 'bottom'];
@@ -254,6 +281,7 @@ function mergeUserRecord(a, b) {
     isAdmin: newer.isAdmin !== undefined ? newer.isAdmin : !!older.isAdmin,
     plan: newer.plan !== undefined ? newer.plan : (older.plan || 'free'),
     premiumUntil: newer.premiumUntil !== undefined ? newer.premiumUntil : (older.premiumUntil || null),
+    personalRoom: newer.personalRoom !== undefined ? newer.personalRoom : (older.personalRoom || null),
     sessions: latestSessions.slice(-15),
     sessionsUpdatedAt: Math.max(sessTimeA, sessTimeB),
     sessionsRevokedBefore: Math.max(Number(a.sessionsRevokedBefore) || 0, Number(b.sessionsRevokedBefore) || 0),
@@ -988,6 +1016,7 @@ function publicUser(u) {
     plan: isPrem ? 'premium' : 'free',
     isPremium: isPrem,
     premiumUntil: u.premiumUntil || null,
+    personalRoom: isPrem ? sanitizePersonalRoom(u.personalRoom, u.displayName || u.username) : null,
     settings: u.settings || { proxyMode: 'auto' },
     stats: {
       ...stats,
@@ -1115,6 +1144,77 @@ function loginUser({ username, password }, deviceMeta = null) {
 function getUserById(id) {
   const u = db.users.find(x => x.id === id);
   return publicUser(u);
+}
+
+function getUserByPersonalRoomSlug(rawSlug) {
+  const slug = normalizePersonalRoomSlug(rawSlug);
+  if (!slug) return null;
+  const u = db.users.find(x => x && isUserPremium(x) && x.personalRoom && normalizePersonalRoomSlug(x.personalRoom.slug) === slug);
+  return u ? publicUser(u) : null;
+}
+
+function suggestPersonalRoomSlug(u) {
+  if (!u) return '';
+  const baseRaw = String(u.username || u.displayName || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '')
+    .slice(0, 20);
+  const candidates = [];
+  if (baseRaw.length >= 3) candidates.push(baseRaw);
+  if (baseRaw.length >= 2) candidates.push(`${baseRaw}-hall`, `${baseRaw}-tv`);
+  for (let i = 1; i <= 9; i++) {
+    candidates.push(`${baseRaw || 'cinema'}${i}`);
+  }
+  for (const c of candidates) {
+    const clean = normalizePersonalRoomSlug(c);
+    if (!clean) continue;
+    const taken = db.users.some(x => x && x.id !== u.id && x.personalRoom && normalizePersonalRoomSlug(x.personalRoom.slug) === clean);
+    if (!taken) return clean;
+  }
+  return '';
+}
+
+function updatePersonalRoom(userId, payload = {}) {
+  const u = db.users.find(x => x.id === userId);
+  if (!u) throw new Error('Пользователь не найден');
+  if (!isUserPremium(u)) {
+    const err = new Error('Личная постоянная комната доступна по подписке oulo PRO');
+    err.code = 'PREMIUM_REQUIRED';
+    throw err;
+  }
+  const slug = normalizePersonalRoomSlug(payload.slug);
+  if (!slug) {
+    throw new Error('Адрес комнаты: 3–24 символа (латиница, цифры, - и _), без служебных слов');
+  }
+  const conflict = db.users.find(
+    x => x && x.id !== u.id && x.personalRoom && normalizePersonalRoomSlug(x.personalRoom.slug) === slug
+  );
+  if (conflict) {
+    throw new Error('Этот адрес комнаты уже занят');
+  }
+  const prevSlug = u.personalRoom ? normalizePersonalRoomSlug(u.personalRoom.slug) : '';
+  const cleanName = sanitizeStatusText(payload.name, 60) || `Кинозал ${u.displayName || u.username}`;
+  u.personalRoom = {
+    slug,
+    name: cleanName,
+    isPublic: !!payload.isPublic,
+    hostOnlyControl: !!payload.hostOnlyControl,
+    updatedAt: Date.now()
+  };
+  u.updatedAt = Date.now();
+  saveDb(true);
+  return { user: publicUser(u), prevSlug };
+}
+
+function deletePersonalRoom(userId) {
+  const u = db.users.find(x => x.id === userId);
+  if (!u) throw new Error('Пользователь не найден');
+  const prevSlug = u.personalRoom ? normalizePersonalRoomSlug(u.personalRoom.slug) : '';
+  u.personalRoom = null;
+  u.updatedAt = Date.now();
+  saveDb(true);
+  return { user: publicUser(u), prevSlug };
 }
 
 function sanitizeUserSettings(raw, prev = {}) {
@@ -2274,6 +2374,11 @@ module.exports = {
   revokeUserSession,
   revokeOtherUserSessions,
   getUserById,
+  normalizePersonalRoomSlug,
+  getUserByPersonalRoomSlug,
+  suggestPersonalRoomSlug,
+  updatePersonalRoom,
+  deletePersonalRoom,
   publicUser,
   sanitizeUser,
   mergeUserRecord,

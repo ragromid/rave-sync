@@ -393,33 +393,8 @@ function maybeRedirectToAccountLang(req, res, currentLang) {
 
 app.get(['/', '/index.html'], (req, res) => {
   if (maybeRedirectToAccountLang(req, res, 'ru')) return;
-  const roomCode = String(req.query.room || '').replace(/^#/, '').trim().toUpperCase();
-  let ogTags = '';
-  if (roomCode) {
-    hydrateRoomsFromDb();
-    const room = rooms.get(roomCode);
-    if (room) {
-      const isPriv = room.isPublic === false;
-      const mediaTitle = isPriv ? 'Приватная комната' : (room.media?.title || room.name || 'Совместный просмотр');
-      const epTag = !isPriv && room.media?.season && room.media?.episode ? ` (S${room.media.season}E${room.media.episode})` : '';
-      const viewers = Math.max(1, getUniqueParticipants(room).length || 1);
-      const ogTitle = isPriv ? `Приватная комната #${room.code} в oulo` : `${mediaTitle}${epTag} — Комната #${room.code} в oulo`;
-      const ogDesc = isPriv ? 'Присоединяйтесь к совместному просмотру по приглашению.' : `Сейчас смотрят: ${viewers} чел. Присоединяйтесь к синхронному просмотру в 1 клик!`;
-      const ogImage = isPriv ? '' : (room.media?.backdrop || room.media?.poster || '');
-
-      ogTags = [
-        `<meta property="og:type" content="website" />`,
-        `<meta property="og:site_name" content="oulo" />`,
-        `<meta property="og:title" content="${escapeHtmlAttr(ogTitle)}" />`,
-        `<meta property="og:description" content="${escapeHtmlAttr(ogDesc)}" />`,
-        `<meta name="twitter:card" content="summary_large_image" />`,
-        `<meta name="twitter:title" content="${escapeHtmlAttr(ogTitle)}" />`,
-        `<meta name="twitter:description" content="${escapeHtmlAttr(ogDesc)}" />`,
-        ogImage ? `<meta property="og:image" content="${escapeHtmlAttr(ogImage)}" />` : '',
-        ogImage ? `<meta name="twitter:image" content="${escapeHtmlAttr(ogImage)}" />` : ''
-      ].filter(Boolean).join('\n  ');
-    }
-  }
+  const roomCode = String(req.query.room || '').replace(/^#/, '').trim();
+  const ogTags = roomCode ? buildRoomOgTags(roomCode) : '';
   const html = renderBootstrappedIndexHtml('ru', ogTags);
   if (!html) return res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -563,6 +538,82 @@ const userSockets = new Map();
 // socketId -> { userId, roomCode, visible, isTv }
 const socketMeta = new Map();
 
+function findLiveRoom(rawCode) {
+  const raw = String(rawCode || '').replace(/^#/, '').trim();
+  if (!raw) return null;
+  return rooms.get(raw) || rooms.get(raw.toUpperCase()) || rooms.get(raw.toLowerCase()) || null;
+}
+
+function findOrWakePersonalRoom(rawCode, joiningUser = null) {
+  const existing = findLiveRoom(rawCode);
+  if (existing) return existing;
+  const slug = db.normalizePersonalRoomSlug(rawCode);
+  if (!slug) return null;
+  const owner = db.getUserByPersonalRoomSlug(slug);
+  if (!owner || !owner.personalRoom) return null;
+
+  const pr = owner.personalRoom;
+  const room = {
+    code: pr.slug,
+    name: pr.name || `Кинозал ${owner.displayName}`,
+    isPublic: !!pr.isPublic,
+    isPersonal: true,
+    personalOwnerId: owner.id,
+    personalOwnerName: owner.displayName || owner.username,
+    creatorId: owner.id,
+    hostId: (joiningUser && joiningUser.id === owner.id) ? owner.id : (joiningUser ? joiningUser.id : owner.id),
+    hostOnlyControl: !!pr.hostOnlyControl,
+    createdAt: Date.now(),
+    participants: new Map(),
+    media: null,
+    playback: { playing: false, currentTime: 0, rate: 1, updatedAt: Date.now() },
+    queue: [],
+    messages: [],
+    viewOnceStore: {}
+  };
+  rooms.set(room.code, room);
+  return room;
+}
+
+function buildRoomOgTags(rawCode) {
+  const clean = String(rawCode || '').replace(/^#/, '').trim();
+  if (!clean) return '';
+  hydrateRoomsFromDb();
+  const room = findLiveRoom(clean);
+  let ogTitle = '';
+  let ogDesc = '';
+  let ogImage = '';
+  if (room) {
+    const isPriv = room.isPublic === false;
+    const mediaTitle = isPriv ? (room.isPersonal ? room.name : 'Приватная комната') : (room.media?.title || room.name || 'Совместный просмотр');
+    const epTag = !isPriv && room.media?.season && room.media?.episode ? ` (S${room.media.season}E${room.media.episode})` : '';
+    const viewers = Math.max(1, getUniqueParticipants(room).length || 1);
+    ogTitle = room.isPersonal
+      ? `${room.name} — Личный зал /room/${room.code} в oulo`
+      : (isPriv ? `Приватная комната #${room.code} в oulo` : `${mediaTitle}${epTag} — Комната #${room.code} в oulo`);
+    ogDesc = isPriv
+      ? 'Присоединяйтесь к совместному просмотру по приглашению.'
+      : `Сейчас смотрят: ${viewers} чел. Присоединяйтесь к синхронному просмотру в 1 клик!`;
+    ogImage = isPriv ? '' : (room.media?.backdrop || room.media?.poster || '');
+  } else {
+    const owner = db.getUserByPersonalRoomSlug(clean);
+    if (!owner || !owner.personalRoom) return '';
+    ogTitle = `${owner.personalRoom.name} — Личный зал в oulo`;
+    ogDesc = `Постоянный кинозал ${owner.displayName}. Откройте ссылку, чтобы смотреть фильмы синхронно.`;
+  }
+  return [
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:site_name" content="oulo" />`,
+    `<meta property="og:title" content="${escapeHtmlAttr(ogTitle)}" />`,
+    `<meta property="og:description" content="${escapeHtmlAttr(ogDesc)}" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${escapeHtmlAttr(ogTitle)}" />`,
+    `<meta name="twitter:description" content="${escapeHtmlAttr(ogDesc)}" />`,
+    ogImage ? `<meta property="og:image" content="${escapeHtmlAttr(ogImage)}" />` : '',
+    ogImage ? `<meta name="twitter:image" content="${escapeHtmlAttr(ogImage)}" />` : ''
+  ].filter(Boolean).join('\n  ');
+}
+
 function persistRoomsToDb(immediate = true) {
   const out = {};
   for (const [code, r] of rooms.entries()) {
@@ -570,6 +621,9 @@ function persistRoomsToDb(immediate = true) {
       code: r.code,
       name: r.name,
       isPublic: r.isPublic,
+      isPersonal: !!r.isPersonal,
+      personalOwnerId: r.personalOwnerId || null,
+      personalOwnerName: r.personalOwnerName || '',
       creatorId: r.creatorId || r.hostId,
       hostId: r.hostId,
       hostOnlyControl: !!r.hostOnlyControl,
@@ -685,6 +739,9 @@ function hydrateRoomsFromDb() {
         code: sr.code,
         name: sr.name || 'Комната',
         isPublic: sr.isPublic !== false,
+        isPersonal: !!sr.isPersonal,
+        personalOwnerId: sr.personalOwnerId || null,
+        personalOwnerName: sr.personalOwnerName || '',
         creatorId: sr.creatorId || sr.hostId,
         hostId: sr.hostId,
         hostOnlyControl: !!sr.hostOnlyControl,
@@ -810,6 +867,9 @@ function serializeRoom(room, brief = false) {
     code: room.code,
     name: room.name,
     isPublic: room.isPublic,
+    isPersonal: !!room.isPersonal,
+    personalOwnerId: room.personalOwnerId || null,
+    personalOwnerName: room.personalOwnerName || '',
     creatorId: room.creatorId || room.hostId,
     hostId: room.hostId,
     hostOnlyControl: !!room.hostOnlyControl,
@@ -1888,9 +1948,9 @@ app.delete('/api/admin/users/:id', adminMiddleware, (req, res) => {
 });
 
 app.delete('/api/admin/rooms/:code', adminMiddleware, (req, res) => {
-  const code = String(req.params.code || '').replace(/^#/, '').trim().toUpperCase();
   hydrateRoomsFromDb();
-  const room = rooms.get(code);
+  const room = findLiveRoom(req.params.code);
+  const code = room ? room.code : String(req.params.code || '').replace(/^#/, '').trim();
 
   const reason = 'Комната закрыта администратором';
 
@@ -3862,10 +3922,113 @@ app.get('/api/rooms', (req, res) => {
   res.json({ rooms: list });
 });
 
+// ================= PERSONAL PERMANENT ROOM (oulo PRO) =================
+app.get('/api/rooms/personal', authMiddleware, (req, res) => {
+  hydrateRoomsFromDb();
+  const u = db.getUserById(req.user.id);
+  const pr = u?.personalRoom || null;
+  const live = pr ? findLiveRoom(pr.slug) : null;
+  res.json({
+    isPremium: !!u?.isPremium,
+    personalRoom: pr,
+    suggestedSlug: pr ? pr.slug : db.suggestPersonalRoomSlug(u),
+    liveRoom: live && live.participants.size > 0 ? serializeRoom(live, true) : null
+  });
+});
+
+app.put('/api/rooms/personal', authMiddleware, (req, res) => {
+  try {
+    hydrateRoomsFromDb();
+    const { slug, name, isPublic = false, hostOnlyControl = false } = req.body || {};
+    const cleanSlug = db.normalizePersonalRoomSlug(slug);
+    if (!cleanSlug) {
+      return res.status(400).json({ error: 'Адрес комнаты: 3–24 символа (латиница, цифры, - и _), без служебных слов' });
+    }
+    const existingLive = findLiveRoom(cleanSlug);
+    if (existingLive && existingLive.personalOwnerId !== req.user.id && existingLive.creatorId !== req.user.id) {
+      return res.status(409).json({ error: 'Этот адрес сейчас занят другой комнатой' });
+    }
+    const { user: updatedUser, prevSlug } = db.updatePersonalRoom(req.user.id, {
+      slug: cleanSlug,
+      name,
+      isPublic: !!isPublic,
+      hostOnlyControl: !!hostOnlyControl
+    });
+    const pr = updatedUser.personalRoom;
+    if (prevSlug && prevSlug === pr.slug) {
+      const liveRoom = findLiveRoom(prevSlug);
+      if (liveRoom) {
+        liveRoom.name = pr.name;
+        liveRoom.isPublic = !!pr.isPublic;
+        liveRoom.hostOnlyControl = !!pr.hostOnlyControl;
+        persistRoomsToDb(true);
+        io.to(liveRoom.code).emit('room:state', serializeRoom(liveRoom, false));
+        broadcastPublicRooms();
+      }
+    }
+    res.json({ ok: true, user: updatedUser, personalRoom: pr });
+  } catch (e) {
+    const status = e && e.code === 'PREMIUM_REQUIRED' ? 403 : 400;
+    res.status(status).json({ error: e.message || 'Не удалось сохранить личную комнату', code: e.code || undefined });
+  }
+});
+
+app.post('/api/rooms/personal/open', authMiddleware, (req, res) => {
+  try {
+    hydrateRoomsFromDb();
+    let u = db.getUserById(req.user.id);
+    if (!u || !u.isPremium) {
+      return res.status(403).json({
+        code: 'PREMIUM_REQUIRED',
+        error: 'Личная постоянная комната доступна по подписке oulo PRO'
+      });
+    }
+    if (!u.personalRoom) {
+      const autoSlug = db.suggestPersonalRoomSlug(u);
+      if (!autoSlug) {
+        return res.status(400).json({ error: 'Укажите адрес личной комнаты в настройках' });
+      }
+      const saved = db.updatePersonalRoom(u.id, {
+        slug: autoSlug,
+        name: `Кинозал ${u.displayName || u.username}`,
+        isPublic: false,
+        hostOnlyControl: false
+      });
+      u = saved.user;
+    }
+    const room = findOrWakePersonalRoom(u.personalRoom.slug, u);
+    if (!room) {
+      return res.status(500).json({ error: 'Не удалось открыть личную комнату' });
+    }
+    if (room._cleanupTimer) {
+      clearTimeout(room._cleanupTimer);
+      room._cleanupTimer = null;
+    }
+    room.hostId = u.id;
+    const existingEntry = Array.from(room.participants.entries()).find(([, p]) => p.id === u.id);
+    const key = existingEntry ? existingEntry[0] : ('http_' + u.id);
+    room.participants.set(key, buildRoomParticipant(key, u, existingEntry ? existingEntry[1] : null));
+    persistRoomsToDb();
+    io.to(room.code).emit('room:participants', getUniqueParticipants(room));
+    broadcastPublicRooms();
+    res.json({ room: serializeRoom(room, false), user: u });
+  } catch (e) {
+    res.status(400).json({ error: e.message || 'Не удалось открыть личную комнату' });
+  }
+});
+
+app.delete('/api/rooms/personal', authMiddleware, (req, res) => {
+  try {
+    const { user: updatedUser } = db.deletePersonalRoom(req.user.id);
+    res.json({ ok: true, user: updatedUser });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
 app.get('/api/rooms/:code', authMiddleware, (req, res) => {
   hydrateRoomsFromDb();
-  const code = String(req.params.code || '').trim().toUpperCase();
-  const room = rooms.get(code);
+  const room = findLiveRoom(req.params.code);
   if (!room) return res.status(404).json({ error: 'Комната не найдена' });
   const member = isRoomParticipant(room, req.user.id);
   if (!room.isPublic && !member) {
@@ -3913,29 +4076,31 @@ app.post('/api/rooms', authMiddleware, (req, res) => {
 // HTTP Room Join / Poll / Sync
 app.post('/api/rooms/:code/join', authMiddleware, (req, res) => {
   hydrateRoomsFromDb();
-  const code = String(req.params.code || '').trim().toUpperCase();
-  const room = rooms.get(code);
+  const room = findOrWakePersonalRoom(req.params.code, req.user);
   if (!room) return res.status(404).json({ error: 'Комната не найдена или уже закрыта' });
 
   if (room._cleanupTimer) {
     clearTimeout(room._cleanupTimer);
     room._cleanupTimer = null;
   }
+  if (room.creatorId === req.user.id) {
+    room.hostId = req.user.id;
+  }
 
   const existingEntry = Array.from(room.participants.entries()).find(([, p]) => p.id === req.user.id);
   const key = existingEntry ? existingEntry[0] : ('http_' + req.user.id);
   room.participants.set(key, buildRoomParticipant(key, req.user, existingEntry ? existingEntry[1] : null));
   persistRoomsToDb();
-  io.to(code).emit('room:participants', getUniqueParticipants(room));
+  io.to(room.code).emit('room:participants', getUniqueParticipants(room));
   broadcastPublicRooms();
   res.json({ room: serializeRoom(room, false) });
 });
 
 app.post('/api/rooms/:code/leave', authMiddleware, (req, res) => {
   hydrateRoomsFromDb();
-  const code = String(req.params.code || '').trim().toUpperCase();
-  const room = rooms.get(code);
+  const room = findLiveRoom(req.params.code);
   if (room) {
+    const code = room.code;
     for (const [k, p] of room.participants.entries()) {
       if (p.id === req.user.id) {
         room.participants.delete(k);
@@ -3963,9 +4128,9 @@ app.post('/api/rooms/:code/leave', authMiddleware, (req, res) => {
 
 app.post('/api/rooms/:code/sync', authMiddleware, (req, res) => {
   hydrateRoomsFromDb();
-  const code = String(req.params.code || '').trim().toUpperCase();
-  const room = rooms.get(code);
+  const room = findLiveRoom(req.params.code);
   if (!room) return res.status(404).json({ error: 'Комната не найдена' });
+  const code = room.code;
   if (!isRoomParticipant(room, req.user.id)) {
     return res.status(403).json({ error: 'Сначала войдите в комнату' });
   }
@@ -4034,6 +4199,16 @@ app.post('/api/rooms/:code/sync', authMiddleware, (req, res) => {
       if (typeof settings.isPublic === 'boolean') room.isPublic = settings.isPublic;
       if (typeof settings.hostOnlyControl === 'boolean') room.hostOnlyControl = settings.hostOnlyControl;
       if (typeof settings.name === 'string' && settings.name.trim()) room.name = settings.name.trim().slice(0, 60);
+      if (room.isPersonal && room.personalOwnerId === req.user.id) {
+        try {
+          db.updatePersonalRoom(req.user.id, {
+            slug: room.code,
+            name: room.name,
+            isPublic: room.isPublic,
+            hostOnlyControl: room.hostOnlyControl
+          });
+        } catch {}
+      }
       stateChangedImmediate = true;
       io.to(room.code).emit('room:state', serializeRoom(room, false));
       broadcastPublicRooms();
@@ -4051,9 +4226,9 @@ app.post('/api/rooms/:code/sync', authMiddleware, (req, res) => {
 app.post('/api/rooms/:code/chat', authMiddleware, async (req, res) => {
   try {
     hydrateRoomsFromDb();
-    const code = String(req.params.code || '').trim().toUpperCase();
-    const room = rooms.get(code);
+    const room = findLiveRoom(req.params.code);
     if (!room) return res.status(404).json({ error: 'Комната не найдена' });
+    const code = room.code;
     if (!isRoomParticipant(room, req.user.id)) return res.status(403).json({ error: 'Сначала войдите в комнату' });
     const msg = createRoomChatMessage(room, req.user, req.body || {});
     io.to(code).emit('chat:message', msg);
@@ -4082,9 +4257,9 @@ app.post('/api/rooms/:code/chat', authMiddleware, async (req, res) => {
 app.post('/api/rooms/:code/chat/react', authMiddleware, async (req, res) => {
   try {
     hydrateRoomsFromDb();
-    const code = String(req.params.code || '').trim().toUpperCase();
-    const room = rooms.get(code);
+    const room = findLiveRoom(req.params.code);
     if (!room) return res.status(404).json({ error: 'Комната не найдена' });
+    const code = room.code;
     if (!isRoomParticipant(room, req.user.id)) return res.status(403).json({ error: 'Сначала войдите в комнату' });
     const msg = toggleRoomChatReaction(room, req.user.id, req.body?.messageId, req.body?.emoji);
     io.to(code).emit('chat:updated', msg);
@@ -4097,9 +4272,9 @@ app.post('/api/rooms/:code/chat/react', authMiddleware, async (req, res) => {
 app.post('/api/rooms/:code/chat/view-once', authMiddleware, async (req, res) => {
   try {
     hydrateRoomsFromDb();
-    const code = String(req.params.code || '').trim().toUpperCase();
-    const room = rooms.get(code);
+    const room = findLiveRoom(req.params.code);
     if (!room) return res.status(404).json({ error: 'Комната не найдена' });
+    const code = room.code;
     if (!isRoomParticipant(room, req.user.id)) return res.status(403).json({ error: 'Сначала войдите в комнату' });
     const result = consumeRoomChatViewOnce(room, req.user.id, req.body?.messageId);
     io.to(code).emit('chat:updated', result.message);
@@ -4112,9 +4287,9 @@ app.post('/api/rooms/:code/chat/view-once', authMiddleware, async (req, res) => 
 app.put('/api/rooms/:code/chat/:messageId', authMiddleware, async (req, res) => {
   try {
     hydrateRoomsFromDb();
-    const code = String(req.params.code || '').trim().toUpperCase();
-    const room = rooms.get(code);
+    const room = findLiveRoom(req.params.code);
     if (!room) return res.status(404).json({ error: 'Комната не найдена' });
+    const code = room.code;
     if (!isRoomParticipant(room, req.user.id)) return res.status(403).json({ error: 'Сначала войдите в комнату' });
     const msg = (room.messages || []).find(m => m.id === req.params.messageId && !m.system);
     if (!msg) return res.status(404).json({ error: 'Сообщение не найдено' });
@@ -4134,9 +4309,9 @@ app.put('/api/rooms/:code/chat/:messageId', authMiddleware, async (req, res) => 
 app.delete('/api/rooms/:code/chat/:messageId', authMiddleware, async (req, res) => {
   try {
     hydrateRoomsFromDb();
-    const code = String(req.params.code || '').trim().toUpperCase();
-    const room = rooms.get(code);
+    const room = findLiveRoom(req.params.code);
     if (!room) return res.status(404).json({ error: 'Комната не найдена' });
+    const code = room.code;
     if (!isRoomParticipant(room, req.user.id)) return res.status(403).json({ error: 'Сначала войдите в комнату' });
     const idx = (room.messages || []).findIndex(m => m.id === req.params.messageId && !m.system);
     if (idx === -1) return res.status(404).json({ error: 'Сообщение не найдено' });
@@ -4155,9 +4330,9 @@ app.delete('/api/rooms/:code/chat/:messageId', authMiddleware, async (req, res) 
 app.post('/api/rooms/:code/invite', authMiddleware, async (req, res) => {
   try {
     hydrateRoomsFromDb();
-    const code = String(req.params.code || '').trim().toUpperCase();
-    const room = rooms.get(code);
+    const room = findLiveRoom(req.params.code);
     if (!room) return res.status(404).json({ error: 'Комната не найдена' });
+    const code = room.code;
     if (!isRoomParticipant(room, req.user.id)) return res.status(403).json({ error: 'Сначала войдите в комнату' });
     const { friendId } = req.body || {};
     if (!friendId) return res.status(400).json({ error: 'Не указан друг' });
@@ -4353,11 +4528,11 @@ io.on('connection', (socket) => {
       return socket.emit('room:error', { error: 'Войдите в аккаунт для входа в комнату' });
     }
 
-    const cleanCode = String(code || '').trim().toUpperCase();
-    let room = rooms.get(cleanCode);
+    let room = findOrWakePersonalRoom(code, currentUser);
     if (!room) {
       return socket.emit('room:error', { error: 'Комната не найдена или уже закрыта' });
     }
+    const cleanCode = room.code;
 
     const prevMetaBefore = socketMeta.get(socket.id);
     if (prevMetaBefore && prevMetaBefore.roomCode && prevMetaBefore.roomCode !== cleanCode) {
@@ -4527,9 +4702,9 @@ io.on('connection', (socket) => {
   // Change media / Z01 balancer / voice / episode / custom link in room
   socket.on('room:set_media', ({ media, initialTime, playing, roomCode } = {}) => {
     const meta = socketMeta.get(socket.id) || {};
-    const targetCode = meta.roomCode || (roomCode ? String(roomCode).toUpperCase().trim() : '');
+    const targetCode = meta.roomCode || (roomCode ? String(roomCode).trim() : '');
     if (!targetCode || !currentUser) return;
-    const room = rooms.get(targetCode);
+    const room = findLiveRoom(targetCode);
     if (!room) return;
     if (!meta.roomCode) {
       socket.join(room.code);
@@ -4542,7 +4717,7 @@ io.on('connection', (socket) => {
 
     const startSec = typeof initialTime === 'number' && !isNaN(initialTime) ? Math.max(0, initialTime) : 0;
     room.media = media;
-    if (media && media.title && room.name.startsWith('Комната ')) {
+    if (media && media.title && !room.isPersonal && room.name.startsWith('Комната ')) {
       room.name = media.title;
     }
     room.playback = {
@@ -5037,7 +5212,10 @@ app.get('*', (req, res) => {
   const langMatch = req.path.match(/^\/(tr|de|en)(\/|$)/i);
   const lang = langMatch ? langMatch[1].toLowerCase() : 'ru';
   if (maybeRedirectToAccountLang(req, res, lang)) return;
-  const html = renderBootstrappedIndexHtml(lang);
+  const cleanPath = req.path.replace(/^\/(tr|de|en)(?=\/|$)/i, '') || '/';
+  const roomPathMatch = cleanPath.match(/^\/room\/([A-Za-z0-9_-]+)\/?$/i);
+  const ogTags = roomPathMatch ? buildRoomOgTags(roomPathMatch[1]) : '';
+  const html = renderBootstrappedIndexHtml(lang, ogTags);
   if (html) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');

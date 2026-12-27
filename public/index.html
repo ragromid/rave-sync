@@ -34,11 +34,11 @@
   <link rel="dns-prefetch" href="https://imagetmdb.com" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_248" />
+  <link rel="preload" as="style" href="/styles.min.css?v=20261217_oulo_249" />
   <link rel="preload" as="script" href="/socket.io/socket.io.js" />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_248" />
+  <link rel="stylesheet" href="/styles.min.css?v=20261217_oulo_249" />
 </head>
 <body>
   <!-- Full-Viewport Seamless Ambient Lighting Canvas (EMA low-pass blurred 160x90 — zero clipping edges) -->
@@ -321,6 +321,7 @@
               <button id="createCustomRoomBtn" class="btn primary">+ Создать комнату</button>
             </div>
           </div>
+          <div id="personalRoomBanner" class="personal-room-banner hidden"></div>
           <div id="publicRoomsGrid" class="rooms-grid"></div>
         </section>
 
@@ -1900,7 +1901,7 @@
       <form id="joinCodeForm" class="auth-form">
         <div class="form-group">
           <label for="joinCodeInput" class="sr-only">Код комнаты</label>
-          <input type="text" id="joinCodeInput" required placeholder="Введите 6-значный код (например, AB12CD)" maxlength="10" autocomplete="off" spellcheck="false" />
+          <input type="text" id="joinCodeInput" required placeholder="Код или адрес комнаты (например, AB12CD или rashid)" maxlength="32" autocomplete="off" spellcheck="false" />
         </div>
         <button type="submit" class="btn primary full">Войти в комнату</button>
       </form>
@@ -1947,6 +1948,50 @@
           </div>
         </div>
         <button type="submit" class="btn primary full">Создать и войти</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: PERSONAL PERMANENT ROOM (oulo PRO) -->
+  <div id="personalRoomModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="personalRoomModalTitle">
+    <div class="modal-card small-modal-card">
+      <button class="modal-close" data-close="personalRoomModal" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      <div class="personal-room-modal-head">
+        <span class="pro-badge tiny">PRO</span>
+        <h3 id="personalRoomModalTitle">Личная комната</h3>
+      </div>
+      <p class="personal-room-modal-desc">Постоянная ссылка на ваш кинозал — друзья смогут заходить по ней в любой момент.</p>
+      <form id="personalRoomForm" class="auth-form" style="margin-top:12px;">
+        <div class="form-group">
+          <label for="personalRoomSlugInput">Постоянный адрес</label>
+          <div class="personal-room-slug-box">
+            <span class="personal-room-slug-prefix" id="personalRoomSlugPrefix">/room/</span>
+            <input type="text" id="personalRoomSlugInput" required minlength="3" maxlength="24" autocomplete="off" spellcheck="false" placeholder="rashid" />
+          </div>
+          <div class="personal-room-slug-hint" id="personalRoomSlugHint">Латиница, цифры, - и _ (от 3 до 24 символов)</div>
+        </div>
+        <div class="form-group">
+          <label for="personalRoomNameInput">Название зала</label>
+          <input type="text" id="personalRoomNameInput" required maxlength="60" placeholder="Например: Кинозал Rashid" />
+        </div>
+        <div class="form-group">
+          <label>Доступ</label>
+          <div class="proxy-select-grid" id="personalRoomPrivacySwitch" style="grid-template-columns:repeat(2,1fr);">
+            <button type="button" class="proxy-opt-btn active" data-pub="false">По ссылке</button>
+            <button type="button" class="proxy-opt-btn" data-pub="true">Публичная</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Управление плеером</label>
+          <div class="proxy-select-grid" id="personalRoomControlSwitch" style="grid-template-columns:repeat(2,1fr);">
+            <button type="button" class="proxy-opt-btn active" data-hostonly="false">Все зрители</button>
+            <button type="button" class="proxy-opt-btn" data-hostonly="true">Только я</button>
+          </div>
+        </div>
+        <div class="personal-room-modal-actions">
+          <button type="button" id="personalRoomSaveOnlyBtn" class="btn glass">Сохранить</button>
+          <button type="submit" id="personalRoomSaveOpenBtn" class="btn primary">Сохранить и войти</button>
+        </div>
       </form>
     </div>
   </div>
@@ -2480,6 +2525,10 @@
           </div>
           <ul class="premium-feature-list">
             <li>
+              <span class="pf-ico is-pro" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>
+              <div class="pf-copy"><strong>Личная комната</strong><span>Постоянная ссылка /room/ваше-имя — всегда открыта для друзей</span></div>
+            </li>
+            <li>
               <span class="pf-ico is-pro" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span>
               <div class="pf-copy"><strong>Живые 4D-эффекты</strong><span>Молнии, взрывы и вспышки в такт сценам</span></div>
             </li>
@@ -2743,7 +2792,7 @@
           typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.closest === 'function' &&
           typeof Promise !== 'undefined' && typeof Promise.prototype.finally === 'function';
       } catch (e) {}
-      var v = '20261217_oulo_248';
+      var v = '20261217_oulo_249';
       function loadSeq(src) {
         var el = document.createElement('script');
         el.src = src;

@@ -7078,6 +7078,176 @@ body {
   box-shadow: 0 28px 70px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
+/* Personal Permanent Room Banner (oulo PRO) inside #view-rooms */
+.personal-room-banner {
+  margin-bottom: 20px;
+  padding: 18px 22px;
+  border-radius: 18px;
+  background:
+    radial-gradient(420px 180px at 0% 0%, rgba(var(--accent-rgb), 0.14), transparent 72%),
+    #0E121A;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.personal-room-banner.is-pro {
+  border-color: rgba(var(--accent-rgb), 0.3);
+}
+.personal-room-banner.is-locked {
+  background:
+    radial-gradient(380px 160px at 0% 0%, rgba(168, 85, 247, 0.12), transparent 70%),
+    #0E121A;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+.personal-room-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+.personal-room-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.personal-room-status {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.72);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+}
+.personal-room-status.live {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.36);
+}
+.personal-room-access {
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.52);
+}
+.personal-room-title {
+  font-size: 1.06rem;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.personal-room-sub {
+  font-size: 0.84rem;
+  color: rgba(255, 255, 255, 0.66);
+  line-height: 1.45;
+}
+.personal-room-sub code {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.07);
+  color: #e2e8f0;
+  font-size: 0.8rem;
+}
+.personal-room-url {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--accent);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.personal-room-url svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.personal-room-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.personal-room-modal-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.personal-room-modal-head h3 {
+  margin: 0;
+}
+.personal-room-modal-desc {
+  margin: 6px 0 0;
+  font-size: 0.84rem;
+  color: rgba(255, 255, 255, 0.65);
+  line-height: 1.45;
+}
+.personal-room-slug-box {
+  display: flex;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  overflow: hidden;
+  transition: border-color 0.18s ease;
+}
+.personal-room-slug-box:focus-within {
+  border-color: rgba(var(--accent-rgb), 0.6);
+}
+.personal-room-slug-prefix {
+  padding: 10px 4px 10px 12px;
+  font-size: 0.82rem;
+  color: rgba(255, 255, 255, 0.52);
+  white-space: nowrap;
+  user-select: none;
+}
+.personal-room-slug-box input {
+  flex: 1;
+  min-width: 80px;
+  border: none !important;
+  background: transparent !important;
+  padding: 10px 12px 10px 2px !important;
+  box-shadow: none !important;
+  color: #ffffff;
+  font-weight: 700;
+}
+.personal-room-slug-hint {
+  margin-top: 5px;
+  font-size: 0.74rem;
+  color: rgba(255, 255, 255, 0.5);
+}
+.personal-room-modal-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 10px;
+  margin-top: 4px;
+}
+@media (max-width: 640px) {
+  .personal-room-banner {
+    padding: 14px 16px;
+  }
+  .personal-room-actions {
+    width: 100%;
+  }
+  .personal-room-actions .btn {
+    flex: 1 1 auto;
+  }
+  .personal-room-slug-prefix {
+    font-size: 0.74rem;
+    padding-left: 10px;
+  }
+}
+
 /* Sculpted Empty State for Rooms View */
 .rooms-empty-card {
   grid-column: 1 / -1;
@@ -9780,38 +9950,58 @@ body.tv-mode .fx-viewport-layers {
   display: none !important;
 }
 
-/* 1. Volumetric Cinema Projector Beam (atmospheric overhead light cone tinted to live scene color) */
+/* 1. Volumetric Cinema Projector Beam (subtle overhead light cone anchored to center of player) */
 .fx-projector-beam {
   position: absolute;
-  top: -6vh;
-  left: 50%;
-  width: min(88vw, 1140px);
-  height: 58vh;
+  top: var(--fx-beam-top, -4vh);
+  left: var(--fx-beam-x, 50%);
+  width: var(--fx-beam-w, min(78vw, 960px));
+  height: var(--fx-beam-h, 50vh);
   transform: translate3d(-50%, 0, 0);
   background: conic-gradient(
     from 180deg at 50% 0%,
     transparent 0deg,
-    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.24) 16deg,
-    rgba(255, 255, 255, 0.14) 26deg,
-    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.24) 36deg,
-    transparent 54deg,
-    transparent 306deg,
-    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.24) 324deg,
-    rgba(255, 255, 255, 0.14) 334deg,
-    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.24) 344deg,
+    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.12) 15deg,
+    rgba(255, 255, 255, 0.07) 25deg,
+    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.12) 35deg,
+    transparent 52deg,
+    transparent 308deg,
+    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.12) 325deg,
+    rgba(255, 255, 255, 0.07) 335deg,
+    rgba(var(--scene-accent-rgb, 140, 175, 255), 0.12) 345deg,
     transparent 360deg
   );
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.96) 0%, rgba(0, 0, 0, 0.42) 58%, transparent 100%);
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.96) 0%, rgba(0, 0, 0, 0.42) 58%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.38) 54%, transparent 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.38) 54%, transparent 100%);
   opacity: 0;
-  transition: opacity 0.7s ease;
+  transition:
+    opacity 2.4s ease-out,
+    left 0.35s ease,
+    top 0.35s ease,
+    width 0.35s ease,
+    height 0.35s ease;
 }
 .fx-projector-beam.active {
-  opacity: var(--fx-beam-op, 0.62);
+  opacity: var(--fx-beam-op, 0.34);
+  transition:
+    opacity 2.8s cubic-bezier(0.22, 1, 0.36, 1),
+    left 0.35s ease,
+    top 0.35s ease,
+    width 0.35s ease,
+    height 0.35s ease;
+}
+.fx-projector-beam.active.is-paused {
+  opacity: calc(var(--fx-beam-op, 0.34) * 0.42);
+  transition:
+    opacity 1.2s ease,
+    left 0.35s ease,
+    top 0.35s ease,
+    width 0.35s ease,
+    height 0.35s ease;
 }
 .fx-projector-beam.pulse {
-  opacity: min(0.96, calc(var(--fx-beam-op, 0.62) + 0.34));
-  transition: opacity 0.14s ease-out;
+  opacity: min(0.52, calc(var(--fx-beam-op, 0.34) + 0.16));
+  transition: opacity 0.22s ease-out;
 }
 
 /* 2. Directional Stereo L/R Sweep Ambient Glow (silky smooth cinema sweep, zero harsh strobe) */
@@ -10779,7 +10969,8 @@ body.tv-mode .category-bar {
   display: flex !important;
   flex-wrap: nowrap !important;
   overflow-x: auto !important;
-  padding: 8px 0 16px !important;
+  padding: 12px 14px 20px !important;
+  margin: -4px -14px 6px !important;
 }
 body.tv-mode .cat-pill {
   flex: 0 0 auto !important;
@@ -13177,7 +13368,14 @@ body.tv-mode select.tv-focused {
 
 .category-bar {
   gap: 9px;
-  padding: 10px 0 18px;
+  padding: 14px 18px 24px;
+  margin: -6px -18px 2px;
+}
+@media (max-width: 768px) {
+  .category-bar {
+    padding: 12px 12px 20px;
+    margin: -4px -12px 4px;
+  }
 }
 
 .cat-pill {
@@ -16717,7 +16915,7 @@ body.touch-device * {
   background: rgba(var(--accent-rgb), 0.2) !important;
   border-color: rgba(var(--accent-rgb), 0.6) !important;
   color: #ffffff !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 24px -8px rgba(var(--accent-rgb), 0.45) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 6px 18px -6px rgba(var(--accent-rgb), 0.42) !important;
 }
 .cat-pill.active .cat-ico {
   stroke: currentColor !important;

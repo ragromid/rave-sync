@@ -1576,12 +1576,12 @@
 
   window.addEventListener('popstate', () => {
     const path = stripLangPrefix(window.location.pathname || '/');
-    const roomMatch = path.match(/^\/room\/([A-Za-z0-9]+)/i);
+    const roomMatch = path.match(/^\/room\/([A-Za-z0-9_-]+)/i);
     const params = new URLSearchParams(window.location.search);
     const qRoom = params.get('room');
     const code = (roomMatch && roomMatch[1]) || qRoom;
     if (code) {
-      if (state.room && state.room.code === code.toUpperCase()) {
+      if (state.room && String(state.room.code || '').toLowerCase() === String(code).toLowerCase()) {
         switchView('room', { updateHistory: false });
       } else if (state.user) {
         joinRoomByCode(code);
@@ -2841,6 +2841,9 @@
     }
     if (typeof window.__ouloFxEngine?.onPremiumChanged === 'function') {
       window.__ouloFxEngine.onPremiumChanged(pro);
+    }
+    if (typeof renderPersonalRoomBanner === 'function') {
+      renderPersonalRoomBanner();
     }
   }
 
@@ -5768,7 +5771,240 @@
   });
 
   // ================= ROOMS & WATCH PARTY ENGINE =================
+  let personalRoomLiveMeta = null;
+  let personalRoomSuggestedSlug = '';
+
+  function buildPersonalRoomUrl(slug) {
+    const clean = String(slug || '').trim().toLowerCase();
+    return `${window.location.origin}${LANG_PREFIX}/room/${encodeURIComponent(clean)}`;
+  }
+
+  async function refreshPersonalRoomState() {
+    if (!state.user || !state.token) {
+      personalRoomLiveMeta = null;
+      renderPersonalRoomBanner();
+      return;
+    }
+    try {
+      const data = await api('/api/rooms/personal');
+      if (data && data.personalRoom && state.user) {
+        state.user.personalRoom = data.personalRoom;
+      }
+      personalRoomSuggestedSlug = data?.suggestedSlug || '';
+      personalRoomLiveMeta = data?.liveRoom || null;
+      renderPersonalRoomBanner();
+    } catch {}
+  }
+
+  function renderPersonalRoomBanner() {
+    const box = $('personalRoomBanner');
+    if (!box) return;
+    const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
+    const isPro = isUserPremium();
+    const pr = (state.user && isPro) ? (state.user.personalRoom || null) : null;
+    const liveMatch = pr
+      ? ((state.publicRooms || []).find(r => r && String(r.code || '').toLowerCase() === pr.slug) || personalRoomLiveMeta)
+      : null;
+    const liveCount = liveMatch && liveMatch.participantCount > 0 ? liveMatch.participantCount : 0;
+
+    box.classList.remove('hidden', 'is-pro', 'is-locked');
+
+    if (isPro && pr) {
+      box.classList.add('is-pro');
+      const fullUrl = buildPersonalRoomUrl(pr.slug);
+      const shortUrl = `${window.location.host}${LANG_PREFIX}/room/${pr.slug}`;
+      const statusHtml = liveCount > 0
+        ? `<span class="personal-room-status live">LIVE · ${liveCount}</span>`
+        : `<span class="personal-room-status">${esc(tr('Постоянный зал'))}</span>`;
+      const accessLabel = pr.isPublic ? tr('Публичная') : tr('По ссылке');
+      box.innerHTML = `
+        <div class="personal-room-main">
+          <div class="personal-room-badges">
+            <span class="pro-badge tiny">PRO</span>
+            ${statusHtml}
+            <span class="personal-room-access">${esc(accessLabel)}</span>
+          </div>
+          <div class="personal-room-title">${esc(pr.name)}</div>
+          <div class="personal-room-url" title="${esc(fullUrl)}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <span>${esc(shortUrl)}</span>
+          </div>
+        </div>
+        <div class="personal-room-actions">
+          <button type="button" class="btn primary tv-focusable" id="personalRoomOpenBtn">${esc(tr('Войти в зал'))}</button>
+          <button type="button" class="btn glass tv-focusable" id="personalRoomCopyBtn">${esc(tr('Ссылка'))}</button>
+          <button type="button" class="btn glass tv-focusable" id="personalRoomEditBtn">${esc(tr('Настроить'))}</button>
+        </div>
+      `;
+      $('personalRoomOpenBtn')?.addEventListener('click', () => openMyPersonalRoom());
+      $('personalRoomCopyBtn')?.addEventListener('click', () => {
+        copyTextSafe(fullUrl).then(() => {
+          showToast(`${tr('Ссылка скопирована')}: /room/${pr.slug}`);
+        }).catch(() => {
+          showToast(fullUrl);
+        });
+      });
+      $('personalRoomEditBtn')?.addEventListener('click', () => openPersonalRoomModal());
+      return;
+    }
+
+    if (isPro && !pr) {
+      box.classList.add('is-pro');
+      const suggested = personalRoomSuggestedSlug || String(state.user?.username || 'cinema').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+      box.innerHTML = `
+        <div class="personal-room-main">
+          <div class="personal-room-badges">
+            <span class="pro-badge tiny">PRO</span>
+            <span class="personal-room-status">${esc(tr('Личная комната'))}</span>
+          </div>
+          <div class="personal-room-title">${esc(tr('Создайте свой постоянный кинозал'))}</div>
+          <div class="personal-room-sub">${esc(tr('Закрепите красивую ссылку'))} <code>/room/${esc(suggested || 'cinema')}</code> — ${esc(tr('комната всегда открыта для друзей'))}</div>
+        </div>
+        <div class="personal-room-actions">
+          <button type="button" class="btn primary tv-focusable" id="personalRoomSetupBtn">${esc(tr('Настроить зал'))}</button>
+        </div>
+      `;
+      $('personalRoomSetupBtn')?.addEventListener('click', () => openPersonalRoomModal());
+      return;
+    }
+
+    // Free user or guest: sleek PRO showcase card
+    box.classList.add('is-locked');
+    const previewSlug = state.user?.username ? String(state.user.username).toLowerCase().replace(/[^a-z0-9_-]/g, '') : 'your-name';
+    box.innerHTML = `
+      <div class="personal-room-main">
+        <div class="personal-room-badges">
+          <span class="pro-badge tiny">PRO</span>
+          <span class="personal-room-status">${esc(tr('Личная комната'))}</span>
+        </div>
+        <div class="personal-room-title">${esc(tr('Постоянный кинозал по красивой ссылке'))}</div>
+        <div class="personal-room-sub"><code>${esc(window.location.host)}/room/${esc(previewSlug || 'cinema')}</code> — ${esc(tr('всегда открыт для ваших друзей по одной ссылке'))}</div>
+      </div>
+      <div class="personal-room-actions">
+        <button type="button" class="btn glass tv-focusable" id="personalRoomUpgradeBtn">${esc(tr('Открыть с PRO'))}</button>
+      </div>
+    `;
+    $('personalRoomUpgradeBtn')?.addEventListener('click', () => {
+      openPremiumModal(tr('Личная постоянная комната с красивым адресом /room/ваше-имя доступна в подписке oulo PRO.'));
+    });
+  }
+
+  let personalRoomFormPrivacy = false;
+  let personalRoomFormHostOnly = false;
+
+  function syncPersonalRoomModalSwitches() {
+    document.querySelectorAll('#personalRoomPrivacySwitch .proxy-opt-btn').forEach(btn => {
+      btn.classList.toggle('active', (btn.dataset.pub === 'true') === personalRoomFormPrivacy);
+    });
+    document.querySelectorAll('#personalRoomControlSwitch .proxy-opt-btn').forEach(btn => {
+      btn.classList.toggle('active', (btn.dataset.hostonly === 'true') === personalRoomFormHostOnly);
+    });
+  }
+
+  async function openPersonalRoomModal() {
+    if (!(await ensureAuthenticated())) return;
+    const tr = (s) => (typeof window.__ouloTr === 'function' ? window.__ouloTr(s) : s);
+    if (!isUserPremium()) {
+      openPremiumModal(tr('Личная постоянная комната с красивым адресом /room/ваше-имя доступна в подписке oulo PRO.'));
+      return;
+    }
+    const pr = state.user?.personalRoom || null;
+    const prefixEl = $('personalRoomSlugPrefix');
+    if (prefixEl) prefixEl.textContent = `${window.location.host}${LANG_PREFIX}/room/`;
+
+    const defaultSlug = pr?.slug || personalRoomSuggestedSlug || String(state.user?.username || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    const slugInput = $('personalRoomSlugInput');
+    const nameInput = $('personalRoomNameInput');
+    if (slugInput) slugInput.value = defaultSlug;
+    if (nameInput) nameInput.value = pr?.name || `Кинозал ${state.user?.displayName || state.user?.username || ''}`.trim();
+
+    personalRoomFormPrivacy = !!pr?.isPublic;
+    personalRoomFormHostOnly = !!pr?.hostOnlyControl;
+    syncPersonalRoomModalSwitches();
+    openModal('personalRoomModal');
+    setTimeout(() => slugInput?.focus(), 60);
+  }
+
+  async function savePersonalRoomForm(openAfter = true) {
+    const slugInput = $('personalRoomSlugInput');
+    const nameInput = $('personalRoomNameInput');
+    const slug = String(slugInput?.value || '').trim().toLowerCase();
+    const name = String(nameInput?.value || '').trim();
+    if (!slug) {
+      showToast('Введите адрес комнаты');
+      return;
+    }
+    try {
+      const res = await api('/api/rooms/personal', {
+        method: 'PUT',
+        body: JSON.stringify({
+          slug,
+          name,
+          isPublic: personalRoomFormPrivacy,
+          hostOnlyControl: personalRoomFormHostOnly
+        })
+      });
+      if (res?.user) {
+        state.user = res.user;
+        updateHeaderUser();
+      }
+      closeModal('personalRoomModal');
+      renderPersonalRoomBanner();
+      if (openAfter && res?.personalRoom?.slug) {
+        await joinRoomByCode(res.personalRoom.slug);
+      } else {
+        showToast(`Личная комната сохранена: /room/${res?.personalRoom?.slug || slug}`);
+      }
+    } catch (e) {
+      showToast(e.message || 'Не удалось сохранить личную комнату');
+    }
+  }
+
+  async function openMyPersonalRoom() {
+    if (!(await ensureAuthenticated())) return;
+    if (!isUserPremium()) {
+      openPremiumModal('Личная постоянная комната доступна по подписке oulo PRO.');
+      return;
+    }
+    try {
+      const res = await api('/api/rooms/personal/open', { method: 'POST' });
+      if (res?.user) {
+        state.user = res.user;
+        updateHeaderUser();
+      }
+      if (res?.room?.code) {
+        await joinRoomByCode(res.room.code);
+      }
+    } catch (e) {
+      showToast(e.message || 'Не удалось открыть личную комнату');
+    }
+  }
+
+  document.querySelectorAll('#personalRoomPrivacySwitch .proxy-opt-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      personalRoomFormPrivacy = btn.dataset.pub === 'true';
+      syncPersonalRoomModalSwitches();
+    });
+  });
+  document.querySelectorAll('#personalRoomControlSwitch .proxy-opt-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      personalRoomFormHostOnly = btn.dataset.hostonly === 'true';
+      syncPersonalRoomModalSwitches();
+    });
+  });
+  $('personalRoomSlugInput')?.addEventListener('input', (e) => {
+    const clean = String(e.target.value || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
+    if (e.target.value !== clean) e.target.value = clean;
+  });
+  $('personalRoomSaveOnlyBtn')?.addEventListener('click', () => savePersonalRoomForm(false));
+  $('personalRoomForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    savePersonalRoomForm(true);
+  });
+
   async function loadPublicRooms() {
+    renderPersonalRoomBanner();
+    refreshPersonalRoomState();
     const roomsGrid = $('publicRoomsGrid');
     if (roomsGrid && !roomsGrid.children.length) {
       roomsGrid.innerHTML = Array.from({ length: 4 }, () =>
@@ -5783,6 +6019,7 @@
 
   function renderPublicRooms(roomsList) {
     state.publicRooms = roomsList;
+    renderPersonalRoomBanner();
     const badge = $('publicRoomsBadge');
     if (roomsList.length > 0) {
       badge.textContent = roomsList.length;
@@ -6232,7 +6469,7 @@
 
   async function joinRoomByCode(code) {
     if (!(await ensureAuthenticated())) return;
-    const clean = String(code || '').trim().toUpperCase();
+    const clean = String(code || '').replace(/^#/, '').trim();
     if (!clean) return;
     if (socket.connected) {
       socket.emit('room:join', { code: clean, token: state.token });
@@ -6241,7 +6478,7 @@
         const res = await api(`/api/rooms/${encodeURIComponent(clean)}/join`, { method: 'POST' });
         if (res.room) handleRoomJoined(res.room);
       } catch (e) {
-        if (state.pendingRestoreState && state.pendingRestoreState.roomCode === clean) {
+        if (state.pendingRestoreState && String(state.pendingRestoreState.roomCode || '').toLowerCase() === clean.toLowerCase()) {
           const snap = state.pendingRestoreState;
           state.pendingRestoreState = null;
           await restoreExpiredMobileSession(snap);
@@ -6292,11 +6529,16 @@
 
   $('copyRoomCodeBtn').addEventListener('click', () => {
     if (!state.room) return;
-    const shareUrl = `${window.location.origin}/?room=${state.room.code}`;
+    const shareUrl = state.room.isPersonal
+      ? `${window.location.origin}${LANG_PREFIX}/room/${encodeURIComponent(state.room.code)}`
+      : `${window.location.origin}/?room=${state.room.code}`;
+    const toastHint = state.room.isPersonal
+      ? `Ссылка скопирована! /room/${state.room.code}`
+      : `Ссылка скопирована! Код: ${state.room.code}`;
     copyTextSafe(shareUrl).then(() => {
-      showToast(`Ссылка скопирована! Код: ${state.room.code}`);
+      showToast(toastHint);
     }).catch(() => {
-      showToast(`Код комнаты: ${state.room.code}`);
+      showToast(state.room.isPersonal ? shareUrl : `Код комнаты: ${state.room.code}`);
     });
   });
 
@@ -6306,11 +6548,11 @@
 
   $('joinCodeForm')?.addEventListener('submit', (e) => {
     e.preventDefault();
-    const code = $('joinCodeInput').value.trim().toUpperCase();
-    if (!code) return;
+    const raw = $('joinCodeInput').value.trim().replace(/^.*\/room\//i, '').replace(/[?#].*$/, '').trim();
+    if (!raw) return;
     closeModal('joinCodeModal');
     $('joinCodeInput').value = '';
-    joinRoomByCode(code);
+    joinRoomByCode(raw);
   });
 
   // Custom video file (local instant / room chunked upload) & Custom link (YouTube / MP4 / M3U8 / M3U playlists)
@@ -14070,12 +14312,18 @@
     $('roomTitleText').textContent = room.name;
     const privBadge = $('roomPrivacyBadge');
     if (privBadge) {
-      privBadge.textContent = room.isPublic ? 'Публичная' : 'Приватная';
-      privBadge.className = `badge tiny ${room.isPublic ? 'accent' : ''}`;
+      if (room.isPersonal) {
+        privBadge.textContent = room.isPublic ? 'Личный зал · Публичная' : 'Личный зал';
+        privBadge.className = 'badge tiny accent';
+      } else {
+        privBadge.textContent = room.isPublic ? 'Публичная' : 'Приватная';
+        privBadge.className = `badge tiny ${room.isPublic ? 'accent' : ''}`;
+      }
     }
-    $('roomCodeLabel').textContent = `#${room.code}`;
-    if ($('roomCodeOptionsDisplay')) $('roomCodeOptionsDisplay').textContent = `#${room.code}`;
-    if ($('settingsRoomCode')) $('settingsRoomCode').textContent = `#${room.code}`;
+    const codeDisplay = room.isPersonal ? `/room/${room.code}` : `#${room.code}`;
+    $('roomCodeLabel').textContent = codeDisplay;
+    if ($('roomCodeOptionsDisplay')) $('roomCodeOptionsDisplay').textContent = codeDisplay;
+    if ($('settingsRoomCode')) $('settingsRoomCode').textContent = codeDisplay;
     $('roomSettingsBtn')?.classList.remove('hidden');
   }
 
@@ -18058,20 +18306,53 @@
     }
 
     let beamPulseTimer = null;
+    let beamFilmActive = false;
+
+    function positionProjectorBeam() {
+      if (!projectorBeamEl) return;
+      const target = playerWrapEl || mainVideo;
+      if (!target) return;
+      const rect = target.getBoundingClientRect();
+      if (!rect || rect.width < 40 || rect.height < 40) return;
+      const cx = Math.round(rect.left + rect.width / 2);
+      const topY = Math.max(-44, Math.round(rect.top - 48));
+      const beamW = Math.round(Math.min(window.innerWidth * 0.9, Math.max(rect.width * 1.04, 420)));
+      const beamH = Math.round(Math.min(window.innerHeight * 0.6, Math.max(rect.height * 0.7, 250)));
+      projectorBeamEl.style.setProperty('--fx-beam-x', `${cx}px`);
+      projectorBeamEl.style.setProperty('--fx-beam-top', `${topY}px`);
+      projectorBeamEl.style.setProperty('--fx-beam-w', `${beamW}px`);
+      projectorBeamEl.style.setProperty('--fx-beam-h', `${beamH}px`);
+    }
+
+    if (typeof ResizeObserver === 'function' && playerWrapEl) {
+      try {
+        const beamRo = new ResizeObserver(() => positionProjectorBeam());
+        beamRo.observe(playerWrapEl);
+      } catch {}
+    }
+
     function syncProjectorBeamState() {
       if (!projectorBeamEl) return;
-      const shouldShow = projectorBeamEnabled && cinemaFxEnabled && canRunProVisualFx(false)
-        && mainVideo && !mainVideo.paused && !mainVideo.ended && !!state.loadedStreamKey;
+      const hasStream = !!(mainVideo && state.loadedStreamKey && !mainVideo.ended);
+      if (!hasStream) beamFilmActive = false;
+      const allowed = projectorBeamEnabled && cinemaFxEnabled && canRunProVisualFx(false);
+      const shouldShow = allowed && hasStream && (beamFilmActive || !mainVideo.paused);
+      if (shouldShow) {
+        beamFilmActive = true;
+        positionProjectorBeam();
+      }
       projectorBeamEl.classList.toggle('active', !!shouldShow);
+      projectorBeamEl.classList.toggle('is-paused', !!(shouldShow && mainVideo && mainVideo.paused));
     }
     function pulseProjectorBeam(forceDemo = false) {
-      if (!projectorBeamEl || (!forceDemo && (!projectorBeamEnabled || !cinemaFxEnabled)) || !canRunProVisualFx(forceDemo)) return;
+      if (!projectorBeamEl || (!forceDemo && (!projectorBeamEnabled || !cinemaFxEnabled || !beamFilmActive)) || !canRunProVisualFx(forceDemo)) return;
+      positionProjectorBeam();
       projectorBeamEl.classList.add('active', 'pulse');
       clearTimeout(beamPulseTimer);
       beamPulseTimer = setTimeout(() => {
         projectorBeamEl.classList.remove('pulse');
         syncProjectorBeamState();
-      }, 260);
+      }, 280);
     }
 
     // --- B. OUTSIDE-VIDEO ATMOSPHERIC PARTICLES + PICTURE-BASED 4D WIND ENGINE ---
@@ -18703,13 +18984,17 @@
     window.addEventListener('resize', () => {
       cachedExcludeRect = null;
       if (particleRaf) resizeParticlesCanvas();
+      positionProjectorBeam();
     }, { passive: true });
-    mainVideo?.addEventListener('play', syncProjectorBeamState);
+    mainVideo?.addEventListener('play', () => { beamFilmActive = true; syncProjectorBeamState(); });
+    mainVideo?.addEventListener('playing', () => { beamFilmActive = true; syncProjectorBeamState(); });
     mainVideo?.addEventListener('pause', () => { syncProjectorBeamState(); particleMode = 'neutral'; });
-    mainVideo?.addEventListener('ended', () => { syncProjectorBeamState(); stopParticlesLoop(); });
+    mainVideo?.addEventListener('ended', () => { beamFilmActive = false; syncProjectorBeamState(); stopParticlesLoop(); });
+    mainVideo?.addEventListener('emptied', () => { beamFilmActive = false; syncProjectorBeamState(); });
     document.addEventListener('fullscreenchange', () => {
       cachedExcludeRect = null;
       if (particleRaf) resizeParticlesCanvas();
+      positionProjectorBeam();
       syncProjectorBeamState();
       if (isPlayerOnlyFullscreen()) stopParticlesLoop();
     });
@@ -18762,6 +19047,7 @@
       activeCueCount = 0;
       lastMountedVttRev = 0;
       particleMode = 'neutral';
+      beamFilmActive = false;
       stopParticlesLoop();
       syncProjectorBeamState();
       setFxProgressUi(false);
@@ -20194,7 +20480,7 @@
     // Parse SPA pathname & URL query deep-links (?dm=, ?view=, ?room=, ?tab=chat, /room/:code, /tr/room/:code)
     const params = new URLSearchParams(window.location.search);
     const path = stripLangPrefix(window.location.pathname || '/');
-    const pathRoomMatch = path.match(/^\/room\/([A-Za-z0-9]+)/i);
+    const pathRoomMatch = path.match(/^\/room\/([A-Za-z0-9_-]+)/i);
     const dmFriendId = params.get('dm');
     const targetView = params.get('view') || (path === '/rooms' ? 'rooms' : path === '/friends' ? 'friends' : path === '/saved' ? 'saved' : path === '/notifications' ? 'notifications' : '');
     const tabParam = params.get('tab');
@@ -20223,7 +20509,7 @@
         roomCode = savedSnap.roomCode;
       }
     }
-    if (roomCode && savedSnap && savedSnap.roomCode === roomCode.toUpperCase()) {
+    if (roomCode && savedSnap && String(savedSnap.roomCode || '').toLowerCase() === String(roomCode).toLowerCase()) {
       state.pendingRestoreState = savedSnap;
     }
 
